@@ -30,6 +30,7 @@ import {
   type SculptedCandlestickOptions,
 } from './SculptedCandlestickSeries';
 import { ChannelHighlightPrimitive } from './ChannelHighlightPrimitive';
+import { VolumePoolEngine } from '../engines/VolumePoolEngine';
 import { formatCompactNumber, formatPrice, formatTimestampUTC, getPricePrecision } from '../utils/formatters';
 
 export interface OverlayVisibility {
@@ -165,35 +166,35 @@ export function ChartEngine({
       height: initialHeight,
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#8B98AE',
+        textColor: '#475569',
         fontFamily: '"JetBrains Mono", monospace',
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: 'rgba(255, 255, 255, 0.032)' },
-        horzLines: { color: 'rgba(255, 255, 255, 0.032)' },
+        vertLines: { color: 'rgba(15, 23, 42, 0.055)' },
+        horzLines: { color: 'rgba(15, 23, 42, 0.055)' },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: 'rgba(148, 163, 184, 0.38)',
+          color: 'rgba(71, 85, 105, 0.35)',
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: '#162030',
+          labelBackgroundColor: '#0F172A',
         },
         horzLine: {
-          color: 'rgba(148, 163, 184, 0.38)',
+          color: 'rgba(71, 85, 105, 0.35)',
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: '#162030',
+          labelBackgroundColor: '#0F172A',
         },
       },
       rightPriceScale: {
-        borderColor: 'rgba(255, 255, 255, 0.06)',
+        borderColor: 'rgba(15, 23, 42, 0.1)',
         scaleMargins: { top: 0.1, bottom: 0.22 },
       },
       timeScale: {
-        borderColor: 'rgba(255, 255, 255, 0.06)',
+        borderColor: 'rgba(15, 23, 42, 0.1)',
         timeVisible: true,
         secondsVisible: timeframe === '1m',
         rightOffset: 8,
@@ -217,7 +218,7 @@ export function ChartEngine({
       {
         lastValueVisible: true,
         priceLineVisible: true,
-        priceLineColor: 'rgba(226, 232, 240, 0.45)',
+        priceLineColor: 'rgba(15, 23, 42, 0.45)',
       }
     );
 
@@ -321,6 +322,12 @@ export function ChartEngine({
       priceFormat: { type: 'price', precision, minMove },
     });
 
+    const goldenTimes = VolumePoolEngine.getGoldenCandleTimes(
+      candles,
+      analysis?.volumePool ?? null,
+      analysis?.minorChannel ?? null
+    );
+
     candleSeries.setData(
       candles.map((c) => ({
         time: c.time as UTCTimestamp,
@@ -328,7 +335,7 @@ export function ChartEngine({
         high: c.high,
         low: c.low,
         close: c.close,
-        color: c.close >= c.open ? '#10B981' : '#F43F5E',
+        isGolden: goldenTimes.has(c.time),
       }))
     );
 
@@ -337,7 +344,11 @@ export function ChartEngine({
         candles.map((c) => ({
           time: c.time as UTCTimestamp,
           value: c.volume,
-          color: c.close >= c.open ? 'rgba(16, 185, 129, 0.28)' : 'rgba(244, 63, 94, 0.28)',
+          color: goldenTimes.has(c.time)
+            ? 'rgba(245, 158, 11, 0.85)'
+            : c.close >= c.open
+            ? 'rgba(16, 185, 129, 0.28)'
+            : 'rgba(244, 63, 94, 0.28)',
         }))
       );
     } else {
@@ -355,16 +366,20 @@ export function ChartEngine({
           ? candles.findIndex((c) => c.time >= analysis.mainChannel!.startTime)
           : -1;
       let extremeIdx = chStart;
-      if (analysis?.mainChannel) {
+      if (analysis?.mainChannel && chStart >= 0) {
         const isBear = analysis.mainChannel.direction === 'BEARISH';
         const targetVal = isBear
           ? analysis.mainChannel.channelSwingHigh
           : analysis.mainChannel.channelSwingLow;
-        const foundExtreme = candles.findIndex((c) =>
-          isBear ? c.high >= targetVal * 0.9995 : c.low <= targetVal * 1.0005
-        );
-        if (foundExtreme >= 0 && (extremeIdx < 0 || foundExtreme < extremeIdx)) {
-          extremeIdx = foundExtreme;
+        const searchStart = Math.max(0, chStart - 5);
+        const foundRel = candles
+          .slice(searchStart, chStart + 12)
+          .findIndex((c) => (isBear ? c.high >= targetVal * 0.9995 : c.low <= targetVal * 1.0005));
+        if (foundRel >= 0) {
+          const foundExtreme = searchStart + foundRel;
+          if (foundExtreme < extremeIdx) {
+            extremeIdx = foundExtreme;
+          }
         }
       }
       const defaultFrom = Math.max(0, candles.length - 160);
@@ -453,9 +468,9 @@ export function ChartEngine({
     };
 
     const channelColorFor = (dir: DetectedChannel['direction'], alpha = 1) => {
-      if (dir === 'BULLISH') return alpha === 1 ? '#10B981' : `rgba(16, 185, 129, ${alpha})`;
-      if (dir === 'BEARISH') return alpha === 1 ? '#F43F5E' : `rgba(244, 63, 94, ${alpha})`;
-      return alpha === 1 ? '#94A3B8' : `rgba(148, 163, 184, ${alpha})`;
+      if (dir === 'BULLISH') return alpha === 1 ? '#059669' : `rgba(5, 150, 105, ${alpha})`;
+      if (dir === 'BEARISH') return alpha === 1 ? '#E11D48' : `rgba(225, 29, 72, ${alpha})`;
+      return alpha === 1 ? '#64748B' : `rgba(100, 116, 139, ${alpha})`;
     };
 
     let globalMin = Infinity;
@@ -504,10 +519,10 @@ export function ChartEngine({
       if (overlays.minorChannel && analysis.minorChannel) {
         const minColor =
           analysis.minorChannel.direction === 'BULLISH'
-            ? 'rgba(56, 189, 248, 0.72)'
+            ? 'rgba(2, 132, 199, 0.78)'
             : analysis.minorChannel.direction === 'BEARISH'
-            ? 'rgba(168, 85, 247, 0.72)'
-            : 'rgba(148, 163, 184, 0.6)';
+            ? 'rgba(147, 51, 234, 0.78)'
+            : 'rgba(100, 116, 139, 0.65)';
         drawChannel(analysis.minorChannel, minColor, minColor, 1, LineStyle.Dotted, false);
       }
 
@@ -517,7 +532,7 @@ export function ChartEngine({
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.fibonacci.fib2361ZoneHigh,
-            color: 'rgba(251, 191, 36, 0.4)',
+            color: 'rgba(217, 119, 6, 0.45)',
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: false,
@@ -527,7 +542,7 @@ export function ChartEngine({
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.fibonacci.fib2361ZoneLow,
-            color: 'rgba(251, 191, 36, 0.4)',
+            color: 'rgba(217, 119, 6, 0.45)',
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: false,
@@ -544,12 +559,12 @@ export function ChartEngine({
             analysis.setupDirection !== 'NONE' &&
             Math.abs(lvl.price - analysis.primaryTarget) <= Math.max(lvl.price * 0.0005, 1e-8);
           const color = is2361
-            ? '#FBBF24'
+            ? '#D97706'
             : is0
-            ? '#38BDF8'
+            ? '#0284C7'
             : is100
-            ? '#A855F7'
-            : 'rgba(148, 163, 184, 0.36)';
+            ? '#9333EA'
+            : 'rgba(71, 85, 105, 0.35)';
           const baseTitle = is2361
             ? '23.61% Zone'
             : is0
@@ -587,7 +602,7 @@ export function ChartEngine({
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.primaryTarget,
-            color: '#10B981',
+            color: '#059669',
             lineWidth: 2,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -600,7 +615,7 @@ export function ChartEngine({
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.suggestedStopLoss,
-            color: '#F43F5E',
+            color: '#E11D48',
             lineWidth: 1,
             lineStyle: LineStyle.LargeDashed,
             axisLabelVisible: true,
@@ -619,7 +634,7 @@ export function ChartEngine({
           manualChannel.upperStartPrice,
           manualChannel.upperEndPrice
         ),
-        '#EC4899',
+        '#DB2777',
         2,
         LineStyle.LargeDashed
       );
@@ -631,7 +646,7 @@ export function ChartEngine({
           manualChannel.lowerStartPrice,
           manualChannel.lowerEndPrice
         ),
-        '#EC4899',
+        '#DB2777',
         2,
         LineStyle.LargeDashed
       );
@@ -639,23 +654,104 @@ export function ChartEngine({
 
     if (overlays.markers && analysis) {
       const rawMarkers: SeriesMarker<Time>[] = [];
+      const milestoneSlots = new Set<string>();
+      const vp = analysis.volumePool;
+
+      if (vp.mainPool) {
+        const isBearMain = vp.mainPool.channelDirection === 'BEARISH';
+        const isBullMain = vp.mainPool.channelDirection === 'BULLISH';
+
+        const startPos = isBearMain ? 'aboveBar' : 'belowBar';
+        const endPos = isBearMain ? 'belowBar' : 'aboveBar';
+
+        rawMarkers.push({
+          time: vp.mainPool.startTime as UTCTimestamp,
+          position: startPos,
+          color: isBearMain ? '#BE123C' : isBullMain ? '#047857' : '#475569',
+          shape: isBearMain ? 'arrowDown' : 'arrowUp',
+          text: isBearMain ? 'Main Top' : isBullMain ? 'Main Bot' : 'Main Start',
+        });
+        milestoneSlots.add(`${vp.mainPool.startTime}:${startPos}`);
+
+        rawMarkers.push({
+          time: vp.mainPool.endTime as UTCTimestamp,
+          position: endPos,
+          color: isBearMain ? '#E11D48' : isBullMain ? '#059669' : '#475569',
+          shape: isBearMain ? 'arrowUp' : 'arrowDown',
+          text: isBearMain ? 'Final Sell' : isBullMain ? 'Final Buy' : 'Main End',
+        });
+        milestoneSlots.add(`${vp.mainPool.endTime}:${endPos}`);
+
+        if (vp.formingPool) {
+          const liveStartPos = isBearMain ? 'belowBar' : 'aboveBar';
+          rawMarkers.push({
+            time: vp.formingPool.startTime as UTCTimestamp,
+            position: liveStartPos,
+            color: '#0284C7',
+            shape: isBearMain ? 'arrowUp' : 'arrowDown',
+            text: 'Live Start',
+          });
+          milestoneSlots.add(`${vp.formingPool.startTime}:${liveStartPos}`);
+
+          if (vp.formingPool.highestVolumeTime !== null) {
+            const gTime = vp.formingPool.highestVolumeTime;
+            const gPos = !milestoneSlots.has(`${gTime}:aboveBar`)
+              ? 'aboveBar'
+              : !milestoneSlots.has(`${gTime}:belowBar`)
+              ? 'belowBar'
+              : null;
+            if (gPos) {
+              rawMarkers.push({
+                time: gTime as UTCTimestamp,
+                position: gPos,
+                color: '#D97706',
+                shape: 'circle',
+                text: 'Gold Vol',
+              });
+              milestoneSlots.add(`${gTime}:${gPos}`);
+            }
+          }
+        }
+
+        if (vp.mainPool.highestVolumeTime !== null) {
+          const gTime = vp.mainPool.highestVolumeTime;
+          const gPos = !milestoneSlots.has(`${gTime}:aboveBar`)
+            ? 'aboveBar'
+            : !milestoneSlots.has(`${gTime}:belowBar`)
+            ? 'belowBar'
+            : null;
+          if (gPos) {
+            rawMarkers.push({
+              time: gTime as UTCTimestamp,
+              position: gPos,
+              color: '#D97706',
+              shape: 'circle',
+              text: 'Gold Vol',
+            });
+            milestoneSlots.add(`${gTime}:${gPos}`);
+          }
+        }
+      }
+
       const activeCh = analysis.mainChannel ?? analysis.secondaryChannel;
 
       if (activeCh) {
         for (const tp of activeCh.upperTouches) {
+          if (milestoneSlots.has(`${tp.time}:aboveBar`)) continue;
           rawMarkers.push({
             time: tp.time as UTCTimestamp,
             position: 'aboveBar',
-            color: '#38BDF8',
+            color: '#0284C7',
             shape: 'circle',
             text: 'T',
           });
         }
         for (const tp of activeCh.lowerTouches) {
+          if (milestoneSlots.has(`${tp.time}:belowBar`)) continue;
           rawMarkers.push({
             time: tp.time as UTCTimestamp,
             position: 'belowBar',
-            color: '#38BDF8',
+            color: '#0284C7',
             shape: 'circle',
             text: 'T',
           });
@@ -667,7 +763,7 @@ export function ChartEngine({
           rawMarkers.push({
             time: m.time as UTCTimestamp,
             position: 'belowBar',
-            color: '#10B981',
+            color: '#059669',
             shape: 'arrowUp',
             text: 'XXX',
           });
@@ -675,7 +771,7 @@ export function ChartEngine({
           rawMarkers.push({
             time: m.time as UTCTimestamp,
             position: 'aboveBar',
-            color: '#F43F5E',
+            color: '#E11D48',
             shape: 'arrowDown',
             text: 'XXX',
           });
@@ -694,7 +790,7 @@ export function ChartEngine({
         rawMarkers.push({
           time: analysis.latestCandleTime as UTCTimestamp,
           position: analysis.setupDirection === 'LONG' ? 'belowBar' : 'aboveBar',
-          color: analysis.setupDirection === 'LONG' ? '#10B981' : '#F43F5E',
+          color: analysis.setupDirection === 'LONG' ? '#059669' : '#E11D48',
           shape: analysis.setupDirection === 'LONG' ? 'arrowUp' : 'arrowDown',
           text: analysis.setupDirection,
         });
@@ -718,6 +814,14 @@ export function ChartEngine({
 
   const activeCandle = hoveredCandle ?? candles[candles.length - 1] ?? null;
   const isUp = activeCandle ? activeCandle.close >= activeCandle.open : true;
+  const activeGoldenTimes = activeCandle
+    ? VolumePoolEngine.getGoldenCandleTimes(
+        candles,
+        analysis?.volumePool ?? null,
+        analysis?.minorChannel ?? null
+      )
+    : null;
+  const isActiveGolden = Boolean(activeCandle && activeGoldenTimes?.has(activeCandle.time));
 
   return (
     <div
@@ -726,28 +830,39 @@ export function ChartEngine({
       }`}
     >
       {activeCandle && (
-        <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#0B0F18]/85 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/[0.07] shadow-[0_8px_20px_-8px_rgba(0,0,0,0.8)] text-[11px] font-mono tabular-nums">
-          <span className="text-slate-200 font-semibold">{symbol}</span>
+        <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 bg-white/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200/90 shadow-[0_6px_18px_-6px_rgba(15,23,42,0.12)] text-[11px] font-mono tabular-nums">
+          <span className="text-slate-900 font-semibold">{symbol}</span>
           <span className="text-slate-500">{timeframe.toUpperCase()}</span>
           <span>
-            <span className="text-slate-500 mr-1">O</span>
-            <span className={isUp ? 'text-emerald-400' : 'text-rose-400'}>{formatPrice(activeCandle.open)}</span>
+            <span className="text-slate-400 mr-1">O</span>
+            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.open)}</span>
           </span>
           <span>
-            <span className="text-slate-500 mr-1">H</span>
-            <span className={isUp ? 'text-emerald-400' : 'text-rose-400'}>{formatPrice(activeCandle.high)}</span>
+            <span className="text-slate-400 mr-1">H</span>
+            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.high)}</span>
           </span>
           <span>
-            <span className="text-slate-500 mr-1">L</span>
-            <span className={isUp ? 'text-emerald-400' : 'text-rose-400'}>{formatPrice(activeCandle.low)}</span>
+            <span className="text-slate-400 mr-1">L</span>
+            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.low)}</span>
           </span>
           <span>
-            <span className="text-slate-500 mr-1">C</span>
-            <span className={isUp ? 'text-emerald-400' : 'text-rose-400'}>{formatPrice(activeCandle.close)}</span>
+            <span className="text-slate-400 mr-1">C</span>
+            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.close)}</span>
           </span>
           <span>
-            <span className="text-slate-500 mr-1">V</span>
-            <span className="text-slate-300">{formatCompactNumber(activeCandle.volume)}</span>
+            <span className="text-slate-400 mr-1">V</span>
+            <span className={isActiveGolden ? 'text-amber-600 font-bold' : 'text-slate-700'}>
+              {formatCompactNumber(activeCandle.volume)}
+            </span>
+            {isActiveGolden && (
+              <span
+                className={`ml-1 font-semibold ${
+                  isUp ? 'text-emerald-600' : 'text-rose-600'
+                }`}
+              >
+                · Golden {isUp ? 'Buy' : 'Sell'}
+              </span>
+            )}
           </span>
           <span className="text-slate-500 hidden sm:inline">
             {formatTimestampUTC(activeCandle.time)} · {activeCandle.isClosed ? 'Closed' : 'Live'}
@@ -756,30 +871,21 @@ export function ChartEngine({
       )}
 
       <div className="absolute top-3 right-16 z-10 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={onLoadMoreHistory}
-          disabled={isLoadingHistory || candles.length === 0}
-          className="tactile-key px-3 py-1.5 text-[11px] font-medium text-slate-200 rounded-lg disabled:opacity-40 cursor-pointer whitespace-nowrap"
-          title="Load earlier candles"
-        >
-          {isLoadingHistory ? 'Loading...' : 'Earlier'}
-        </button>
         {onToggleFullScreen && (
           <button
             type="button"
             onClick={onToggleFullScreen}
-            className="tactile-key px-3 py-1.5 text-[11px] font-medium text-slate-100 rounded-lg cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+            className="tactile-key px-3 py-1.5 text-[11px] font-medium text-slate-700 rounded-lg cursor-pointer whitespace-nowrap flex items-center gap-1.5"
             title={isFullScreen ? 'Exit full chart (Esc)' : 'View full chart'}
           >
             {isFullScreen ? (
               <>
-                <Minimize2 className="w-3.5 h-3.5 text-sky-300" />
+                <Minimize2 className="w-3.5 h-3.5 text-sky-600" />
                 <span>Exit Full</span>
               </>
             ) : (
               <>
-                <Maximize2 className="w-3.5 h-3.5 text-sky-300" />
+                <Maximize2 className="w-3.5 h-3.5 text-sky-600" />
                 <span>View Full</span>
               </>
             )}

@@ -11,8 +11,8 @@
   body,
   #root {
     height: 100%;
-    background-color: #07090e;
-    color: #e8eef8;
+    background-color: #f4f6f9;
+    color: #0f172a;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -24,55 +24,50 @@
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #07090e;
+    background: #f1f5f9;
   }
   ::-webkit-scrollbar-thumb {
-    background: #1e2736;
+    background: #cbd5e1;
     border-radius: 3px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #2f3c52;
+    background: #94a3b8;
   }
 }
 
-/* Architectural 3D Surface System */
+/* Architectural Light Surface System */
 .slab-surface {
-  background: linear-gradient(180deg, #101622 0%, #0b0f18 100%);
-  border: 1px solid rgba(255, 255, 255, 0.065);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 14px 34px -14px rgba(0, 0, 0, 0.78),
-    0 2px 6px -1px rgba(0, 0, 0, 0.45);
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    0 10px 26px -14px rgba(15, 23, 42, 0.08);
 }
 
 .slab-raised {
-  background: linear-gradient(180deg, #172031 0%, #111826 100%);
-  border: 1px solid rgba(255, 255, 255, 0.085);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.1);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 8px 20px -8px rgba(0, 0, 0, 0.65);
+    0 8px 22px -8px rgba(15, 23, 42, 0.14),
+    0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .recessed-well {
-  background: #070a10;
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.72),
-    0 1px 0 rgba(255, 255, 255, 0.03);
+  background: #f1f5f9;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
 .tactile-key {
-  background: linear-gradient(180deg, #1c2639 0%, #141c2b 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 2px 5px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms ease, border-color 150ms ease;
 }
 
 .tactile-key:hover {
-  background: linear-gradient(180deg, #222e44 0%, #182233 100%);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.22);
 }
 
 .tactile-key:active {
@@ -80,11 +75,11 @@
 }
 
 .tactile-cta {
-  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
-  border: 1px solid rgba(186, 230, 253, 0.4);
+  background: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+  border: 1px solid rgba(3, 105, 161, 0.85);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 6px 18px -6px rgba(14, 165, 233, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 4px 12px -4px rgba(2, 132, 199, 0.4);
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), filter 150ms ease;
 }
 
@@ -98,8 +93,8 @@
 
 .chart-stage-lighting {
   background:
-    radial-gradient(ellipse 70% 55% at 50% 30%, rgba(30, 44, 68, 0.24), transparent 72%),
-    #080b11;
+    radial-gradient(ellipse 75% 60% at 50% 25%, rgba(241, 245, 249, 0.65), transparent 75%),
+    #ffffff;
 }
 
 .tabular-nums {

@@ -26,14 +26,17 @@ export function formatTimestampUTC(msOrSec: number | null | undefined): string {
   if (!msOrSec || !Number.isFinite(msOrSec)) return '—';
   const ms = msOrSec < 1e11 ? msOrSec * 1000 : msOrSec;
   const d = new Date(ms);
-  return d.toLocaleString('en-US', {
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+  return (
+    d.toLocaleString('en-US', {
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      timeZone: 'UTC',
+    }) + ' UTC'
+  );
 }
 
 export function getPricePrecision(price: number): { precision: number; minMove: number } {

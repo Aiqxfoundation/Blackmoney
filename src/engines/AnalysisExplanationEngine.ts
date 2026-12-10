@@ -4,6 +4,7 @@ import type {
   MultiTimeframeResult,
   SignalValidationRecord,
   VolumeAnalysisResult,
+  VolumePoolComparison,
   XXXDetectionResult,
 } from '../types/market';
 
@@ -23,6 +24,7 @@ export class AnalysisExplanationEngine {
     validationRecord: SignalValidationRecord;
     fibonacci: FibonacciResult | null;
     volume: VolumeAnalysisResult;
+    volumePool?: VolumePoolComparison;
     xxx: XXXDetectionResult;
     multiTimeframe: MultiTimeframeResult;
   }): Promise<AIExplanationResponse> {
@@ -59,6 +61,39 @@ export class AnalysisExplanationEngine {
           sellingConfirmed: payload.volume.sellingConfirmed,
           summary: payload.volume.summary,
         },
+        volumePool: payload.volumePool
+          ? {
+              dataSourceType: payload.volumePool.dataSourceType,
+              targetDirection: payload.volumePool.targetDirection,
+              targetBaseVolume: payload.volumePool.targetBaseVolume,
+              formingCounterVolume: payload.volumePool.formingCounterVolume,
+              absorptionPct: Number(payload.volumePool.absorptionPct.toFixed(1)),
+              thresholdPct: payload.volumePool.thresholdPct,
+              meets70PctThreshold: payload.volumePool.meets70PctThreshold,
+              healthStatus: payload.volumePool.healthStatus,
+              healthLabel: payload.volumePool.healthLabel,
+              summary: payload.volumePool.summary,
+              mainPool: payload.volumePool.mainPool
+                ? {
+                    role: payload.volumePool.mainPool.role,
+                    candleCount: payload.volumePool.mainPool.candleCount,
+                    buyVolume: payload.volumePool.mainPool.buyVolume,
+                    sellVolume: payload.volumePool.mainPool.sellVolume,
+                    totalVolume: payload.volumePool.mainPool.totalVolume,
+                    netCorrectedVolume: payload.volumePool.mainPool.netCorrectedVolume,
+                  }
+                : null,
+              formingPool: payload.volumePool.formingPool
+                ? {
+                    role: payload.volumePool.formingPool.role,
+                    candleCount: payload.volumePool.formingPool.candleCount,
+                    buyVolume: payload.volumePool.formingPool.buyVolume,
+                    sellVolume: payload.volumePool.formingPool.sellVolume,
+                    totalVolume: payload.volumePool.formingPool.totalVolume,
+                  }
+                : null,
+            }
+          : null,
         xxx: {
           status: payload.xxx.status,
           has2361Confirmation: payload.xxx.has2361Confirmation,

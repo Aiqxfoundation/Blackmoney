@@ -371,8 +371,9 @@ app.get('/api/market/klines', async (req, res) => {
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 1000) : 500;
   const endTime = endTimeRaw && Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? Math.floor(endTimeRaw) : undefined;
 
+  const forceFresh = req.query.fresh === '1';
   const cacheKey = `klines:${symbolRaw}:${interval}:${limit}:${endTime ?? 'latest'}`;
-  const cached = getCached<unknown>(cacheKey);
+  const cached = !forceFresh ? getCached<unknown>(cacheKey) : null;
   if (cached) {
     res.json(cached);
     return;
@@ -689,6 +690,7 @@ app.post('/api/analysis/explain', async (req, res) => {
     validationRecord?: Record<string, unknown>;
     fibonacci?: Record<string, unknown>;
     volume?: Record<string, unknown>;
+    volumePool?: Record<string, unknown> | null;
     xxx?: Record<string, unknown>;
     multiTimeframe?: Record<string, unknown>;
   };
@@ -715,12 +717,13 @@ app.post('/api/analysis/explain', async (req, res) => {
       '- The anchor channel is ALWAYS the PREVIOUS completed directional channel (never the current forming wiggle), with Fibonacci fitted strictly from that Previous Channel Peak to Bottom.',
       '- If the Previous Channel is BEARISH: Peak is 100%, Bottom is 0%, and the 23.61% Zone (fib2361ZoneLow to fib2361ZoneHigh) near the bottom is the key decision zone (crossing/holding above 23.61% signals Bullish Reversal toward 38.2%/50%/61.8%/100% Peak; rejecting below signals Bearish Continuation toward 0% Bottom).',
       '- If the Previous Channel is BULLISH: Peak is 0%, Bottom is 100%, and the 23.61% Zone near the peak is the key pullback decision zone.',
+      '- When volumePool is provided: Main Channel acts as the Supply Box (if Bearish, Main Final Net Sell = Sell - Buy) or Demand Box (if Bullish, Main Final Net Buy = Buy - Sell). Forming Channel subtracts opposing flow the same way (Forming Final Net Buy = Buy - Sell against Bearish Main, or Forming Final Net Sell = Sell - Buy against Bullish Main); reaching >= 70% against Main Final Net indicates strong pool health.',
       'CRITICAL RULES:',
-      '1. NEVER invent, alter, or override prices, trends, Fibonacci levels, 23.61% zone bounds, channel quality, or signal statuses. Always repeat the exact values provided.',
+      '1. NEVER invent, alter, or override prices, trends, Fibonacci levels, 23.61% zone bounds, channel quality, volumePool percentages, or signal statuses. Always repeat the exact values provided.',
       '2. NEVER claim guaranteed accuracy, guaranteed profits, or arbitrary confidence percentages.',
       '3. NEVER call a FORMING or NO SETUP status a CONFIRMED signal.',
       '4. Do NOT recommend trading bots, wallets, or order execution — this is strictly analysis-only.',
-      '5. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the 23.61% zone cleanly.',
+      '5. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the 23.61% zone and pool absorption cleanly.',
     ].join('\n');
 
     const prompt = `Explain this verified BLACKMONEY strategy engine result clearly:\n${JSON.stringify(body, null, 2)}`;

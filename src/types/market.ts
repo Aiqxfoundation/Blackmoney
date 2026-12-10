@@ -146,6 +146,58 @@ export interface XXXDetectionResult {
   summary: string;
 }
 
+export type PoolRole = 'SUPPLY_BOX' | 'DEMAND_BOX' | 'LIQUIDITY_BOX' | 'DISTRIBUTION_BOX';
+export type PoolHealthStatus = 'STRONG_HEALTH' | 'BUILDING' | 'EARLY' | 'NO_DATA';
+
+export interface ChannelVolumePool {
+  role: PoolRole;
+  label: string;
+  channelDirection: ChannelDirection;
+  candleCount: number;
+  greenCandleCount: number;
+  redCandleCount: number;
+  verifiedOrderSideBars: number;
+  inferredBars: number;
+  gapBarsDetected: number;
+  auditPassed: boolean;
+  highestVolumeTime: number | null;
+  highestVolumeValue: number;
+  goldenCandleCount: number;
+  goldenBuyCount: number;
+  goldenSellCount: number;
+  startIndex: number;
+  endIndex: number;
+  startTime: number;
+  endTime: number;
+  highPrice: number;
+  lowPrice: number;
+  buyVolume: number;
+  sellVolume: number;
+  totalVolume: number;
+  netCorrectedVolume: number;
+  netSignedVolume: number;
+  buySharePct: number;
+  sellSharePct: number;
+}
+
+export interface VolumePoolComparison {
+  dataSourceType: 'VERIFIED_ORDER_SIDE' | 'VOLUME_BASED_INFERENCE';
+  mainPool: ChannelVolumePool | null;
+  formingPool: ChannelVolumePool | null;
+  targetDirection: 'BULLISH_ABSORPTION' | 'BEARISH_DISTRIBUTION' | 'NEUTRAL';
+  targetBaseVolume: number;
+  usedRawFallback: boolean;
+  formingCounterVolume: number;
+  formingNetCounterVolume: number;
+  absorptionPct: number;
+  netDeltaAbsorptionPct: number;
+  thresholdPct: number;
+  meets70PctThreshold: boolean;
+  healthStatus: PoolHealthStatus;
+  healthLabel: string;
+  summary: string;
+}
+
 export type SignalStatus = 'FORMING' | 'CONFIRMED' | 'INVALIDATED' | 'NO SETUP';
 export type SetupDirection = 'LONG' | 'SHORT' | 'NONE';
 export type SetupType = 'CONTINUATION' | 'REVERSAL' | 'NONE';
@@ -160,6 +212,7 @@ export interface SingleTimeframeAnalysis {
   fibonacci: FibonacciResult | null;
   formingFibonacci: FibonacciResult | null;
   volume: VolumeAnalysisResult;
+  volumePool: VolumePoolComparison;
   xxx: XXXDetectionResult;
   priceZone: 'UPPER_CHANNEL' | 'MIDDLE_CHANNEL' | 'LOWER_CHANNEL' | 'OUTSIDE_ABOVE' | 'OUTSIDE_BELOW' | 'NO_CHANNEL';
   setupDirection: SetupDirection;

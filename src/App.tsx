@@ -1,5 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, RefreshCw, AlertCircle, Maximize2, Minimize2 } from 'lucide-react';
+import {
+  Activity,
+  AlertCircle,
+  BarChart2,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  GitBranch,
+  Layers,
+  MapPin,
+  Maximize2,
+  Menu,
+  Minimize2,
+  Percent,
+  RefreshCw,
+  Split,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import type {
   AIExplanationResponse,
   AnalysisMode,
@@ -13,6 +31,7 @@ import type {
   SignalValidationRecord,
   SingleTimeframeAnalysis,
   Timeframe,
+  VolumePoolComparison,
 } from './types/market';
 import { MarketDataService } from './services/MarketDataService';
 import { HistoricalCandleService } from './services/HistoricalCandleService';
@@ -26,6 +45,7 @@ import {
   getModeTimeframes,
 } from './engines/MultiTimeframeEngine';
 import { AnalysisExplanationEngine } from './engines/AnalysisExplanationEngine';
+import { MarketSummaryEngine } from './engines/MarketSummaryEngine';
 import { ChartEngine, type OverlayVisibility } from './components/ChartEngine';
 import {
   CoinSelectorSidebar,
@@ -33,6 +53,8 @@ import {
 } from './components/CoinSelectorSidebar';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { BottomWorkspace } from './components/BottomWorkspace';
+import { MarketSummaryBox } from './components/MarketSummaryBox';
+import { VolumePoolBoxes } from './components/VolumePoolBoxes';
 import { formatPrice, formatTimestampUTC } from './utils/formatters';
 
 export default function App() {
@@ -78,6 +100,9 @@ export default function App() {
   const [aiError, setAiError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [isGeneratingAI, setIsGeneratingAI] = useState<boolean>(false);
+  const [isRefreshingAllTfs, setIsRefreshingAllTfs] = useState<boolean>(false);
+  const [summarySyncedAt, setSummarySyncedAt] = useState<number | null>(null);
+  const lastMtfSymbolRef = useRef<string>('BTCUSDT');
 
   // History & Testing Mode State
   const [liveHistory, setLiveHistory] = useState<SignalValidationRecord[]>(() =>
@@ -89,15 +114,35 @@ export default function App() {
   const [testingMode, setTestingMode] = useState<boolean>(false);
   const [manualChannel, setManualChannel] = useState<ManualChannelInput | null>(null);
   const [isFullChart, setIsFullChart] = useState<boolean>(false);
+  const [overlaysMenuOpen, setOverlaysMenuOpen] = useState<boolean>(false);
+  const overlaysMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!overlaysMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (overlaysMenuRef.current && !overlaysMenuRef.current.contains(e.target as Node)) {
+        setOverlaysMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOverlaysMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [overlaysMenuOpen]);
 
   useEffect(() => {
     if (!isFullChart) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsFullChart(false);
+      if (e.key === 'Escape' && !overlaysMenuOpen) setIsFullChart(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullChart]);
+  }, [isFullChart, overlaysMenuOpen]);
 
   const [overlays, setOverlays] = useState<OverlayVisibility>(() => {
     try {
@@ -174,6 +219,103 @@ export default function App() {
     );
   }, [candles, timeframe, hasOrderSideVolume, fibOrientation]);
 
+  // Locked Main Channel Pool + Click-to-Count Live Forming Pool Snapshot
+  const [countedPoolState, setCountedPoolState] = useState<{
+    key: string;
+    mainChannelId: string | null;
+    pool: VolumePoolComparison;
+    countedAt: number;
+  } | null>(null);
+  const [isCountingLive, setIsCountingLive] = useState(false);
+
+  useEffect(() => {
+    if (!singleAnalysis) return;
+    const key = `${selectedSymbol}:${timeframe}`;
+    const mainId = singleAnalysis.mainChannel?.id ?? null;
+    if (
+      !countedPoolState ||
+      countedPoolState.key !== key ||
+      countedPoolState.mainChannelId !== mainId
+    ) {
+      setCountedPoolState({
+        key,
+        mainChannelId: mainId,
+        pool: singleAnalysis.volumePool,
+        countedAt: Date.now(),
+      });
+    }
+  }, [singleAnalysis, selectedSymbol, timeframe, countedPoolState]);
+
+  const displayedVolumePool = useMemo<VolumePoolComparison | null>(() => {
+    if (!singleAnalysis) return null;
+    const key = `${selectedSymbol}:${timeframe}`;
+    if (countedPoolState && countedPoolState.key === key) {
+      return countedPoolState.pool;
+    }
+    return singleAnalysis.volumePool;
+  }, [singleAnalysis, countedPoolState, selectedSymbol, timeframe]);
+
+  const hasPendingLiveDelta = useMemo(() => {
+    if (!singleAnalysis || !displayedVolumePool) return false;
+    const liveTotal = singleAnalysis.volumePool.formingPool?.totalVolume ?? 0;
+    const countedTotal = displayedVolumePool.formingPool?.totalVolume ?? 0;
+    const liveBars = singleAnalysis.volumePool.formingPool?.candleCount ?? 0;
+    const countedBars = displayedVolumePool.formingPool?.candleCount ?? 0;
+    return liveBars !== countedBars || Math.abs(liveTotal - countedTotal) > 1e-8;
+  }, [singleAnalysis, displayedVolumePool]);
+
+  const handleCountLiveVolume = useCallback(async () => {
+    if (isCountingLive) return;
+    setIsCountingLive(true);
+    const key = `${selectedSymbol}:${timeframe}`;
+    try {
+      const [freshRes, tfData] = await Promise.all([
+        HistoricalCandleService.fetchKlines(selectedSymbol, timeframe, 1000, undefined, true),
+        MarketDataService.fetchTradeFlow(selectedSymbol).catch(() => null),
+      ]);
+      if (tfData) setTradeFlow(tfData);
+
+      const merged =
+        candles.length > 0 && freshRes.candles.length > 0
+          ? HistoricalCandleService.mergeHistoricalAndLive(
+              candles.filter((c) => c.time < freshRes.candles[0].time),
+              freshRes.candles
+            )
+          : freshRes.candles;
+
+      setCandles(merged);
+      setProvider(freshRes.provider);
+      setHasOrderSideVolume(freshRes.hasOrderSideVolume);
+      setLastUpdateMs(freshRes.fetchedAt);
+
+      if (merged.length >= 15) {
+        const freshAnalysis = StrategyValidationEngine.analyzeSingleTimeframe(
+          merged,
+          timeframe,
+          freshRes.hasOrderSideVolume,
+          fibOrientation
+        );
+        setCountedPoolState({
+          key,
+          mainChannelId: freshAnalysis.mainChannel?.id ?? null,
+          pool: freshAnalysis.volumePool,
+          countedAt: Date.now(),
+        });
+      }
+    } catch {
+      if (singleAnalysis) {
+        setCountedPoolState({
+          key,
+          mainChannelId: singleAnalysis.mainChannel?.id ?? null,
+          pool: singleAnalysis.volumePool,
+          countedAt: Date.now(),
+        });
+      }
+    } finally {
+      setIsCountingLive(false);
+    }
+  }, [isCountingLive, selectedSymbol, timeframe, candles, fibOrientation, singleAnalysis]);
+
   const activeMtf = mode === 'LONG_TERM' ? longTermMtf : shortTermMtf;
 
   const validationRecord = useMemo<SignalValidationRecord | null>(() => {
@@ -212,6 +354,7 @@ export default function App() {
           validationRecord: rec,
           fibonacci: sa.fibonacci,
           volume: sa.volume,
+          volumePool: sa.volumePool,
           xxx: sa.xxx,
           multiTimeframe: mtfResult,
         });
@@ -253,13 +396,15 @@ export default function App() {
         } else {
           setShortTermMtf(mtfResult);
         }
+        setSummarySyncedAt(Date.now());
 
-        // Quietly evaluate the opposite mode as well so bottom tabs are populated
+        // Quietly evaluate the opposite mode as well so all 6 timeframes are populated
         const otherMode: AnalysisMode = targetMode === 'LONG_TERM' ? 'SHORT_TERM' : 'LONG_TERM';
         void MultiTimeframeEngine.analyzeMode(targetSymbol, otherMode, fibOrientation)
           .then((otherRes) => {
             if (otherMode === 'LONG_TERM') setLongTermMtf(otherRes);
             else setShortTermMtf(otherRes);
+            setSummarySyncedAt(Date.now());
           })
           .catch(() => undefined);
 
@@ -331,13 +476,19 @@ export default function App() {
       setFallbackNotice(null);
       setAiExplanation(null);
       setAiError(null);
+      if (lastMtfSymbolRef.current !== sym) {
+        lastMtfSymbolRef.current = sym;
+        setLongTermMtf(null);
+        setShortTermMtf(null);
+        setSummarySyncedAt(null);
+      }
 
       if (wsServiceRef.current) {
         wsServiceRef.current.disconnect();
       }
 
       try {
-        const res = await HistoricalCandleService.fetchKlines(sym, tf, 400);
+        const res = await HistoricalCandleService.fetchKlines(sym, tf, 1000);
         if (activeRunIdRef.current !== runId) return;
 
         setCandles(res.candles);
@@ -517,6 +668,42 @@ export default function App() {
   const latestCandle = candles[candles.length - 1];
   const displayPrice = latestCandle?.close ?? activeCoinMeta?.price ?? null;
 
+  const handleRefreshAllTimeframes = useCallback(async () => {
+    if (isRefreshingAllTfs) return;
+    setIsRefreshingAllTfs(true);
+    try {
+      const preloaded =
+        candles.length > 0
+          ? { [timeframe]: { candles, hasOrderSideVolume } }
+          : undefined;
+      const { longTerm, shortTerm } = await MultiTimeframeEngine.analyzeAllTimeframes(
+        selectedSymbol,
+        fibOrientation,
+        preloaded
+      );
+      setLongTermMtf(longTerm);
+      setShortTermMtf(shortTerm);
+      setSummarySyncedAt(Date.now());
+    } catch {
+      // Keep existing MTF snapshots on transient network failure
+    } finally {
+      setIsRefreshingAllTfs(false);
+    }
+  }, [isRefreshingAllTfs, candles, timeframe, hasOrderSideVolume, selectedSymbol, fibOrientation]);
+
+  const globalMarketSummary = useMemo(() => {
+    const merged: Partial<Record<Timeframe, SingleTimeframeAnalysis | null>> = {
+      ...(longTermMtf?.analyses as Partial<Record<Timeframe, SingleTimeframeAnalysis>> | undefined),
+      ...(shortTermMtf?.analyses as Partial<Record<Timeframe, SingleTimeframeAnalysis>> | undefined),
+    };
+    if (singleAnalysis) {
+      merged[timeframe] = displayedVolumePool
+        ? { ...singleAnalysis, volumePool: displayedVolumePool }
+        : singleAnalysis;
+    }
+    return MarketSummaryEngine.summarize(selectedSymbol, merged, displayPrice);
+  }, [longTermMtf, shortTermMtf, singleAnalysis, displayedVolumePool, timeframe, selectedSymbol, displayPrice]);
+
   const connLabel =
     connectionStatus === 'LIVE_WS'
       ? 'Live WebSocket'
@@ -530,13 +717,13 @@ export default function App() {
 
   const connColor =
     connectionStatus === 'LIVE_WS' || connectionStatus === 'LIVE_POLL'
-      ? 'text-emerald-400'
+      ? 'text-emerald-600'
       : connectionStatus === 'RECONNECTING' || connectionStatus === 'STALE'
-      ? 'text-amber-400'
-      : 'text-rose-400';
+      ? 'text-amber-600'
+      : 'text-rose-600';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#07090E] text-[#E8EEF8] p-2 sm:p-2.5 gap-2.5">
+    <div className="min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900 p-2 sm:p-2.5 gap-2.5">
       {/* Top Bar */}
       <header className="h-14 px-4 slab-surface rounded-xl flex items-center justify-between gap-6 shrink-0">
         {/* Zone 1: Wordmark */}
@@ -544,19 +731,19 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileDrawerOpen(true)}
-            className="lg:hidden p-2 -ml-1 text-slate-300 hover:text-white rounded-lg cursor-pointer"
+            className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer"
             aria-label="Open markets"
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-50 whitespace-nowrap shrink-0">
-            BLACKMONEY <span className="text-sky-400 font-semibold">AI</span>
+          <span className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            BLACKMONEY <span className="text-sky-600 font-semibold">AI</span>
           </span>
         </div>
 
         {/* Zone 2: Minimal Live Status */}
-        <div className="hidden md:flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-400 truncate">
-          <span className="font-semibold text-slate-200">
+        <div className="hidden md:flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-500 truncate">
+          <span className="font-semibold text-slate-900">
             {activeCoinMeta?.baseAsset ?? selectedSymbol.replace('USDT', '')}/USDT
           </span>
           <span aria-hidden="true">·</span>
@@ -564,7 +751,7 @@ export default function App() {
           <span aria-hidden="true">·</span>
           <span className={`flex items-center gap-1.5 ${connColor}`} title={connectionDetail}>
             {(connectionStatus === 'LIVE_WS' || connectionStatus === 'LIVE_POLL') && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
             )}
             {connLabel}
           </span>
@@ -579,7 +766,7 @@ export default function App() {
               type="button"
               onClick={() => handleSwitchMode('LONG_TERM')}
               className={`px-3 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                mode === 'LONG_TERM' ? 'tactile-key text-slate-100' : 'text-slate-400 hover:text-slate-200'
+                mode === 'LONG_TERM' ? 'tactile-key text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               Long-Term
@@ -588,7 +775,7 @@ export default function App() {
               type="button"
               onClick={() => handleSwitchMode('SHORT_TERM')}
               className={`px-3 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                mode === 'SHORT_TERM' ? 'tactile-key text-slate-100' : 'text-slate-400 hover:text-slate-200'
+                mode === 'SHORT_TERM' ? 'tactile-key text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               Short-Term
@@ -599,7 +786,7 @@ export default function App() {
             type="button"
             onClick={() => void handleAnalyze()}
             disabled={isAnalyzing || candles.length < 15}
-            className="tactile-cta px-4 py-1.5 text-xs font-semibold text-slate-950 rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="tactile-cta px-4 py-1.5 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             {isAnalyzing ? 'Analyzing...' : 'Analyze'}
           </button>
@@ -628,37 +815,37 @@ export default function App() {
           <div
             className={
               isFullChart
-                ? 'fixed inset-0 z-50 bg-[#080B12] flex flex-col overflow-hidden'
+                ? 'fixed inset-0 z-50 bg-white flex flex-col overflow-hidden'
                 : 'slab-surface rounded-xl overflow-hidden flex flex-col'
             }
           >
             {/* Toolbar */}
-            <div className="px-4 py-2.5 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+            <div className="px-4 py-2.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-4 min-w-0">
                 <div className="min-w-0">
                   <div className="flex items-baseline gap-2">
-                    <h1 className="font-display font-bold text-base text-slate-50 whitespace-nowrap">
+                    <h1 className="font-display font-bold text-base text-slate-900 whitespace-nowrap">
                       {activeCoinMeta?.baseAsset ?? selectedSymbol.replace('USDT', '')}/USDT
                     </h1>
                     {activeCoinMeta?.name && (
-                      <span className="text-xs text-slate-400 truncate">{activeCoinMeta.name}</span>
+                      <span className="text-xs text-slate-500 truncate">{activeCoinMeta.name}</span>
                     )}
                   </div>
-                  <div className="text-[11px] font-mono text-slate-400 md:hidden">
+                  <div className="text-[11px] font-mono text-slate-500 md:hidden">
                     {provider} · <span className={connColor}>{connLabel}</span>
                   </div>
                 </div>
 
-                <div className="pl-4 border-l border-white/[0.07] font-mono tabular-nums flex items-baseline gap-2">
-                  <span className="text-sm font-semibold text-slate-50">
+                <div className="pl-4 border-l border-slate-200 font-mono tabular-nums flex items-baseline gap-2">
+                  <span className="text-sm font-semibold text-slate-900">
                     {displayPrice ? `$${formatPrice(displayPrice)}` : '—'}
                   </span>
                   {activeCoinMeta && (
                     <span
-                      className={`text-xs ${
+                      className={`text-xs font-medium ${
                         activeCoinMeta.priceChangePercent24h >= 0
-                          ? 'text-emerald-400'
-                          : 'text-rose-400'
+                          ? 'text-emerald-600'
+                          : 'text-rose-600'
                       }`}
                     >
                       {activeCoinMeta.priceChangePercent24h >= 0 ? '+' : ''}
@@ -678,14 +865,14 @@ export default function App() {
                       onClick={() => handleSelectTimeframe(tf)}
                       className={`px-2 py-1 text-xs font-mono rounded-md cursor-pointer transition-all ${
                         timeframe === tf
-                          ? 'tactile-key text-sky-300 font-semibold'
-                          : 'text-slate-400 hover:text-slate-200'
+                          ? 'tactile-key text-sky-700 font-semibold'
+                          : 'text-slate-500 hover:text-slate-900'
                       }`}
                     >
                       {tf.toUpperCase()}
                     </button>
                   ))}
-                  <span className="text-white/10 px-0.5">|</span>
+                  <span className="text-slate-300 px-0.5">|</span>
                   {SHORT_TERM_TIMEFRAMES.map((tf) => (
                     <button
                       key={tf}
@@ -693,8 +880,8 @@ export default function App() {
                       onClick={() => handleSelectTimeframe(tf)}
                       className={`px-2 py-1 text-xs font-mono rounded-md cursor-pointer transition-all ${
                         timeframe === tf
-                          ? 'tactile-key text-sky-300 font-semibold'
-                          : 'text-slate-400 hover:text-slate-200'
+                          ? 'tactile-key text-sky-700 font-semibold'
+                          : 'text-slate-500 hover:text-slate-900'
                       }`}
                     >
                       {tf.toUpperCase()}
@@ -703,65 +890,107 @@ export default function App() {
                 </div>
 
                 {/* Overlays */}
-                <div className="flex items-center gap-1 text-[11px]">
-                  {(
-                    [
-                      ['mainChannel', 'Old Main'],
-                      ['secondaryChannel', 'Forming'],
-                      ['minorChannel', 'Minor'],
-                      ['fibonacci', 'Main Fib'],
-                      ['formingFibonacci', 'Form Fib'],
-                      ['markers', 'Marks'],
-                      ['volume', 'Vol'],
-                    ] as Array<[keyof OverlayVisibility, string]>
-                  ).map(([key, label]) => {
-                    const isMain = key === 'mainChannel';
-                    const isFormFib = key === 'formingFibonacci';
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
-                        title={
-                          isMain
-                            ? 'Keep Old Main Channel (Peak to Bottom) highlighted'
-                            : isFormFib
-                            ? 'Double Fib: Show Forming Channel Fibonacci levels for multi-target breakdown levels'
-                            : undefined
-                        }
-                        className={`px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                          overlays[key]
-                            ? isMain
-                              ? 'tactile-key text-amber-200 border border-amber-400/35'
-                              : isFormFib
-                              ? 'tactile-key text-cyan-200 border border-cyan-400/35'
-                              : 'tactile-key text-slate-100'
-                            : 'recessed-well text-slate-500 hover:text-slate-300'
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <div className="relative" ref={overlaysMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setOverlaysMenuOpen((v) => !v)}
+                      aria-expanded={overlaysMenuOpen}
+                      title="Show or hide chart overlays"
+                      className={`px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                        overlaysMenuOpen
+                          ? 'tactile-key text-sky-700 border border-sky-500/40 bg-sky-50/70'
+                          : 'tactile-key text-slate-700 hover:text-slate-950'
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5 text-sky-600" />
+                      <span>Overlays</span>
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {Object.values(overlays).filter(Boolean).length}/{Object.keys(overlays).length}
+                      </span>
+                      <ChevronDown
+                        className={`w-3 h-3 text-slate-400 transition-transform ${
+                          overlaysMenuOpen ? 'rotate-180' : ''
                         }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
+                      />
+                    </button>
+
+                    {overlaysMenuOpen && (
+                      <div className="absolute left-0 xl:left-auto xl:right-0 top-full mt-2 w-52 slab-raised rounded-xl p-1.5 z-40">
+                        <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-slate-200/70">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            Chart Overlays
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setOverlaysMenuOpen(false)}
+                            className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                            title="Hide menu"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex flex-col gap-0.5">
+                          {(
+                            [
+                              ['mainChannel', 'Old Main', TrendingUp, 'text-amber-600', 'Keep Old Main Channel (Peak to Bottom) highlighted'],
+                              ['secondaryChannel', 'Forming', Activity, 'text-emerald-600', 'Show Forming / Counter Channel'],
+                              ['minorChannel', 'Minor', GitBranch, 'text-violet-600', 'Show Minor Channel'],
+                              ['fibonacci', 'Main Fib', Percent, 'text-sky-600', 'Show Main Fibonacci Levels & 23.61% Zone'],
+                              ['formingFibonacci', 'Form Fib', Split, 'text-cyan-600', 'Double Fib: Show Forming Channel Fibonacci levels'],
+                              ['markers', 'Marks', MapPin, 'text-sky-600', 'Show Touch, Wick & XXX Markers'],
+                              ['volume', 'Vol', BarChart2, 'text-emerald-600', 'Show Volume Bars'],
+                            ] as Array<[keyof OverlayVisibility, string, typeof TrendingUp, string, string]>
+                          ).map(([key, label, Icon, iconColor, tooltip]) => {
+                            const active = overlays[key];
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
+                                title={tooltip}
+                                className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                                  active
+                                    ? 'bg-slate-100/90 text-slate-900 hover:bg-slate-100'
+                                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? iconColor : 'text-slate-400'}`} />
+                                  <span className="truncate font-medium">{label}</span>
+                                </span>
+                                {active ? (
+                                  <Eye className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                ) : (
+                                  <EyeOff className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
                   <button
                     type="button"
                     onClick={() => setIsFullChart((v) => !v)}
                     title={isFullChart ? 'Exit full chart (Esc)' : 'View full chart'}
-                    className={`ml-1 px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                       isFullChart
-                        ? 'tactile-key text-sky-200 border border-sky-400/40'
-                        : 'tactile-key text-slate-200 hover:text-white'
+                        ? 'tactile-key text-sky-700 border border-sky-500/40 bg-sky-50/70'
+                        : 'tactile-key text-slate-700 hover:text-slate-950'
                     }`}
                   >
                     {isFullChart ? (
                       <>
-                        <Minimize2 className="w-3 h-3 text-sky-300" />
+                        <Minimize2 className="w-3 h-3 text-sky-600" />
                         <span>Exit Full</span>
                       </>
                     ) : (
                       <>
-                        <Maximize2 className="w-3 h-3 text-sky-300" />
+                        <Maximize2 className="w-3 h-3 text-sky-600" />
                         <span>View Full</span>
                       </>
                     )}
@@ -771,7 +1000,7 @@ export default function App() {
             </div>
 
             {(fallbackNotice || connectionStatus === 'STALE') && (
-              <div className="px-4 py-1.5 bg-amber-950/30 border-b border-amber-500/25 text-xs text-amber-300">
+              <div className="px-4 py-1.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">
                 {fallbackNotice || connectionDetail}
               </div>
             )}
@@ -781,15 +1010,15 @@ export default function App() {
               <main className="flex-1 min-w-0 relative flex flex-col">
                 {chartError ? (
                   <div className="flex-1 min-h-[460px] flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting">
-                    <AlertCircle className="w-8 h-8 text-rose-400" />
-                    <div className="text-sm font-medium text-slate-200">
+                    <AlertCircle className="w-8 h-8 text-rose-600" />
+                    <div className="text-sm font-medium text-slate-800">
                       Market Data Unavailable
                     </div>
-                    <p className="text-xs text-slate-400 max-w-md">{chartError}</p>
+                    <p className="text-xs text-slate-500 max-w-md">{chartError}</p>
                     <button
                       type="button"
                       onClick={() => void loadMarketChart(selectedSymbol, timeframe, true)}
-                      className="tactile-key px-4 py-2 text-xs font-medium text-slate-100 rounded-lg flex items-center gap-2 cursor-pointer"
+                      className="tactile-key px-4 py-2 text-xs font-medium text-slate-800 rounded-lg flex items-center gap-2 cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Retry
@@ -797,7 +1026,7 @@ export default function App() {
                   </div>
                 ) : isLoadingChart && candles.length === 0 ? (
                   <div className="flex-1 min-h-[460px] flex items-center justify-center chart-stage-lighting">
-                    <div className="text-xs font-mono text-slate-400">
+                    <div className="text-xs font-mono text-slate-500">
                       Loading {selectedSymbol} · {timeframe.toUpperCase()}...
                     </div>
                   </div>
@@ -823,6 +1052,7 @@ export default function App() {
                 <AnalysisPanel
                   symbol={selectedSymbol}
                   analysis={singleAnalysis}
+                  volumePoolOverride={displayedVolumePool}
                   mtf={activeMtf}
                   validationRecord={validationRecord}
                   aiExplanation={aiExplanation}
@@ -846,6 +1076,32 @@ export default function App() {
               )}
             </div>
           </div>
+
+          {!isFullChart && displayedVolumePool && (
+            <VolumePoolBoxes
+              symbol={selectedSymbol}
+              volumePool={displayedVolumePool}
+              onCountLive={() => void handleCountLiveVolume()}
+              isCountingLive={isCountingLive}
+              lastCountedAt={
+                countedPoolState?.key === `${selectedSymbol}:${timeframe}`
+                  ? countedPoolState.countedAt
+                  : null
+              }
+              hasPendingLiveDelta={hasPendingLiveDelta}
+            />
+          )}
+
+          {!isFullChart && (
+            <MarketSummaryBox
+              summary={globalMarketSummary}
+              activeChartTimeframe={timeframe}
+              onSelectChartTimeframe={handleSelectTimeframe}
+              onRefreshAllTimeframes={() => void handleRefreshAllTimeframes()}
+              isRefreshingAll={isRefreshingAllTfs}
+              lastSyncedAt={summarySyncedAt}
+            />
+          )}
 
           <BottomWorkspace
             symbol={selectedSymbol}

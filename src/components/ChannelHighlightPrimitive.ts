@@ -49,7 +49,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
           const topY = Math.min(yHigh, yLow) * vRatio;
           const height = Math.max(2 * vRatio, Math.abs(yLow - yHigh) * vRatio);
           ctx.save();
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.08)';
+          ctx.fillStyle = 'rgba(217, 119, 6, 0.09)';
           ctx.fillRect(0, topY, bitmapSize.width, height);
           ctx.restore();
         }
@@ -90,21 +90,21 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             const isBearish = ch.direction === 'BEARISH';
             const isBullish = ch.direction === 'BULLISH';
             const fillMain = isBearish
-              ? 'rgba(244, 63, 94, 0.10)'
+              ? 'rgba(225, 29, 72, 0.08)'
               : isBullish
-              ? 'rgba(16, 185, 129, 0.10)'
-              : 'rgba(148, 163, 184, 0.08)';
+              ? 'rgba(5, 150, 105, 0.08)'
+              : 'rgba(100, 116, 139, 0.07)';
             const fillProj = isBearish
-              ? 'rgba(244, 63, 94, 0.045)'
+              ? 'rgba(225, 29, 72, 0.035)'
               : isBullish
-              ? 'rgba(16, 185, 129, 0.045)'
-              : 'rgba(148, 163, 184, 0.035)';
+              ? 'rgba(5, 150, 105, 0.035)'
+              : 'rgba(100, 116, 139, 0.03)';
             const strokeAccent = isBearish
-              ? 'rgba(251, 113, 133, 0.55)'
+              ? 'rgba(225, 29, 72, 0.55)'
               : isBullish
-              ? 'rgba(52, 211, 153, 0.55)'
-              : 'rgba(148, 163, 184, 0.45)';
-            const tagTextColor = isBearish ? '#FDA4AF' : isBullish ? '#6EE7B7' : '#CBD5E1';
+              ? 'rgba(5, 150, 105, 0.55)'
+              : 'rgba(100, 116, 139, 0.5)';
+            const tagTextColor = isBearish ? '#BE123C' : isBullish ? '#047857' : '#334155';
 
             const sx = startXRaw * hRatio;
             const ex = endImpulseXRaw * hRatio;
@@ -160,7 +160,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
               Math.min(bitmapSize.height - boxH - 4 * vRatio, uyS - boxH - 5 * vRatio)
             );
 
-            ctx.fillStyle = 'rgba(11, 15, 24, 0.86)';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
             ctx.strokeStyle = strokeAccent;
             ctx.lineWidth = Math.max(1, vRatio);
             ctx.beginPath();
@@ -195,7 +195,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
           const topY = Math.min(fyH, fyL) * vRatio;
           const height = Math.max(2 * vRatio, Math.abs(fyL - fyH) * vRatio);
           ctx.save();
-          ctx.fillStyle = 'rgba(34, 211, 238, 0.08)';
+          ctx.fillStyle = 'rgba(8, 145, 178, 0.08)';
           ctx.fillRect(startX, topY, endX - startX, height);
           ctx.restore();
         }
@@ -215,10 +215,10 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
           const isExtreme = lvl.label === '0%' || lvl.label === '100%';
 
           ctx.strokeStyle = is2361
-            ? 'rgba(34, 211, 238, 0.92)'
+            ? 'rgba(8, 145, 178, 0.9)'
             : isExtreme
-            ? 'rgba(56, 189, 248, 0.72)'
-            : 'rgba(34, 211, 238, 0.45)';
+            ? 'rgba(2, 132, 199, 0.72)'
+            : 'rgba(8, 145, 178, 0.42)';
           ctx.lineWidth = is2361 ? Math.max(1.5, 1.5 * vRatio) : Math.max(1, vRatio);
           ctx.setLineDash(isExtreme ? [6 * hRatio, 3 * hRatio] : [3 * hRatio, 3 * hRatio]);
 
@@ -239,9 +239,9 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             const tagY = Math.max(4 * vRatio, Math.min(bitmapSize.height - boxH - 4 * vRatio, y - boxH / 2));
 
             ctx.setLineDash([]);
-            ctx.fillStyle = 'rgba(11, 15, 24, 0.84)';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
             ctx.fillRect(tagX, tagY, boxW, boxH);
-            ctx.fillStyle = is2361 ? '#22D3EE' : isExtreme ? '#7DD3FC' : 'rgba(103, 232, 249, 0.85)';
+            ctx.fillStyle = is2361 ? '#0E7490' : isExtreme ? '#0369A1' : 'rgba(8, 145, 178, 0.9)';
             ctx.fillText(tag, tagX + padX, tagY + boxH / 2);
           }
         }

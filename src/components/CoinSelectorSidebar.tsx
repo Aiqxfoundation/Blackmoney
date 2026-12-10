@@ -83,13 +83,13 @@ export function CoinSelectorSidebar({
 
   const content = (
     <div className="flex flex-col h-full slab-surface rounded-xl overflow-hidden">
-      <div className="p-3.5 border-b border-white/[0.06]">
+      <div className="p-3.5 border-b border-slate-200/80">
         <div className="flex items-center justify-between mb-3 lg:hidden">
-          <span className="text-xs font-semibold text-slate-200">Markets</span>
+          <span className="text-xs font-semibold text-slate-800">Markets</span>
           <button
             type="button"
             onClick={onCloseMobile}
-            className="p-1.5 text-slate-400 hover:text-slate-100 rounded cursor-pointer"
+            className="p-1.5 text-slate-500 hover:text-slate-900 rounded cursor-pointer"
             aria-label="Close markets"
           >
             <X className="w-4 h-4" />
@@ -97,14 +97,14 @@ export function CoinSelectorSidebar({
         </div>
 
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search symbol or coin..."
             aria-label="Search cryptocurrency"
-            className="w-full recessed-well text-slate-100 placeholder-slate-500 text-xs pl-8 pr-3 py-2 rounded-lg focus:outline-none focus:border-sky-500/60"
+            className="w-full recessed-well text-slate-900 placeholder-slate-400 text-xs pl-8 pr-3 py-2 rounded-lg focus:outline-none focus:border-sky-500"
           />
         </div>
 
@@ -123,8 +123,8 @@ export function CoinSelectorSidebar({
               onClick={() => setActiveTab(tab)}
               className={`py-1.5 text-[11px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
                 activeTab === tab
-                  ? 'tactile-key text-slate-100'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'tactile-key text-slate-900 font-semibold'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               {label}
@@ -137,16 +137,16 @@ export function CoinSelectorSidebar({
         {isLoadingSymbols && symbols.length === 0 ? (
           <div className="p-2.5 space-y-2">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="h-11 bg-white/[0.03] rounded-lg animate-pulse" />
+              <div key={i} className="h-11 bg-slate-200/70 rounded-lg animate-pulse" />
             ))}
           </div>
         ) : symbolError && symbols.length === 0 ? (
-          <div className="p-4 text-xs text-rose-400 space-y-2.5">
+          <div className="p-4 text-xs text-rose-600 space-y-2.5">
             <p>{symbolError}</p>
             <button
               type="button"
               onClick={onRetrySymbols}
-              className="tactile-key px-3 py-1.5 text-slate-200 rounded-lg cursor-pointer"
+              className="tactile-key px-3 py-1.5 text-slate-800 rounded-lg cursor-pointer"
             >
               Retry Feed
             </button>
@@ -180,8 +180,8 @@ export function CoinSelectorSidebar({
                 }}
                 className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${
                   isSelected
-                    ? 'slab-raised'
-                    : 'hover:bg-white/[0.025] border border-transparent'
+                    ? 'bg-sky-50/90 border border-sky-200 shadow-2xs'
+                    : 'hover:bg-slate-100/75 border border-transparent'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -192,26 +192,26 @@ export function CoinSelectorSidebar({
                       onToggleFavorite(coin.symbol);
                     }}
                     aria-label={isFav ? `Remove ${coin.baseAsset} from favorites` : `Add ${coin.baseAsset} to favorites`}
-                    className="p-1 text-slate-500 hover:text-amber-400 cursor-pointer shrink-0"
+                    className="p-1 text-slate-400 hover:text-amber-500 cursor-pointer shrink-0"
                   >
                     <Star
                       className={`w-3.5 h-3.5 ${
-                        isFav ? 'fill-amber-400 text-amber-400' : 'text-slate-600'
+                        isFav ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
                       }`}
                     />
                   </button>
                   <div className="min-w-0">
                     <div className="flex items-baseline gap-1">
-                      <span className="text-xs font-semibold text-slate-100 truncate">
+                      <span className="text-xs font-semibold text-slate-900 truncate">
                         {coin.baseAsset}
                       </span>
-                      <span className="text-[10px] text-slate-500 font-mono">/{coin.quoteAsset}</span>
+                      <span className="text-[10px] text-slate-400 font-mono">/{coin.quoteAsset}</span>
                     </div>
-                    <div className="text-[11px] text-slate-400 truncate max-w-[112px]">
+                    <div className="text-[11px] text-slate-500 truncate max-w-[112px]">
                       {coin.name}
                     </div>
                     {isFav && bgSummary && (
-                      <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate">
+                      <div className="text-[10px] font-mono text-slate-500 mt-0.5 truncate">
                         {bgSummary.trend} · {bgSummary.status}
                       </div>
                     )}
@@ -219,12 +219,12 @@ export function CoinSelectorSidebar({
                 </div>
 
                 <div className="text-right font-mono tabular-nums shrink-0 ml-2">
-                  <div className="text-xs font-medium text-slate-100">
+                  <div className="text-xs font-medium text-slate-900">
                     ${formatPrice(coin.price)}
                   </div>
                   <div
                     className={`text-[11px] ${
-                      isPositive ? 'text-emerald-400' : 'text-rose-400'
+                      isPositive ? 'text-emerald-600' : 'text-rose-600'
                     }`}
                   >
                     {isPositive ? '+' : ''}
@@ -248,7 +248,7 @@ export function CoinSelectorSidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex p-2">
           <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

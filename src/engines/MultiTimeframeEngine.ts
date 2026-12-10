@@ -40,7 +40,7 @@ export class MultiTimeframeEngine {
             ),
           };
         }
-        const res = await HistoricalCandleService.fetchKlines(symbol, tf, 300);
+        const res = await HistoricalCandleService.fetchKlines(symbol, tf, 1000);
         return {
           tf,
           analysis: StrategyValidationEngine.analyzeSingleTimeframe(
@@ -59,6 +59,18 @@ export class MultiTimeframeEngine {
     }
 
     return this.computeAlignment(mode, timeframes, analyses);
+  }
+
+  static async analyzeAllTimeframes(
+    symbol: string,
+    fibOrientation: FibOrientationMode = 'USER_SPEC_6C',
+    preloaded?: Partial<Record<Timeframe, { candles: import('../types/market').Candle[]; hasOrderSideVolume: boolean }>>
+  ): Promise<{ longTerm: MultiTimeframeResult; shortTerm: MultiTimeframeResult }> {
+    const [longTerm, shortTerm] = await Promise.all([
+      this.analyzeMode(symbol, 'LONG_TERM', fibOrientation, preloaded),
+      this.analyzeMode(symbol, 'SHORT_TERM', fibOrientation, preloaded),
+    ]);
+    return { longTerm, shortTerm };
   }
 
   static computeAlignment(

@@ -26,14 +26,15 @@ export class HistoricalCandleService {
     symbol: string,
     interval: Timeframe,
     limit = 400,
-    endTimeMs?: number
+    endTimeMs?: number,
+    forceRefresh = false
   ): Promise<HistoricalCandlesResponse> {
     const upperSymbol = symbol.toUpperCase();
     const key = `${upperSymbol}:${interval}:${limit}:${endTimeMs ?? 'latest'}`;
     const existing = this.cache.get(key);
     const ttl = interval === '1m' ? 3500 : interval === '5m' ? 8000 : 18000;
 
-    if (existing && !endTimeMs && Date.now() - existing.fetchedAt < ttl) {
+    if (!forceRefresh && existing && !endTimeMs && Date.now() - existing.fetchedAt < ttl) {
       return existing;
     }
 
@@ -44,6 +45,9 @@ export class HistoricalCandleService {
     });
     if (endTimeMs) {
       params.set('endTime', String(endTimeMs));
+    }
+    if (forceRefresh) {
+      params.set('fresh', '1');
     }
 
     // 1. Primary path: Express backend market proxy (includes caching + Kraken/Coinbase fallback)
@@ -68,7 +72,17 @@ export class HistoricalCandleService {
 
     // 2. Direct browser fallback to CORS-enabled Binance Vision public market-data API
     try {
-      const bRes = await fetch(`https://data-api.binance.vision/api/v3/klines?${params.toString()}`);
+      const directParams = new URLSearchParams({
+        symbol: upperSymbol,
+        interval,
+        limit: String(limit),
+      });
+      if (endTimeMs) {
+        directParams.set('endTime', String(endTimeMs));
+      }
+      const bRes = await fetch(
+        `https://data-api.binance.vision/api/v3/klines?${directParams.toString()}`
+      );
       if (!bRes.ok) {
         throw new Error(`Binance Vision HTTP ${bRes.status}`);
       }
@@ -125,7 +139,25 @@ export class HistoricalCandleService {
       ) {
         continue;
       }
-      byTime.set(c.time, c);
+      const existing = byTime.get(c.time);
+      if (!existing) {
+        byTime.set(c.time, c);
+      } else {
+        // Keep the entry with the most complete order-side volume and latest state
+        const incomingHasTaker =
+          c.takerBuyBaseVolume !== null && Number.isFinite(c.takerBuyBaseVolume);
+        const existingHasTaker =
+          existing.takerBuyBaseVolume !== null && Number.isFinite(existing.takerBuyBaseVolume);
+
+        if (!incomingHasTaker && existingHasTaker && Math.abs(c.volume - existing.volume) < 1e-6) {
+          byTime.set(c.time, {
+            ...c,
+            takerBuyBaseVolume: existing.takerBuyBaseVolume,
+          });
+        } else {
+          byTime.set(c.time, c);
+        }
+      }
     }
     return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
   }

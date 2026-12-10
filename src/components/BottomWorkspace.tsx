@@ -91,21 +91,21 @@ export function BottomWorkspace({
     return (
       <div className="p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="font-semibold text-slate-200">
+          <div className="font-semibold text-slate-800">
             {symbol} · {modeLabel}:{' '}
             <span
               className={
                 mtf.alignment === 'ALL_ALIGNED_BULLISH'
-                  ? 'text-emerald-400'
+                  ? 'text-emerald-600'
                   : mtf.alignment === 'ALL_ALIGNED_BEARISH'
-                  ? 'text-rose-400'
-                  : 'text-amber-300'
+                  ? 'text-rose-600'
+                  : 'text-amber-600'
               }
             >
               {mtf.alignmentLabel}
             </span>
           </div>
-          <div className="font-mono text-[11px] text-slate-400">
+          <div className="font-mono text-[11px] text-slate-500">
             HTF {mtf.higherTimeframeBias} · LTF {mtf.lowerTimeframeBias}
           </div>
         </div>
@@ -120,38 +120,38 @@ export function BottomWorkspace({
                 key={tf}
                 type="button"
                 onClick={() => onSelectTimeframe(tf)}
-                className="text-left p-3.5 slab-raised hover:brightness-110 rounded-xl transition-all cursor-pointer space-y-1.5"
+                className="text-left p-3.5 bg-slate-50/90 hover:bg-white border border-slate-200/80 hover:border-slate-300 shadow-2xs rounded-xl transition-all cursor-pointer space-y-1.5"
               >
                 <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="font-semibold text-slate-100">{tf.toUpperCase()}</span>
+                  <span className="font-semibold text-slate-900">{tf.toUpperCase()}</span>
                   <span
                     className={
                       a.trend === 'BULLISH'
-                        ? 'text-emerald-400'
+                        ? 'text-emerald-600'
                         : a.trend === 'BEARISH'
-                        ? 'text-rose-400'
-                        : 'text-slate-400'
+                        ? 'text-rose-600'
+                        : 'text-slate-500'
                     }
                   >
                     {a.trend}
                   </span>
                 </div>
-                <div className="text-[11px] text-slate-400 font-mono tabular-nums">
+                <div className="text-[11px] text-slate-500 font-mono tabular-nums">
                   Prev Ch: {ch ? `${ch.quality} (${ch.totalTouches}T)` : 'None'}
                 </div>
-                <div className="text-[11px] text-amber-300/90 font-mono tabular-nums">
+                <div className="text-[11px] text-amber-700 font-mono tabular-nums">
                   23.61%: {a.fibonacci ? `$${formatPrice(a.fibonacci.fib2361)}` : '—'}
                 </div>
-                <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-white/[0.06]">
-                  <span className="text-slate-400">{a.setupDirection} {a.setupType !== 'NONE' ? a.setupType : ''}</span>
+                <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200/80">
+                  <span className="text-slate-500">{a.setupDirection} {a.setupType !== 'NONE' ? a.setupType : ''}</span>
                   <span
                     className={`font-semibold ${
                       a.signalStatus === 'CONFIRMED'
-                        ? 'text-emerald-400'
+                        ? 'text-emerald-600'
                         : a.signalStatus === 'FORMING'
-                        ? 'text-amber-300'
+                        ? 'text-amber-600'
                         : a.signalStatus === 'INVALIDATED'
-                        ? 'text-rose-400'
+                        ? 'text-rose-600'
                         : 'text-slate-500'
                     }`}
                   >
@@ -170,7 +170,7 @@ export function BottomWorkspace({
 
   return (
     <section className="slab-surface rounded-xl overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/[0.06]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/80">
         <div className="flex items-center gap-1 overflow-x-auto recessed-well p-1 rounded-lg">
           {(
             [
@@ -186,8 +186,8 @@ export function BottomWorkspace({
               onClick={() => setTab(id)}
               className={`px-3 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 tab === id
-                  ? 'tactile-key text-slate-100'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'tactile-key text-slate-900 font-semibold'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               {label}
@@ -207,7 +207,7 @@ export function BottomWorkspace({
                 type="button"
                 onClick={() => setHistoryFilter('LIVE')}
                 className={`px-3 py-1 text-xs rounded-md cursor-pointer whitespace-nowrap ${
-                  historyFilter === 'LIVE' ? 'tactile-key text-slate-100' : 'text-slate-400'
+                  historyFilter === 'LIVE' ? 'tactile-key text-slate-900 font-semibold' : 'text-slate-500'
                 }`}
               >
                 Live ({liveHistory.length})
@@ -216,7 +216,7 @@ export function BottomWorkspace({
                 type="button"
                 onClick={() => setHistoryFilter('HISTORICAL')}
                 className={`px-3 py-1 text-xs rounded-md cursor-pointer whitespace-nowrap ${
-                  historyFilter === 'HISTORICAL' ? 'tactile-key text-slate-100' : 'text-slate-400'
+                  historyFilter === 'HISTORICAL' ? 'tactile-key text-slate-900 font-semibold' : 'text-slate-500'
                 }`}
               >
                 Historical ({historicalHistory.length})
@@ -227,7 +227,7 @@ export function BottomWorkspace({
               <button
                 type="button"
                 onClick={() => onClearHistory(historyFilter)}
-                className="text-xs text-slate-400 hover:text-rose-400 flex items-center gap-1 cursor-pointer"
+                className="text-xs text-slate-500 hover:text-rose-600 flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Clear
@@ -243,7 +243,7 @@ export function BottomWorkspace({
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs font-mono tabular-nums border-collapse">
                 <thead>
-                  <tr className="border-b border-white/[0.06] text-slate-400">
+                  <tr className="border-b border-slate-200 text-slate-500">
                     <th className="py-2 pr-3 font-medium">Time</th>
                     <th className="py-2 pr-3 font-medium">Market</th>
                     <th className="py-2 pr-3 font-medium">TF</th>
@@ -254,38 +254,38 @@ export function BottomWorkspace({
                     <th className="py-2 font-medium text-right">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/[0.04]">
+                <tbody className="divide-y divide-slate-100">
                   {activeRecords.slice(0, 20).map((rec) => (
-                    <tr key={rec.id} className="hover:bg-white/[0.02]">
-                      <td className="py-2 pr-3 text-slate-400 whitespace-nowrap">
+                    <tr key={rec.id} className="hover:bg-slate-50">
+                      <td className="py-2 pr-3 text-slate-500 whitespace-nowrap">
                         {formatTimestampUTC(rec.dataTimestamp)}
                       </td>
-                      <td className="py-2 pr-3 text-slate-200 whitespace-nowrap">
+                      <td className="py-2 pr-3 text-slate-900 font-medium whitespace-nowrap">
                         {rec.coin}
                       </td>
-                      <td className="py-2 pr-3 text-slate-300">{rec.timeframe.toUpperCase()}</td>
+                      <td className="py-2 pr-3 text-slate-700">{rec.timeframe.toUpperCase()}</td>
                       <td
                         className={`py-2 pr-3 ${
                           rec.trendDirection === 'BULLISH'
-                            ? 'text-emerald-400'
+                            ? 'text-emerald-600'
                             : rec.trendDirection === 'BEARISH'
-                            ? 'text-rose-400'
-                            : 'text-slate-400'
+                            ? 'text-rose-600'
+                            : 'text-slate-500'
                         }`}
                       >
                         {rec.trendDirection}
                       </td>
-                      <td className="py-2 pr-3 text-slate-200">${formatPrice(rec.currentPrice)}</td>
-                      <td className="py-2 pr-3 text-amber-300">${formatPrice(rec.fib2361)}</td>
-                      <td className="py-2 pr-3 text-slate-400">{rec.xxxStatus.replace(/_/g, ' ')}</td>
+                      <td className="py-2 pr-3 text-slate-900">${formatPrice(rec.currentPrice)}</td>
+                      <td className="py-2 pr-3 text-amber-700">${formatPrice(rec.fib2361)}</td>
+                      <td className="py-2 pr-3 text-slate-500">{rec.xxxStatus.replace(/_/g, ' ')}</td>
                       <td
                         className={`py-2 text-right font-semibold ${
                           rec.signalStatus === 'CONFIRMED'
-                            ? 'text-emerald-400'
+                            ? 'text-emerald-600'
                             : rec.signalStatus === 'FORMING'
-                            ? 'text-amber-300'
+                            ? 'text-amber-600'
                             : rec.signalStatus === 'INVALIDATED'
-                            ? 'text-rose-400'
+                            ? 'text-rose-600'
                             : 'text-slate-500'
                         }`}
                       >
@@ -303,7 +303,7 @@ export function BottomWorkspace({
       {tab === 'TESTING' && (
         <div className="p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-slate-200">Manual Reference Comparison</h3>
+            <h3 className="text-xs font-semibold text-slate-800">Manual Reference Comparison</h3>
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -311,7 +311,7 @@ export function BottomWorkspace({
                   onUpdateManualChannel(defaultManual);
                   onToggleTestingMode(true);
                 }}
-                className="tactile-key px-3 py-1.5 text-xs text-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                className="tactile-key px-3 py-1.5 text-xs text-slate-800 rounded-lg cursor-pointer whitespace-nowrap"
               >
                 Seed Auto
               </button>
@@ -320,8 +320,8 @@ export function BottomWorkspace({
                 onClick={() => onToggleTestingMode(!testingMode)}
                 className={`px-3 py-1.5 text-xs font-medium rounded-lg cursor-pointer whitespace-nowrap ${
                   testingMode
-                    ? 'bg-pink-600 text-white shadow-md'
-                    : 'recessed-well text-slate-300'
+                    ? 'bg-pink-600 text-white shadow-sm'
+                    : 'recessed-well text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {testingMode ? 'Overlay On' : 'Overlay Off'}
@@ -331,7 +331,7 @@ export function BottomWorkspace({
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <label className="space-y-1">
-              <span className="text-slate-400 block">Upper Start</span>
+              <span className="text-slate-500 block">Upper Start</span>
               <input
                 type="number"
                 step="any"
@@ -343,11 +343,11 @@ export function BottomWorkspace({
                   });
                   onToggleTestingMode(true);
                 }}
-                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-100"
+                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-900"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-400 block">Upper End</span>
+              <span className="text-slate-500 block">Upper End</span>
               <input
                 type="number"
                 step="any"
@@ -359,11 +359,11 @@ export function BottomWorkspace({
                   });
                   onToggleTestingMode(true);
                 }}
-                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-100"
+                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-900"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-400 block">Lower Start</span>
+              <span className="text-slate-500 block">Lower Start</span>
               <input
                 type="number"
                 step="any"
@@ -375,11 +375,11 @@ export function BottomWorkspace({
                   });
                   onToggleTestingMode(true);
                 }}
-                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-100"
+                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-900"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-slate-400 block">Lower End</span>
+              <span className="text-slate-500 block">Lower End</span>
               <input
                 type="number"
                 step="any"
@@ -391,16 +391,16 @@ export function BottomWorkspace({
                   });
                   onToggleTestingMode(true);
                 }}
-                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-100"
+                className="w-full recessed-well rounded-lg px-2.5 py-1.5 font-mono text-slate-900"
               />
             </label>
           </div>
 
           {comparison && (
             <div className="recessed-well rounded-lg p-3 text-xs font-mono tabular-nums space-y-1">
-              <div className="text-slate-200 font-semibold">{comparison.verdict}</div>
+              <div className="text-slate-900 font-semibold">{comparison.verdict}</div>
               {comparison.autoAvailable && (
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-400">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-500">
                   <span>Upper {comparison.upperEndDeltaPct?.toFixed(2)}%</span>
                   <span>Lower {comparison.lowerEndDeltaPct?.toFixed(2)}%</span>
                   <span>Overlap {comparison.overlapPct?.toFixed(1)}%</span>

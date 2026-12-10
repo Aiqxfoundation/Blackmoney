@@ -15,6 +15,7 @@ import { ChannelDetectionEngine } from './ChannelDetectionEngine';
 import { FibonacciEngine } from './FibonacciEngine';
 import { TrendDetectionEngine } from './TrendDetectionEngine';
 import { VolumeAnalysisEngine } from './VolumeAnalysisEngine';
+import { VolumePoolEngine } from './VolumePoolEngine';
 import { XXXDetectionEngine } from './XXXDetectionEngine';
 
 export class StrategyValidationEngine {
@@ -55,6 +56,12 @@ export class StrategyValidationEngine {
         ? FibonacciEngine.calculate(formingChannel, candles, fibOrientation)
         : null;
     const volume = VolumeAnalysisEngine.analyze(candles, hasOrderSideVolume);
+    const volumePool = VolumePoolEngine.analyze(
+      candles,
+      previousChannel,
+      formingChannel && formingChannel !== previousChannel ? formingChannel : null,
+      hasOrderSideVolume
+    );
 
     // Evaluate XXX on the active channel price is trading in:
     // If an established counter-trend Forming Channel (>= 10 bars) is underway, inspect it first;
@@ -332,6 +339,7 @@ export class StrategyValidationEngine {
       fibonacci,
       formingFibonacci,
       volume,
+      volumePool,
       xxx,
       priceZone,
       setupDirection,

@@ -138,11 +138,19 @@ export class LiveWebSocketService {
     const runPoll = async () => {
       if (this.destroyed) return;
       try {
-        const res = await HistoricalCandleService.fetchKlines(this.activeSymbol, this.activeInterval, 5);
-        const latest = res.candles[res.candles.length - 1];
-        if (latest && !this.destroyed) {
+        const res = await HistoricalCandleService.fetchKlines(
+          this.activeSymbol,
+          this.activeInterval,
+          50,
+          undefined,
+          true
+        );
+        const recent = res.candles.slice(-5);
+        if (recent.length > 0 && !this.destroyed) {
           this.lastMessageAt = Date.now();
-          this.callbacks?.onCandleUpdate(latest, res.provider);
+          for (const bar of recent) {
+            this.callbacks?.onCandleUpdate(bar, res.provider);
+          }
           this.callbacks?.onStatusChange('LIVE_POLL', `${res.provider} REST live sync`);
         }
       } catch (err) {

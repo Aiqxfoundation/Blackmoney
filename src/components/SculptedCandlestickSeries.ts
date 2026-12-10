@@ -18,6 +18,7 @@ export interface SculptedCandleData extends CustomData<UTCTimestamp> {
   high: number;
   low: number;
   close: number;
+  isGolden?: boolean;
 }
 
 export interface SculptedCandlestickOptions extends CustomSeriesOptions {
@@ -31,20 +32,30 @@ export interface SculptedCandlestickOptions extends CustomSeriesOptions {
   bearBottomColor: string;
   bearSideColor: string;
   bearWickColor: string;
+  goldTopColor: string;
+  goldMidColor: string;
+  goldBottomColor: string;
+  goldSideColor: string;
+  goldWickColor: string;
 }
 
 const DEFAULT_OPTIONS: SculptedCandlestickOptions = {
   ...customSeriesDefaultOptions,
-  bullTopColor: '#6EE7B7',
+  bullTopColor: '#34D399',
   bullMidColor: '#10B981',
   bullBottomColor: '#059669',
-  bullSideColor: '#065F46',
-  bullWickColor: '#34D399',
-  bearTopColor: '#FDA4AF',
+  bullSideColor: '#047857',
+  bullWickColor: '#059669',
+  bearTopColor: '#FB7185',
   bearMidColor: '#F43F5E',
-  bearBottomColor: '#BE123C',
-  bearSideColor: '#881337',
-  bearWickColor: '#FB7185',
+  bearBottomColor: '#E11D48',
+  bearSideColor: '#BE123C',
+  bearWickColor: '#E11D48',
+  goldTopColor: '#FEF08A',
+  goldMidColor: '#F59E0B',
+  goldBottomColor: '#D97706',
+  goldSideColor: '#B45309',
+  goldWickColor: '#D97706',
 };
 
 class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
@@ -126,6 +137,7 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
         const yClose = Math.round(closeY * vRatio);
 
         const isBull = row.close >= row.open;
+        const isGolden = Boolean(row.isGolden);
         const bodyTop = Math.min(yOpen, yClose);
         const bodyBottom = Math.max(yOpen, yClose);
         const bodyHeight = Math.max(Math.round(1.5 * vRatio), bodyBottom - bodyTop);
@@ -142,9 +154,45 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           continue;
         }
 
-        // 1. Soft directional drop shadow on chart stage
-        if (isRichDetail) {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        const topCol = isGolden
+          ? this.options.goldTopColor
+          : isBull
+          ? this.options.bullTopColor
+          : this.options.bearTopColor;
+        const midCol = isGolden
+          ? this.options.goldMidColor
+          : isBull
+          ? this.options.bullMidColor
+          : this.options.bearMidColor;
+        const botCol = isGolden
+          ? this.options.goldBottomColor
+          : isBull
+          ? this.options.bullBottomColor
+          : this.options.bearBottomColor;
+        const sideCol = isGolden
+          ? this.options.goldSideColor
+          : isBull
+          ? this.options.bullSideColor
+          : this.options.bearSideColor;
+        const wickCol = isGolden
+          ? this.options.goldWickColor
+          : isBull
+          ? this.options.bullWickColor
+          : this.options.bearWickColor;
+
+        // 1. Subtle golden aura or directional drop shadow on chart stage
+        if (isGolden) {
+          const padX = Math.max(2, Math.round(3 * hRatio));
+          const padY = Math.max(2, Math.round(3 * vRatio));
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
+          ctx.fillRect(
+            bodyLeft - padX,
+            yHigh - padY,
+            bodyWidthPx + padX * 2,
+            Math.max(bodyHeight, yLow - yHigh) + padY * 2
+          );
+        } else if (isRichDetail) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
           ctx.fillRect(
             bodyLeft + Math.round(2 * hRatio),
             bodyTop + Math.round(3 * vRatio),
@@ -153,10 +201,14 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           );
         }
 
-        // 2. Wick (metallic highlight upper / deeper lower)
+        // 2. Wick: Golden Buy uses Emerald Green wick; Golden Sell uses Crimson Red wick
         const wickX = xCenter - Math.floor(wickWidthPx / 2);
-        ctx.fillStyle = isBull ? this.options.bullWickColor : this.options.bearWickColor;
-        ctx.globalAlpha = 0.88;
+        ctx.fillStyle = isGolden
+          ? isBull
+            ? this.options.bullWickColor
+            : this.options.bearWickColor
+          : wickCol;
+        ctx.globalAlpha = isGolden ? 1 : 0.88;
         if (yHigh < bodyTop) {
           ctx.fillRect(wickX, yHigh, wickWidthPx, bodyTop - yHigh);
         }
@@ -167,14 +219,19 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
 
         // 3. Compact mode for very zoomed-out views
         if (!isRichDetail) {
-          ctx.fillStyle = isBull ? this.options.bullMidColor : this.options.bearMidColor;
+          ctx.fillStyle = midCol;
           ctx.fillRect(bodyLeft, bodyTop, bodyWidthPx, bodyHeight);
+          if (isGolden) {
+            ctx.fillStyle = isBull ? this.options.bullWickColor : this.options.bearWickColor;
+            const capH = Math.max(1, Math.round(1.5 * vRatio));
+            ctx.fillRect(bodyLeft, isBull ? bodyTop : bodyTop + bodyHeight - capH, bodyWidthPx, capH);
+          }
           continue;
         }
 
         // 4. Right 3D extruded bevel flank (cast shadow plane)
         if (depthPx > 0) {
-          ctx.fillStyle = isBull ? this.options.bullSideColor : this.options.bearSideColor;
+          ctx.fillStyle = sideCol;
           ctx.beginPath();
           ctx.moveTo(bodyLeft + frontWidth, bodyTop);
           ctx.lineTo(bodyLeft + frontWidth + depthPx, bodyTop - topExtrudePx);
@@ -184,7 +241,7 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           ctx.fill();
 
           // Top 3D extruded bevel face (lit plane)
-          ctx.fillStyle = isBull ? this.options.bullTopColor : this.options.bearTopColor;
+          ctx.fillStyle = topCol;
           ctx.beginPath();
           ctx.moveTo(bodyLeft, bodyTop);
           ctx.lineTo(bodyLeft + depthPx, bodyTop - topExtrudePx);
@@ -199,22 +256,54 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
         const y1 = bodyTop + bodyHeight;
         if (!Number.isFinite(x1) || !Number.isFinite(y1)) continue;
         const grad = ctx.createLinearGradient(bodyLeft, bodyTop, x1, y1);
-        if (isBull) {
-          grad.addColorStop(0, this.options.bullTopColor);
-          grad.addColorStop(0.35, this.options.bullMidColor);
-          grad.addColorStop(1, this.options.bullBottomColor);
-        } else {
-          grad.addColorStop(0, this.options.bearTopColor);
-          grad.addColorStop(0.35, this.options.bearMidColor);
-          grad.addColorStop(1, this.options.bearBottomColor);
-        }
+        grad.addColorStop(0, topCol);
+        grad.addColorStop(0.35, midCol);
+        grad.addColorStop(1, botCol);
         ctx.fillStyle = grad;
         ctx.fillRect(bodyLeft, bodyTop, frontWidth, bodyHeight);
 
         // 6. Crisp 1px top & left specular catchlight
-        ctx.fillStyle = isBull ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.22)';
+        ctx.fillStyle = isGolden
+          ? 'rgba(255, 255, 255, 0.55)'
+          : isBull
+          ? 'rgba(255, 255, 255, 0.32)'
+          : 'rgba(255, 255, 255, 0.22)';
         ctx.fillRect(bodyLeft, bodyTop, frontWidth, Math.max(1, Math.round(1 * vRatio)));
         ctx.fillRect(bodyLeft, bodyTop, Math.max(1, Math.round(1 * hRatio)), bodyHeight);
+
+        // 7. Clear Buy/Sell visual sign directly on every Golden Candle:
+        //    Emerald border + ▲ above wick for Golden BUY; Crimson border + ▼ below wick for Golden SELL
+        if (isGolden) {
+          const signColor = isBull ? '#059669' : '#E11D48';
+          const borderPx = Math.max(1, Math.round(1.5 * hRatio));
+          ctx.strokeStyle = signColor;
+          ctx.lineWidth = borderPx;
+          ctx.strokeRect(
+            bodyLeft + borderPx * 0.5,
+            bodyTop + borderPx * 0.5,
+            Math.max(1, frontWidth - borderPx),
+            Math.max(1, bodyHeight - borderPx)
+          );
+
+          const triHalfW = Math.max(3, Math.round(Math.min(5.5, rawBodyWidth * 0.42) * hRatio));
+          const triH = Math.max(4, Math.round(triHalfW * 1.15));
+          const gap = Math.max(2, Math.round(3 * vRatio));
+          ctx.fillStyle = signColor;
+          ctx.beginPath();
+          if (isBull) {
+            const tipY = Math.max(triH + 2, yHigh - gap) - triH;
+            ctx.moveTo(xCenter, tipY);
+            ctx.lineTo(xCenter - triHalfW, tipY + triH);
+            ctx.lineTo(xCenter + triHalfW, tipY + triH);
+          } else {
+            const baseTopY = yLow + gap;
+            ctx.moveTo(xCenter - triHalfW, baseTopY);
+            ctx.lineTo(xCenter + triHalfW, baseTopY);
+            ctx.lineTo(xCenter, baseTopY + triH);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
       }
     });
   }

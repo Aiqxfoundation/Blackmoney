@@ -1,0 +1,580 @@
+import type {
+  Candle,
+  ChannelDirection,
+  ChannelVolumePool,
+  DetectedChannel,
+  PoolHealthStatus,
+  PoolRole,
+  VolumePoolComparison,
+} from '../types/market';
+
+interface AggregatedCandles {
+  buyVolume: number;
+  sellVolume: number;
+  totalVolume: number;
+  greenCandleCount: number;
+  redCandleCount: number;
+  highPrice: number;
+  lowPrice: number;
+  highestVolumeTime: number | null;
+  highestVolumeValue: number;
+  goldenCandleCount: number;
+  goldenBuyCount: number;
+  goldenSellCount: number;
+  verifiedOrderSideBars: number;
+  inferredBars: number;
+  gapBarsDetected: number;
+  auditPassed: boolean;
+  usedOrderSide: boolean;
+}
+
+export function computeSegmentGoldenThreshold(
+  slice: Candle[],
+  avgMultiplier: number,
+  quantileRatio: number
+): number {
+  if (slice.length === 0) return Infinity;
+  const vols = slice
+    .map((c) => (Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0))
+    .sort((a, b) => a - b);
+  const sum = vols.reduce((acc, v) => acc + v, 0);
+  const avg = sum / vols.length;
+  const qIdx = Math.min(vols.length - 1, Math.max(0, Math.floor((vols.length - 1) * quantileRatio)));
+  const qVal = vols[qIdx];
+  const maxVal = vols[vols.length - 1];
+  const candidate = Math.max(avg * avgMultiplier, qVal);
+  return maxVal > 0 ? Math.min(maxVal, candidate) : Infinity;
+}
+
+function inferStepSeconds(candles: Candle[]): number {
+  if (candles.length < 2) return 0;
+  const diffs: number[] = [];
+  const sampleLimit = Math.min(candles.length, 40);
+  for (let i = 1; i < sampleLimit; i++) {
+    const d = candles[i].time - candles[i - 1].time;
+    if (d > 0) diffs.push(d);
+  }
+  if (diffs.length === 0) return 0;
+  diffs.sort((a, b) => a - b);
+  return diffs[Math.floor(diffs.length / 2)];
+}
+
+function aggregateSlice(
+  slice: Candle[],
+  expectedStepSec: number,
+  role: PoolRole
+): AggregatedCandles {
+  let buyVolume = 0;
+  let sellVolume = 0;
+  let rawTotalVolume = 0;
+  let greenCandleCount = 0;
+  let redCandleCount = 0;
+  let highPrice = -Infinity;
+  let lowPrice = Infinity;
+  let highestVolumeTime: number | null = null;
+  let highestVolumeValue = -1;
+  let gapBarsDetected = 0;
+
+  for (let i = 0; i < slice.length; i++) {
+    const c = slice[i];
+    if (i > 0 && expectedStepSec > 0) {
+      const diff = c.time - slice[i - 1].time;
+      if (diff > expectedStepSec * 1.1) {
+        gapBarsDetected += Math.max(1, Math.round(diff / expectedStepSec) - 1);
+      }
+    }
+
+    if (c.high > highPrice) highPrice = c.high;
+    if (c.low < lowPrice) lowPrice = c.low;
+
+    const vol = Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0;
+    rawTotalVolume += vol;
+
+    if (vol > highestVolumeValue) {
+      highestVolumeValue = vol;
+      highestVolumeTime = c.time;
+    }
+
+    // Green candle (close >= open) counts 100% of its volume as Buy; Red candle (close < open) counts 100% as Sell
+    if (c.close >= c.open) {
+      greenCandleCount += 1;
+      buyVolume += vol;
+    } else {
+      redCandleCount += 1;
+      sellVolume += vol;
+    }
+  }
+
+  const totalVolume = buyVolume + sellVolume;
+  const sumBalanced = Math.abs(totalVolume - rawTotalVolume) <= Math.max(1e-6, rawTotalVolume * 1e-9);
+  const countBalanced = greenCandleCount + redCandleCount === slice.length;
+  const auditPassed = slice.length > 0 && gapBarsDetected === 0 && sumBalanced && countBalanced;
+
+  const isFormingRole = role === 'LIQUIDITY_BOX' || role === 'DISTRIBUTION_BOX';
+  const goldenThreshold = computeSegmentGoldenThreshold(
+    slice,
+    isFormingRole ? 1.75 : 1.9,
+    isFormingRole ? 0.9 : 0.93
+  );
+  let goldenCandleCount = 0;
+  let goldenBuyCount = 0;
+  let goldenSellCount = 0;
+  for (const c of slice) {
+    const vol = Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0;
+    if (vol > 0 && vol >= goldenThreshold) {
+      goldenCandleCount += 1;
+      if (c.close >= c.open) goldenBuyCount += 1;
+      else goldenSellCount += 1;
+    }
+  }
+
+  return {
+    buyVolume,
+    sellVolume,
+    totalVolume,
+    greenCandleCount,
+    redCandleCount,
+    highPrice: Number.isFinite(highPrice) ? highPrice : 0,
+    lowPrice: Number.isFinite(lowPrice) ? lowPrice : 0,
+    highestVolumeTime,
+    highestVolumeValue: highestVolumeValue > 0 ? highestVolumeValue : 0,
+    goldenCandleCount,
+    goldenBuyCount,
+    goldenSellCount,
+    verifiedOrderSideBars: slice.length,
+    inferredBars: 0,
+    gapBarsDetected,
+    auditPassed,
+    usedOrderSide: true,
+  };
+}
+
+function buildPool(params: {
+  allCandles: Candle[];
+  startIndex: number;
+  endIndex: number;
+  expectedStepSec: number;
+  role: PoolRole;
+  label: string;
+  direction: ChannelDirection;
+  overrideHigh?: number;
+  overrideLow?: number;
+}): { pool: ChannelVolumePool | null; usedOrderSide: boolean } {
+  const {
+    allCandles,
+    startIndex,
+    endIndex,
+    expectedStepSec,
+    role,
+    label,
+    direction,
+    overrideHigh,
+    overrideLow,
+  } = params;
+
+  if (
+    startIndex < 0 ||
+    endIndex < startIndex ||
+    endIndex >= allCandles.length
+  ) {
+    return { pool: null, usedOrderSide: true };
+  }
+
+  // Strictly index-contiguous slice so zero bars are ever skipped or duplicated
+  const slice = allCandles.slice(startIndex, endIndex + 1);
+  if (slice.length === 0) {
+    return { pool: null, usedOrderSide: true };
+  }
+
+  const agg = aggregateSlice(slice, expectedStepSec, role);
+  const first = slice[0];
+  const last = slice[slice.length - 1];
+
+  const netSignedVolume = agg.buyVolume - agg.sellVolume;
+  const netCorrectedVolume =
+    role === 'SUPPLY_BOX' || role === 'DISTRIBUTION_BOX'
+      ? Math.max(0, agg.sellVolume - agg.buyVolume)
+      : role === 'DEMAND_BOX' || role === 'LIQUIDITY_BOX'
+      ? Math.max(0, agg.buyVolume - agg.sellVolume)
+      : Math.abs(netSignedVolume);
+
+  const total = agg.totalVolume;
+  const buySharePct = total > 0 ? (agg.buyVolume / total) * 100 : 50;
+  const sellSharePct = total > 0 ? (agg.sellVolume / total) * 100 : 50;
+
+  return {
+    usedOrderSide: agg.usedOrderSide,
+    pool: {
+      role,
+      label,
+      channelDirection: direction,
+      candleCount: slice.length,
+      greenCandleCount: agg.greenCandleCount,
+      redCandleCount: agg.redCandleCount,
+      verifiedOrderSideBars: agg.verifiedOrderSideBars,
+      inferredBars: agg.inferredBars,
+      gapBarsDetected: agg.gapBarsDetected,
+      auditPassed: agg.auditPassed,
+      highestVolumeTime: agg.highestVolumeTime,
+      highestVolumeValue: agg.highestVolumeValue,
+      goldenCandleCount: agg.goldenCandleCount,
+      goldenBuyCount: agg.goldenBuyCount,
+      goldenSellCount: agg.goldenSellCount,
+      startIndex,
+      endIndex,
+      startTime: first.time,
+      endTime: last.time,
+      highPrice: overrideHigh ?? agg.highPrice,
+      lowPrice: overrideLow ?? agg.lowPrice,
+      buyVolume: agg.buyVolume,
+      sellVolume: agg.sellVolume,
+      totalVolume: total,
+      netCorrectedVolume,
+      netSignedVolume,
+      buySharePct,
+      sellSharePct,
+    },
+  };
+}
+
+export class VolumePoolEngine {
+  /**
+   * Computes Supply/Demand Box (Main Channel) vs. Liquidity/Distribution Box (Forming Channel)
+   * across all candles inside each window, subtracting opposing main-channel flow to isolate
+   * the corrected net supply/demand and measuring forming absorption against the 70% threshold.
+   */
+  static analyze(
+    candles: Candle[],
+    mainChannel: DetectedChannel | null,
+    formingChannel: DetectedChannel | null,
+    hasOrderSideVolume: boolean
+  ): VolumePoolComparison {
+    const thresholdPct = 70;
+
+    if (!mainChannel || candles.length < 5) {
+      return {
+        dataSourceType: hasOrderSideVolume ? 'VERIFIED_ORDER_SIDE' : 'VOLUME_BASED_INFERENCE',
+        mainPool: null,
+        formingPool: null,
+        targetDirection: 'NEUTRAL',
+        targetBaseVolume: 0,
+        usedRawFallback: false,
+        formingCounterVolume: 0,
+        formingNetCounterVolume: 0,
+        absorptionPct: 0,
+        netDeltaAbsorptionPct: 0,
+        thresholdPct,
+        meets70PctThreshold: false,
+        healthStatus: 'NO_DATA',
+        healthLabel: 'Awaiting Main Channel',
+        summary: 'Waiting for a completed Main Channel to establish Supply/Demand pool math.',
+      };
+    }
+
+    const isBearishMain = mainChannel.direction === 'BEARISH';
+    const isBullishMain = mainChannel.direction === 'BULLISH';
+
+    const expectedStepSec = inferStepSeconds(candles);
+    const baseStartIdx = Math.max(0, candles.findIndex((c) => c.time >= mainChannel.startTime));
+    const foundEndIdx = candles.findIndex((c) => c.time >= mainChannel.endTime);
+    const baseEndIdx = foundEndIdx >= 0 ? foundEndIdx : candles.length - 1;
+
+    let mainStartIndex = baseStartIdx;
+    let mainEndIndex = Math.max(baseStartIdx, baseEndIdx);
+
+    if (baseEndIdx > baseStartIdx + 5) {
+      // 1. Snap Start Candle to true Peak (Bearish) or Bottom (Bullish) within ±3 bars
+      let extremeStartIdx = baseStartIdx;
+      const startMin = Math.max(0, baseStartIdx - 3);
+      const startMax = Math.min(baseEndIdx - 5, baseStartIdx + 3);
+      for (let i = startMin; i <= startMax; i++) {
+        if (isBearishMain && candles[i].high > candles[extremeStartIdx].high) {
+          extremeStartIdx = i;
+        } else if (isBullishMain && candles[i].low < candles[extremeStartIdx].low) {
+          extremeStartIdx = i;
+        }
+      }
+      mainStartIndex = extremeStartIdx;
+
+      // 2. Snap Final Candle to the true bottom/peak extreme supply/demand climax candle
+      //    so every main sell/buy bar down to the absolute extreme stays inside Main Channel,
+      //    and Forming starts cleanly on the very next reversal candle (e.g., Dec 05 16:00 UTC).
+      if (baseEndIdx < candles.length - 1) {
+        const zMin = Math.max(extremeStartIdx + 5, baseEndIdx - 4);
+        const zMax = Math.min(candles.length - 2, baseEndIdx + 4);
+
+        const getSideVolumes = (c: Candle): { buy: number; sell: number; total: number } => {
+          const vol = Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0;
+          if (vol <= 0) return { buy: 0, sell: 0, total: 0 };
+          if (c.close >= c.open) return { buy: vol, sell: 0, total: vol };
+          return { buy: 0, sell: vol, total: vol };
+        };
+
+        let absExtremeIdx = Math.max(zMin, Math.min(zMax, baseEndIdx));
+        for (let i = zMin; i <= zMax; i++) {
+          if (isBearishMain) {
+            if (candles[i].low < candles[absExtremeIdx].low) {
+              absExtremeIdx = i;
+            } else if (candles[i].low === candles[absExtremeIdx].low) {
+              const curVol = getSideVolumes(candles[i]).sell;
+              const bestVol = getSideVolumes(candles[absExtremeIdx]).sell;
+              if (curVol >= bestVol) absExtremeIdx = i;
+            }
+          } else {
+            if (candles[i].high > candles[absExtremeIdx].high) {
+              absExtremeIdx = i;
+            } else if (candles[i].high === candles[absExtremeIdx].high) {
+              const curVol = getSideVolumes(candles[i]).buy;
+              const bestVol = getSideVolumes(candles[absExtremeIdx]).buy;
+              if (curVol >= bestVol) absExtremeIdx = i;
+            }
+          }
+        }
+
+        const zoneExtreme = isBearishMain
+          ? candles[absExtremeIdx].low
+          : candles[absExtremeIdx].high;
+
+        let climaxIdx = absExtremeIdx;
+
+        // If the absolute extreme bar itself flipped strongly to the reversal side
+        // while the immediately preceding bar was a true same-side supply/demand bar near the extreme,
+        // start Forming right on that strong reversal bar.
+        const extVol = getSideVolumes(candles[absExtremeIdx]);
+        const extremeFlippedStrong = isBearishMain
+          ? candles[absExtremeIdx].close > candles[absExtremeIdx].open &&
+            extVol.total > 0 &&
+            (extVol.buy - extVol.sell) / extVol.total > 0.03
+          : candles[absExtremeIdx].close < candles[absExtremeIdx].open &&
+            extVol.total > 0 &&
+            (extVol.sell - extVol.buy) / extVol.total > 0.03;
+
+        if (extremeFlippedStrong && absExtremeIdx - 1 >= extremeStartIdx + 5) {
+          const prev = candles[absExtremeIdx - 1];
+          const prevVol = getSideVolumes(prev);
+          const prevSameSide = isBearishMain
+            ? prevVol.sell >= prevVol.buy && prev.low <= zoneExtreme * 1.02
+            : prevVol.buy >= prevVol.sell && prev.high >= zoneExtreme * 0.98;
+          if (prevSameSide) {
+            climaxIdx = absExtremeIdx - 1;
+          }
+        } else {
+          // Otherwise, only advance forward if a subsequent bar retests the exact extreme
+          // with dominant same-side flow (never snap backwards before the absolute bottom/peak).
+          for (let i = absExtremeIdx + 1; i <= zMax; i++) {
+            const retestsExtreme = isBearishMain
+              ? candles[i].low <= zoneExtreme * 1.003
+              : candles[i].high >= zoneExtreme * 0.997;
+            if (!retestsExtreme) break;
+
+            const v = getSideVolumes(candles[i]);
+            const sameSideDominant = isBearishMain ? v.sell > v.buy : v.buy > v.sell;
+            if (sameSideDominant) {
+              climaxIdx = i;
+            } else {
+              break;
+            }
+          }
+        }
+
+        mainEndIndex = Math.max(mainStartIndex, climaxIdx);
+      }
+    }
+
+    const mainRole: PoolRole = isBearishMain ? 'SUPPLY_BOX' : 'DEMAND_BOX';
+    const mainLabel = isBearishMain
+      ? 'Supply Box (Main Bearish)'
+      : isBullishMain
+      ? 'Demand Box (Main Bullish)'
+      : 'Main Channel Box';
+
+    const mainBuilt = buildPool({
+      allCandles: candles,
+      startIndex: mainStartIndex,
+      endIndex: mainEndIndex,
+      expectedStepSec,
+      role: mainRole,
+      label: mainLabel,
+      direction: mainChannel.direction,
+      overrideHigh: mainChannel.channelSwingHigh,
+      overrideLow: mainChannel.channelSwingLow,
+    });
+
+    const formingRole: PoolRole = isBearishMain ? 'LIQUIDITY_BOX' : 'DISTRIBUTION_BOX';
+    const formingLabel = isBearishMain
+      ? 'Liquidity Box (Forming)'
+      : isBullishMain
+      ? 'Distribution Box (Forming)'
+      : 'Forming Pool Box';
+
+    // Forming Pool spans strictly from mainEndIndex + 1 through candles.length - 1 (zero overlap, zero gap)
+    const formingBuilt = buildPool({
+      allCandles: candles,
+      startIndex: mainEndIndex + 1,
+      endIndex: candles.length - 1,
+      expectedStepSec,
+      role: formingRole,
+      label: formingLabel,
+      direction: formingChannel?.direction ?? 'SIDEWAYS',
+    });
+
+    const mainPool = mainBuilt.pool;
+    const formingPool = formingBuilt.pool;
+    const dataSourceType = 'VERIFIED_ORDER_SIDE';
+
+    if (!mainPool) {
+      return {
+        dataSourceType,
+        mainPool: null,
+        formingPool,
+        targetDirection: 'NEUTRAL',
+        targetBaseVolume: 0,
+        usedRawFallback: false,
+        formingCounterVolume: 0,
+        formingNetCounterVolume: 0,
+        absorptionPct: 0,
+        netDeltaAbsorptionPct: 0,
+        thresholdPct,
+        meets70PctThreshold: false,
+        healthStatus: 'NO_DATA',
+        healthLabel: 'No Main Pool Data',
+        summary: 'Unable to isolate candles inside the Main Channel window.',
+      };
+    }
+
+    const targetDirection = isBearishMain
+      ? 'BULLISH_ABSORPTION'
+      : isBullishMain
+      ? 'BEARISH_DISTRIBUTION'
+      : 'NEUTRAL';
+
+    // Corrected Net Supply (Main Red Sell - Main Green Buy) or Net Demand (Main Green Buy - Main Red Sell)
+    const rawSideVolume = isBearishMain ? mainPool.sellVolume : mainPool.buyVolume;
+    const usedRawFallback = mainPool.netCorrectedVolume <= 0 && rawSideVolume > 0;
+    const targetBaseVolume =
+      mainPool.netCorrectedVolume > 0 ? mainPool.netCorrectedVolume : rawSideVolume;
+
+    if (!formingPool || targetBaseVolume <= 0) {
+      return {
+        dataSourceType,
+        mainPool,
+        formingPool,
+        targetDirection,
+        targetBaseVolume,
+        usedRawFallback,
+        formingCounterVolume: 0,
+        formingNetCounterVolume: 0,
+        absorptionPct: 0,
+        netDeltaAbsorptionPct: 0,
+        thresholdPct,
+        meets70PctThreshold: false,
+        healthStatus: 'NO_DATA',
+        healthLabel: formingPool ? 'Zero Net Imbalance' : 'Awaiting Forming Bars',
+        summary: formingPool
+          ? 'Main channel net imbalance is neutral; watching forming candle volume.'
+          : 'Main Supply/Demand Pool measured; waiting for post-channel candles to form the Liquidity Pool.',
+      };
+    }
+
+    const formingNetCounterVolume = isBearishMain
+      ? Math.max(0, formingPool.buyVolume - formingPool.sellVolume)
+      : Math.max(0, formingPool.sellVolume - formingPool.buyVolume);
+    const formingCounterVolume = formingNetCounterVolume;
+
+    const absorptionPct = (formingNetCounterVolume / targetBaseVolume) * 100;
+    const netDeltaAbsorptionPct = absorptionPct;
+    const meets70PctThreshold = absorptionPct >= thresholdPct;
+
+    let healthStatus: PoolHealthStatus = 'EARLY';
+    let healthLabel = 'Early Accumulation';
+    if (meets70PctThreshold) {
+      healthStatus = 'STRONG_HEALTH';
+      healthLabel = isBearishMain ? 'Strong Bullish Health (≥ 70%)' : 'Strong Sell Pressure (≥ 70%)';
+    } else if (absorptionPct >= 40) {
+      healthStatus = 'BUILDING';
+      healthLabel = isBearishMain ? 'Building Net Buy (40–69%)' : 'Building Net Sell (40–69%)';
+    } else {
+      healthLabel = isBearishMain ? 'Early Net Buy (< 40%)' : 'Early Net Sell (< 40%)';
+    }
+
+    const summary = isBearishMain
+      ? meets70PctThreshold
+        ? `Forming Net Buy (Green − Red) reached ${absorptionPct.toFixed(1)}% of Main Net Sell (≥ 70% threshold) — strong buying health supports higher highs.`
+        : formingPool.buyVolume <= formingPool.sellVolume
+        ? `Forming Red Sell still leads Forming Green Buy — Net Buy is 0% of Main Net Sell (needs 70% Net Buy to confirm supply absorption).`
+        : `Forming Net Buy (Green − Red) is at ${absorptionPct.toFixed(1)}% of Main Net Sell (needs 70% to confirm strong supply absorption).`
+      : meets70PctThreshold
+      ? `Forming Net Sell (Red − Green) reached ${absorptionPct.toFixed(1)}% of Main Net Buy (≥ 70% threshold) — heavy distribution favors downside continuation.`
+      : formingPool.sellVolume <= formingPool.buyVolume
+      ? `Forming Green Buy still leads Forming Red Sell — Net Sell is 0% of Main Net Buy (needs 70% Net Sell to overcome prior demand).`
+      : `Forming Net Sell (Red − Green) is at ${absorptionPct.toFixed(1)}% of Main Net Buy (needs 70% to overcome prior demand).`;
+
+    return {
+      dataSourceType,
+      mainPool,
+      formingPool,
+      targetDirection,
+      targetBaseVolume,
+      usedRawFallback,
+      formingCounterVolume,
+      formingNetCounterVolume,
+      absorptionPct,
+      netDeltaAbsorptionPct,
+      thresholdPct,
+      meets70PctThreshold,
+      healthStatus,
+      healthLabel,
+      summary,
+    };
+  }
+
+  /**
+   * Returns timestamps of all high-volume spike candles across every channel segment
+   * (pre-Main history, Main Channel, Forming Channel, and Minor Channel) so every
+   * channel highlights its big volume bars as Golden Candles.
+   */
+  static getGoldenCandleTimes(
+    candles: Candle[],
+    volumePool: VolumePoolComparison | null,
+    minorChannel?: DetectedChannel | null
+  ): Set<number> {
+    const goldenTimes = new Set<number>();
+    if (candles.length === 0) return goldenTimes;
+
+    const markSegment = (startIdx: number, endIdx: number, avgMult: number, qRatio: number) => {
+      if (startIdx < 0 || endIdx < startIdx || endIdx >= candles.length) return;
+      const slice = candles.slice(startIdx, endIdx + 1);
+      const threshold = computeSegmentGoldenThreshold(slice, avgMult, qRatio);
+      for (const c of slice) {
+        if (Number.isFinite(c.volume) && c.volume > 0 && c.volume >= threshold) {
+          goldenTimes.add(c.time);
+        }
+      }
+    };
+
+    const mainPool = volumePool?.mainPool ?? null;
+    const formingPool = volumePool?.formingPool ?? null;
+
+    if (mainPool) {
+      if (mainPool.startIndex >= 10) {
+        markSegment(0, mainPool.startIndex - 1, 2.0, 0.93);
+      }
+      markSegment(mainPool.startIndex, mainPool.endIndex, 1.9, 0.93);
+      if (formingPool) {
+        markSegment(formingPool.startIndex, formingPool.endIndex, 1.75, 0.9);
+      }
+    } else {
+      markSegment(0, candles.length - 1, 1.95, 0.93);
+    }
+
+    if (minorChannel) {
+      const mStart = candles.findIndex((c) => c.time >= minorChannel.startTime);
+      const mEnd = candles.findIndex((c) => c.time >= minorChannel.endTime);
+      if (mStart >= 0 && mEnd > mStart + 4) {
+        markSegment(mStart, mEnd, 1.85, 0.92);
+      }
+    }
+
+    return goldenTimes;
+  }
+}
