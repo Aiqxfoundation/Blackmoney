@@ -1,0 +1,136 @@
+import type { Candle, MarketProvider, Timeframe } from '../types/market';
+
+export interface HistoricalCandlesResponse {
+  symbol: string;
+  interval: Timeframe;
+  provider: MarketProvider;
+  hasOrderSideVolume: boolean;
+  fallbackReason?: string;
+  candles: Candle[];
+  fetchedAt: number;
+}
+
+async function safeReadJson<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.startsWith('<')) {
+    throw new Error('Endpoint returned HTML instead of JSON');
+  }
+  return JSON.parse(trimmed) as T;
+}
+
+export class HistoricalCandleService {
+  private static cache = new Map<string, HistoricalCandlesResponse>();
+
+  static async fetchKlines(
+    symbol: string,
+    interval: Timeframe,
+    limit = 400,
+    endTimeMs?: number
+  ): Promise<HistoricalCandlesResponse> {
+    const upperSymbol = symbol.toUpperCase();
+    const key = `${upperSymbol}:${interval}:${limit}:${endTimeMs ?? 'latest'}`;
+    const existing = this.cache.get(key);
+    const ttl = interval === '1m' ? 3500 : interval === '5m' ? 8000 : 18000;
+
+    if (existing && !endTimeMs && Date.now() - existing.fetchedAt < ttl) {
+      return existing;
+    }
+
+    const params = new URLSearchParams({
+      symbol: upperSymbol,
+      interval,
+      limit: String(limit),
+    });
+    if (endTimeMs) {
+      params.set('endTime', String(endTimeMs));
+    }
+
+    // 1. Primary path: Express backend market proxy (includes caching + Kraken/Coinbase fallback)
+    let backendErrorMsg = '';
+    try {
+      const res = await fetch(`/api/market/klines?${params.toString()}`);
+      if (res.ok) {
+        const data = await safeReadJson<HistoricalCandlesResponse>(res);
+        data.candles = this.normalizeAndDeduplicate(data.candles);
+        this.cache.set(key, data);
+        return data;
+      } else {
+        const errBody = await safeReadJson<{ error?: string; details?: string[] }>(res).catch(() => ({
+          error: `HTTP ${res.status}`,
+          details: undefined,
+        }));
+        backendErrorMsg = errBody.error || `HTTP ${res.status}`;
+      }
+    } catch (err) {
+      backendErrorMsg = err instanceof Error ? err.message : 'Backend proxy unreachable';
+    }
+
+    // 2. Direct browser fallback to CORS-enabled Binance Vision public market-data API
+    try {
+      const bRes = await fetch(`https://data-api.binance.vision/api/v3/klines?${params.toString()}`);
+      if (!bRes.ok) {
+        throw new Error(`Binance Vision HTTP ${bRes.status}`);
+      }
+      const rawRows = await safeReadJson<
+        Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
+      >(bRes);
+
+      const nowMs = Date.now();
+      const candles = this.normalizeAndDeduplicate(
+        rawRows.map((row) => {
+          const openTimeMs = Number(row[0]);
+          const closeTimeMs = Number(row[6]);
+          return {
+            time: Math.floor(openTimeMs / 1000),
+            open: Number(row[1]),
+            high: Number(row[2]),
+            low: Number(row[3]),
+            close: Number(row[4]),
+            volume: Number(row[5]),
+            closeTime: closeTimeMs,
+            isClosed: nowMs >= closeTimeMs,
+            quoteVolume: Number(row[7]),
+            takerBuyBaseVolume: Number(row[9]),
+          };
+        })
+      );
+
+      const data: HistoricalCandlesResponse = {
+        symbol: upperSymbol,
+        interval,
+        provider: 'Binance',
+        hasOrderSideVolume: true,
+        candles,
+        fetchedAt: Date.now(),
+      };
+      this.cache.set(key, data);
+      return data;
+    } catch (directErr) {
+      const directMsg = directErr instanceof Error ? directErr.message : 'Direct Binance error';
+      throw new Error(`Market data unavailable (${backendErrorMsg || directMsg})`);
+    }
+  }
+
+  static normalizeAndDeduplicate(candles: Candle[]): Candle[] {
+    const byTime = new Map<number, Candle>();
+    for (const c of candles) {
+      if (
+        !Number.isFinite(c.time) ||
+        !Number.isFinite(c.open) ||
+        !Number.isFinite(c.high) ||
+        !Number.isFinite(c.low) ||
+        !Number.isFinite(c.close) ||
+        c.close <= 0
+      ) {
+        continue;
+      }
+      byTime.set(c.time, c);
+    }
+    return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  }
+
+  static mergeHistoricalAndLive(older: Candle[], current: Candle[]): Candle[] {
+    return this.normalizeAndDeduplicate([...older, ...current]);
+  }
+}

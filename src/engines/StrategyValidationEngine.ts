@@ -1,0 +1,447 @@
+import type {
+  AnalysisMode,
+  Candle,
+  FibOrientationMode,
+  MarketProvider,
+  MultiTimeframeResult,
+  SetupDirection,
+  SetupType,
+  SignalStatus,
+  SignalValidationRecord,
+  SingleTimeframeAnalysis,
+  Timeframe,
+} from '../types/market';
+import { ChannelDetectionEngine } from './ChannelDetectionEngine';
+import { FibonacciEngine } from './FibonacciEngine';
+import { TrendDetectionEngine } from './TrendDetectionEngine';
+import { VolumeAnalysisEngine } from './VolumeAnalysisEngine';
+import { XXXDetectionEngine } from './XXXDetectionEngine';
+
+export class StrategyValidationEngine {
+  /**
+   * BLACKMONEY Deterministic Strategy Engine:
+   * 1. Always identify the PREVIOUS completed directional channel (mainChannel) as the anchor.
+   * 2. Separate it from the CURRENT FORMING channel (secondaryChannel).
+   * 3. Fit Fibonacci strictly from the Previous Channel's Peak to Bottom:
+   *    - Bearish Previous Channel: 100% Peak, 0% Bottom -> 23.61% near Bottom reversal/continuation trigger.
+   *    - Bullish Previous Channel: 0% Peak, 100% Bottom -> 23.61% near Peak pullback/reversal trigger.
+   * 4. Suggest the 23.61% Zone cleanly, then evaluate volume, XXX fake breakouts, and candle close confirmation.
+   */
+  static analyzeSingleTimeframe(
+    candles: Candle[],
+    timeframe: Timeframe,
+    hasOrderSideVolume: boolean,
+    fibOrientation: FibOrientationMode = 'USER_SPEC_6C'
+  ): SingleTimeframeAnalysis {
+    const latestCandle = candles[candles.length - 1];
+    const currentPrice = latestCandle?.close ?? 0;
+    const latestCandleTime = latestCandle?.time ?? Math.floor(Date.now() / 1000);
+    const candleCloseConfirmed = Boolean(latestCandle?.isClosed);
+
+    const { mainChannel, secondaryChannel, minorChannel } =
+      ChannelDetectionEngine.detectAllChannels(candles);
+
+    // Anchor strictly to the PREVIOUS Channel when present (even if still developing touches),
+    // falling back to secondaryChannel only when no previous structural swing exists.
+    const previousChannel = mainChannel ?? secondaryChannel;
+    const formingChannel = secondaryChannel;
+
+    const trend = TrendDetectionEngine.determineTrend(mainChannel, secondaryChannel, minorChannel);
+    const formingTrend = formingChannel?.direction ?? minorChannel?.direction ?? 'SIDEWAYS';
+
+    const fibonacci = FibonacciEngine.calculate(previousChannel, candles, fibOrientation);
+    const formingFibonacci =
+      formingChannel && formingChannel !== previousChannel
+        ? FibonacciEngine.calculate(formingChannel, candles, fibOrientation)
+        : null;
+    const volume = VolumeAnalysisEngine.analyze(candles, hasOrderSideVolume);
+
+    // Evaluate XXX on the active channel price is trading in:
+    // If an established counter-trend Forming Channel (>= 10 bars) is underway, inspect it first;
+    // otherwise inspect Previous Channel first and Forming Channel second.
+    const activeFormingCounter =
+      formingChannel &&
+      previousChannel &&
+      formingChannel !== previousChannel &&
+      formingChannel.quality !== 'REJECTED' &&
+      formingChannel.endIndex - formingChannel.startIndex >= 10 &&
+      formingChannel.direction !== previousChannel.direction;
+
+    const xxxOnPrev = XXXDetectionEngine.detect(candles, previousChannel, fibonacci, volume);
+    const xxxOnForming =
+      formingChannel && formingChannel !== previousChannel
+        ? XXXDetectionEngine.detect(candles, formingChannel, fibonacci, volume)
+        : null;
+
+    const xxx = activeFormingCounter && xxxOnForming
+      ? xxxOnForming
+      : xxxOnPrev.status === 'XXX_BULLISH_REVERSAL' || xxxOnPrev.status === 'XXX_BEARISH_REVERSAL'
+      ? xxxOnPrev
+      : xxxOnForming &&
+        (xxxOnForming.status === 'XXX_BULLISH_REVERSAL' ||
+          xxxOnForming.status === 'XXX_BEARISH_REVERSAL')
+      ? xxxOnForming
+      : xxxOnPrev;
+
+    // Determine price zone relative to the Previous Channel projected boundaries
+    let priceZone: SingleTimeframeAnalysis['priceZone'] = 'NO_CHANNEL';
+    if (previousChannel && previousChannel.widthPrice > 0) {
+      const upper = previousChannel.upperEndPrice;
+      const lower = previousChannel.lowerEndPrice;
+      const pos = (currentPrice - lower) / (upper - lower);
+      if (pos > 1.01) priceZone = 'OUTSIDE_ABOVE';
+      else if (pos < -0.01) priceZone = 'OUTSIDE_BELOW';
+      else if (pos <= 0.35) priceZone = 'LOWER_CHANNEL';
+      else if (pos >= 0.65) priceZone = 'UPPER_CHANNEL';
+      else priceZone = 'MIDDLE_CHANNEL';
+    }
+
+    const closed = candles.filter((c) => c.isClosed);
+    const prevClosed = closed[closed.length - 2];
+    const lastClosed = closed[closed.length - 1];
+    const movingUp = Boolean(lastClosed && prevClosed && lastClosed.close > prevClosed.close);
+    const movingDown = Boolean(lastClosed && prevClosed && lastClosed.close < prevClosed.close);
+
+    let setupDirection: SetupDirection = 'NONE';
+    let setupType: SetupType = 'NONE';
+    let signalStatus: SignalStatus = 'NO SETUP';
+    let potentialEntry: number | null = null;
+    let primaryTarget: number | null = null;
+    let targetLabel: string | null = null;
+    const target100: number | null = fibonacci ? fibonacci.fib100 : null;
+    let suggestedStopLoss: number | null = null;
+    let invalidationWarning: string | null = null;
+
+    if (previousChannel && fibonacci) {
+      const span = Math.max(fibonacci.topPrice - fibonacci.bottomPrice, currentPrice * 0.005);
+      const buffer = Math.max(previousChannel.widthPrice * 0.06, span * 0.015);
+      const fib0 = fibonacci.fib0;
+      const fib2361 = fibonacci.fib2361;
+      const fib100 = fibonacci.fib100;
+      const zoneLow = fibonacci.fib2361ZoneLow;
+      const zoneHigh = fibonacci.fib2361ZoneHigh;
+
+      if (trend === 'BEARISH') {
+        // PREVIOUS CHANNEL IS BEARISH:
+        // Peak = 100% (topPrice), Bottom = 0% (bottomPrice), 23.61% = Bottom + 0.2361 * (Peak - Bottom)
+        const counterBullishForming =
+          formingTrend === 'BULLISH' ||
+          (minorChannel && minorChannel.direction === 'BULLISH' && minorChannel.quality !== 'REJECTED');
+
+        const testedOrRejected2361 =
+          fibonacci.in2361Zone ||
+          fibonacci.crossed2361Downward ||
+          (lastClosed ? lastClosed.high >= zoneLow && lastClosed.close <= zoneHigh : false);
+
+        if (xxx.status === 'XXX_BULLISH_REVERSAL') {
+          setupDirection = 'LONG';
+          setupType = 'REVERSAL';
+          potentialEntry = fibonacci.in2361Zone || currentPrice < fib2361 ? fib2361 : currentPrice;
+          primaryTarget = fib100;
+          targetLabel = '23.61% Zone -> Fib 100% Peak (via 38.2% / 50% / 61.8%)';
+          suggestedStopLoss = Math.max(fib0 - buffer * 0.5, zoneLow - buffer);
+          signalStatus =
+            xxx.has2361Confirmation && xxx.hasVolumeConfirmation && candleCloseConfirmed
+              ? 'CONFIRMED'
+              : 'FORMING';
+        } else if (
+          xxx.status === 'XXX_BEARISH_REVERSAL' &&
+          (testedOrRejected2361 || !counterBullishForming)
+        ) {
+          setupDirection = 'SHORT';
+          setupType = 'CONTINUATION';
+          potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
+          primaryTarget = fib0;
+          targetLabel = 'Fib 0% (Previous Channel Bottom)';
+          suggestedStopLoss = zoneHigh + buffer;
+          signalStatus =
+            xxx.has2361Confirmation && xxx.hasVolumeConfirmation && candleCloseConfirmed
+              ? 'CONFIRMED'
+              : 'FORMING';
+        } else if (
+          fibonacci.crossed2361Upward &&
+          lastClosed &&
+          lastClosed.close >= zoneLow
+        ) {
+          // Crossed upward through 23.61% zone -> Bullish Reversal toward Peak (100%)
+          setupDirection = 'LONG';
+          setupType = 'REVERSAL';
+          potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
+          primaryTarget = fib100;
+          targetLabel = '23.61% Zone Reclaim -> 38.2% / 50% / 61.8% / 100%';
+          suggestedStopLoss = Math.max(fib0 - buffer * 0.5, zoneLow - buffer);
+
+          if (
+            lastClosed.close >= fib2361 &&
+            volume.buyingConfirmed &&
+            movingUp &&
+            (priceZone === 'OUTSIDE_ABOVE' || counterBullishForming)
+          ) {
+            signalStatus = 'CONFIRMED';
+          } else {
+            signalStatus = 'FORMING';
+          }
+
+          if (
+            prevClosed &&
+            prevClosed.close >= fib2361 &&
+            lastClosed.close < zoneLow &&
+            movingDown
+          ) {
+            invalidationWarning = `Closed back below the 23.61% zone (${zoneLow.toFixed(
+              2
+            )}) against bullish reversal.`;
+            signalStatus = 'INVALIDATED';
+          }
+        } else if (
+          fibonacci.in2361Zone ||
+          counterBullishForming ||
+          (currentPrice >= fib0 && currentPrice < fib2361 && movingUp)
+        ) {
+          // Price is bouncing from Previous Channel Bottom toward/into the 23.61% decision zone
+          setupDirection = 'LONG';
+          setupType = 'REVERSAL';
+          potentialEntry = fib2361;
+          primaryTarget = fib100;
+          targetLabel = '23.61% Zone Watch -> 38.2% / 50% / 61.8% / 100%';
+          suggestedStopLoss = fib0 - buffer * 0.5;
+          signalStatus = 'FORMING';
+        } else {
+          // Price remains weak below 23.61% without bullish structure -> Bearish Continuation watch
+          setupDirection = 'SHORT';
+          setupType = 'CONTINUATION';
+          potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
+          primaryTarget = fib0;
+          targetLabel = '23.61% Rejection -> Fib 0% (Bottom)';
+          suggestedStopLoss = zoneHigh + buffer;
+          signalStatus =
+            fibonacci.crossed2361Downward && volume.sellingConfirmed && movingDown
+              ? 'CONFIRMED'
+              : 'FORMING';
+        }
+      } else if (trend === 'BULLISH') {
+        // PREVIOUS CHANNEL IS BULLISH:
+        // Peak = 0% (topPrice), Bottom = 100% (bottomPrice), 23.61% = Peak - 0.2361 * (Peak - Bottom)
+        const counterBearishForming =
+          formingTrend === 'BEARISH' ||
+          (minorChannel && minorChannel.direction === 'BEARISH' && minorChannel.quality !== 'REJECTED');
+
+        if (xxx.status === 'XXX_BEARISH_REVERSAL') {
+          setupDirection = 'SHORT';
+          setupType = 'REVERSAL';
+          potentialEntry = fibonacci.in2361Zone || currentPrice > fib2361 ? fib2361 : currentPrice;
+          primaryTarget = fib100;
+          targetLabel = '23.61% Zone -> Fib 100% Bottom (via 38.2% / 50% / 61.8%)';
+          suggestedStopLoss = Math.min(fib0 + buffer * 0.5, zoneHigh + buffer);
+          signalStatus =
+            xxx.has2361Confirmation && xxx.hasVolumeConfirmation && candleCloseConfirmed
+              ? 'CONFIRMED'
+              : 'FORMING';
+        } else if (xxx.status === 'XXX_BULLISH_REVERSAL') {
+          setupDirection = 'LONG';
+          setupType = 'CONTINUATION';
+          potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
+          primaryTarget = fib0;
+          targetLabel = 'Fib 0% (Previous Channel Peak)';
+          suggestedStopLoss = zoneLow - buffer;
+          signalStatus =
+            xxx.has2361Confirmation && xxx.hasVolumeConfirmation && candleCloseConfirmed
+              ? 'CONFIRMED'
+              : 'FORMING';
+        } else if (
+          fibonacci.crossed2361Downward &&
+          lastClosed &&
+          lastClosed.close <= zoneHigh &&
+          (priceZone === 'OUTSIDE_BELOW' || counterBearishForming || lastClosed.close < fib2361)
+        ) {
+          // Crossed downward through 23.61% zone -> Bearish Reversal toward Bottom (100%)
+          setupDirection = 'SHORT';
+          setupType = 'REVERSAL';
+          potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
+          primaryTarget = fib100;
+          targetLabel = '23.61% Zone Break -> 38.2% / 50% / 61.8% / 100%';
+          suggestedStopLoss = Math.min(fib0 + buffer * 0.5, zoneHigh + buffer);
+
+          if (
+            lastClosed.close <= fib2361 &&
+            volume.sellingConfirmed &&
+            movingDown &&
+            (priceZone === 'OUTSIDE_BELOW' || counterBearishForming)
+          ) {
+            signalStatus = 'CONFIRMED';
+          } else {
+            signalStatus = 'FORMING';
+          }
+
+          if (
+            prevClosed &&
+            prevClosed.close <= fib2361 &&
+            lastClosed.close > zoneHigh &&
+            movingUp
+          ) {
+            invalidationWarning = `Closed back above the 23.61% zone (${zoneHigh.toFixed(
+              2
+            )}) against bearish reversal.`;
+            signalStatus = 'INVALIDATED';
+          }
+        } else if (
+          fibonacci.in2361Zone ||
+          fibonacci.crossed2361Upward ||
+          (currentPrice <= fib0 && currentPrice >= fib2361)
+        ) {
+          // Bullish Continuation at/above 23.61% pullback zone -> Target 0% (Peak)
+          setupDirection = 'LONG';
+          setupType = 'CONTINUATION';
+          potentialEntry = fibonacci.in2361Zone || currentPrice > fib2361 ? fib2361 : currentPrice;
+          primaryTarget = fib0;
+          targetLabel = '23.61% Zone Support -> Fib 0% (Peak)';
+          suggestedStopLoss = zoneLow - buffer;
+
+          if (
+            fibonacci.crossed2361Upward &&
+            volume.buyingConfirmed &&
+            movingUp &&
+            previousChannel.quality === 'VALID'
+          ) {
+            signalStatus = 'CONFIRMED';
+          } else {
+            signalStatus = 'FORMING';
+          }
+        } else {
+          // Pulled deeper below 23.61% -> Watch 23.61% reclaim vs reversal down
+          setupDirection = movingDown ? 'SHORT' : 'LONG';
+          setupType = movingDown ? 'REVERSAL' : 'CONTINUATION';
+          potentialEntry = fib2361;
+          primaryTarget = movingDown ? fib100 : fib0;
+          targetLabel = movingDown
+            ? 'Below 23.61% Zone -> Fib 100% (Bottom)'
+            : '23.61% Zone Watch -> Fib 0% (Peak)';
+          suggestedStopLoss = movingDown ? zoneHigh + buffer : zoneLow - buffer;
+          signalStatus = 'FORMING';
+        }
+      }
+    }
+
+    return {
+      timeframe,
+      trend,
+      formingTrend,
+      mainChannel,
+      secondaryChannel,
+      minorChannel,
+      fibonacci,
+      formingFibonacci,
+      volume,
+      xxx,
+      priceZone,
+      setupDirection,
+      setupType,
+      signalStatus,
+      potentialEntry,
+      primaryTarget,
+      targetLabel,
+      target100,
+      suggestedStopLoss,
+      invalidationWarning,
+      candleCloseConfirmed,
+      latestCandleTime,
+      currentPrice,
+    };
+  }
+
+  static buildValidationRecord(params: {
+    coin: string;
+    exchange: MarketProvider;
+    mode: AnalysisMode;
+    activeTimeframe: Timeframe;
+    singleAnalysis: SingleTimeframeAnalysis;
+    mtf: MultiTimeframeResult;
+    recordKind?: 'LIVE' | 'HISTORICAL';
+  }): SignalValidationRecord {
+    const { coin, exchange, mode, activeTimeframe, singleAnalysis, mtf, recordKind = 'LIVE' } = params;
+    const ch = singleAnalysis.mainChannel ?? singleAnalysis.secondaryChannel;
+    const fib = singleAnalysis.fibonacci;
+
+    let finalStatus: SignalStatus = singleAnalysis.signalStatus;
+    if (finalStatus === 'CONFIRMED' && singleAnalysis.setupType === 'CONTINUATION') {
+      if (singleAnalysis.setupDirection === 'LONG' && mtf.alignment !== 'ALL_ALIGNED_BULLISH') {
+        finalStatus = 'FORMING';
+      } else if (singleAnalysis.setupDirection === 'SHORT' && mtf.alignment !== 'ALL_ALIGNED_BEARISH') {
+        finalStatus = 'FORMING';
+      }
+    }
+
+    const priceCrossingConfirmation = fib
+      ? fib.in2361Zone
+        ? `Inside 23.61% Zone (${fib.fib2361ZoneLow.toFixed(2)} – ${fib.fib2361ZoneHigh.toFixed(2)})`
+        : fib.crossed2361Upward
+        ? `Crossed 23.61% upward (${fib.fib2361.toFixed(2)})`
+        : fib.crossed2361Downward
+        ? `Crossed 23.61% downward (${fib.fib2361.toFixed(2)})`
+        : `Watching 23.61% Zone (${fib.fib2361ZoneLow.toFixed(2)} – ${fib.fib2361ZoneHigh.toFixed(2)})`
+      : 'No Fibonacci range (no previous channel)';
+
+    const volumeConfirmation =
+      singleAnalysis.setupDirection === 'LONG'
+        ? singleAnalysis.volume.buyingConfirmed
+          ? `Confirmed (${singleAnalysis.volume.summary})`
+          : `Insufficient (${singleAnalysis.volume.summary})`
+        : singleAnalysis.setupDirection === 'SHORT'
+        ? singleAnalysis.volume.sellingConfirmed
+          ? `Confirmed (${singleAnalysis.volume.summary})`
+          : `Insufficient (${singleAnalysis.volume.summary})`
+        : singleAnalysis.volume.summary;
+
+    const priceZoneLabel =
+      singleAnalysis.priceZone === 'LOWER_CHANNEL'
+        ? 'Lower Previous Ch'
+        : singleAnalysis.priceZone === 'UPPER_CHANNEL'
+        ? 'Upper Previous Ch'
+        : singleAnalysis.priceZone === 'MIDDLE_CHANNEL'
+        ? 'Mid Previous Ch'
+        : singleAnalysis.priceZone === 'OUTSIDE_ABOVE'
+        ? 'Above Previous Ch'
+        : singleAnalysis.priceZone === 'OUTSIDE_BELOW'
+        ? 'Below Previous Ch'
+        : 'No Previous Ch';
+
+    return {
+      id: `${coin}-${activeTimeframe}-${singleAnalysis.latestCandleTime}`,
+      recordKind,
+      coin,
+      exchange,
+      mode,
+      timeframe: activeTimeframe,
+      trendDirection: singleAnalysis.trend,
+      detectedChannelBoundaries: {
+        upperCurrent: ch ? ch.upperEndPrice : null,
+        lowerCurrent: ch ? ch.lowerEndPrice : null,
+        upperStart: ch ? ch.upperStartPrice : null,
+        lowerStart: ch ? ch.lowerStartPrice : null,
+        slopePctPerBar: ch ? ch.slopePctPerBar : null,
+        widthPct: ch ? ch.widthPct : null,
+      },
+      touchCount: ch ? ch.totalTouches : 0,
+      channelQuality: ch ? ch.quality : 'NONE',
+      fib2361: fib ? fib.fib2361 : null,
+      fib100: fib ? fib.fib100 : null,
+      fib0: fib ? fib.fib0 : null,
+      currentPrice: singleAnalysis.currentPrice,
+      priceCrossingConfirmation,
+      volumeConfirmation,
+      xxxStatus: singleAnalysis.xxx.status,
+      higherTimeframeAlignment: mtf.higherTimeframeBias,
+      lowerTimeframeAlignment: mtf.lowerTimeframeBias,
+      candleCloseConfirmation: singleAnalysis.candleCloseConfirmed,
+      dataTimestamp: singleAnalysis.latestCandleTime * 1000,
+      signalStatus: finalStatus,
+      setupDirection: singleAnalysis.setupDirection,
+      setupType: singleAnalysis.setupType,
+      potentialEntry: singleAnalysis.potentialEntry,
+      primaryTarget: singleAnalysis.primaryTarget,
+      suggestedStopLoss: singleAnalysis.suggestedStopLoss,
+      invalidationWarning: singleAnalysis.invalidationWarning,
+      priceZone: priceZoneLabel,
+    };
+  }
+}

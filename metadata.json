@@ -1,0 +1,6 @@
+{
+  "name": "BLACKMONEY AI",
+  "description": "Real-time cryptocurrency market analysis platform powered by the BLACKMONEY parallel channel and Fibonacci strategy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

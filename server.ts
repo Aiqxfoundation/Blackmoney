@@ -1,0 +1,817 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+
+const ALLOWED_INTERVALS = new Set(['1d', '4h', '1h', '15m', '5m', '1m']);
+const SYMBOL_REGEX = /^[A-Z0-9]{2,20}$/;
+
+interface CacheEntry<T> {
+  data: T;
+  expiresAt: number;
+}
+
+const cache = new Map<string, CacheEntry<unknown>>();
+let binanceRateLimitedUntil = 0;
+
+function getCached<T>(key: string): T | null {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.data as T;
+}
+
+function setCached<T>(key: string, data: T, ttlMs: number): void {
+  cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
+
+const KNOWN_COIN_NAMES: Record<string, { name: string; rank: number }> = {
+  BTC: { name: 'Bitcoin', rank: 1 },
+  ETH: { name: 'Ethereum', rank: 2 },
+  XRP: { name: 'XRP', rank: 3 },
+  BNB: { name: 'BNB', rank: 4 },
+  SOL: { name: 'Solana', rank: 5 },
+  DOGE: { name: 'Dogecoin', rank: 6 },
+  ADA: { name: 'Cardano', rank: 7 },
+  TRX: { name: 'TRON', rank: 8 },
+  AVAX: { name: 'Avalanche', rank: 9 },
+  LINK: { name: 'Chainlink', rank: 10 },
+  SUI: { name: 'Sui', rank: 11 },
+  TON: { name: 'Toncoin', rank: 12 },
+  DOT: { name: 'Polkadot', rank: 13 },
+  BCH: { name: 'Bitcoin Cash', rank: 14 },
+  LTC: { name: 'Litecoin', rank: 15 },
+  UNI: { name: 'Uniswap', rank: 16 },
+  NEAR: { name: 'NEAR Protocol', rank: 17 },
+  APT: { name: 'Aptos', rank: 18 },
+  ICP: { name: 'Internet Computer', rank: 19 },
+  ETC: { name: 'Ethereum Classic', rank: 20 },
+  ATOM: { name: 'Cosmos', rank: 21 },
+  FIL: { name: 'Filecoin', rank: 22 },
+  ARB: { name: 'Arbitrum', rank: 23 },
+  OP: { name: 'Optimism', rank: 24 },
+  INJ: { name: 'Injective', rank: 25 },
+  AAVE: { name: 'Aave', rank: 26 },
+  RENDER: { name: 'Render', rank: 27 },
+  PEPE: { name: 'Pepe', rank: 28 },
+  SHIB: { name: 'Shiba Inu', rank: 29 },
+  XLM: { name: 'Stellar', rank: 30 },
+  HBAR: { name: 'Hedera', rank: 31 },
+  VET: { name: 'VeChain', rank: 32 },
+  ALGO: { name: 'Algorand', rank: 33 },
+  FET: { name: 'Artificial Superintelligence', rank: 34 },
+  TAO: { name: 'Bittensor', rank: 35 },
+  STX: { name: 'Stacks', rank: 36 },
+};
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'BLACKMONEY-AI-Terminal/1.0',
+      },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function safeParseJson<T>(res: Response, providerLabel: string): Promise<T> {
+  const raw = await res.text();
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('<')) {
+    throw new Error(`${providerLabel} returned non-JSON response (HTTP ${res.status})`);
+  }
+  return JSON.parse(trimmed) as T;
+}
+
+interface MarketCapMeta {
+  name: string;
+  rank: number;
+  marketCapUsd: number;
+}
+
+async function getCoinGeckoMarketCaps(): Promise<Map<string, MarketCapMeta>> {
+  const cacheKey = 'coingecko_caps';
+  const cached = getCached<Array<[string, MarketCapMeta]>>(cacheKey);
+  if (cached) return new Map(cached);
+
+  const map = new Map<string, MarketCapMeta>();
+  try {
+    const res = await fetchJsonWithTimeout(
+      'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&sparkline=false',
+      6000
+    );
+    if (res.ok) {
+      const rows = await safeParseJson<
+        Array<{
+          symbol?: string;
+          name?: string;
+          market_cap_rank?: number;
+          market_cap?: number;
+        }>
+      >(res, 'CoinGecko');
+      for (const row of rows) {
+        if (!row.symbol) continue;
+        const sym = row.symbol.toUpperCase();
+        if (!map.has(sym)) {
+          map.set(sym, {
+            name: row.name || sym,
+            rank: typeof row.market_cap_rank === 'number' ? row.market_cap_rank : 999,
+            marketCapUsd: typeof row.market_cap === 'number' ? row.market_cap : 0,
+          });
+        }
+      }
+      setCached(cacheKey, Array.from(map.entries()), 5 * 60 * 1000);
+    }
+  } catch {
+    // CoinGecko is optional enrichment; ignore failure gracefully
+  }
+  return map;
+}
+
+// 1. Verified Market Symbols Endpoint
+app.get('/api/market/symbols', async (_req, res) => {
+  const cacheKey = 'market_symbols_v1';
+  const cached = getCached<{ provider: string; symbols: unknown[]; updatedAt: number }>(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
+  const errors: string[] = [];
+  const capMap = await getCoinGeckoMarketCaps();
+
+  // Primary: Binance public market-data API
+  if (Date.now() > binanceRateLimitedUntil) {
+    try {
+      const [infoRes, tickerRes] = await Promise.all([
+        fetchJsonWithTimeout('https://data-api.binance.vision/api/v3/exchangeInfo', 8000),
+        fetchJsonWithTimeout('https://data-api.binance.vision/api/v3/ticker/24hr', 8000),
+      ]);
+
+      if (infoRes.status === 429 || infoRes.status === 418 || tickerRes.status === 429 || tickerRes.status === 418) {
+        const retryAfter = Number(infoRes.headers.get('Retry-After') || tickerRes.headers.get('Retry-After') || '30');
+        binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
+        errors.push(`Binance rate limited (${infoRes.status}/${tickerRes.status})`);
+      } else if (infoRes.ok && tickerRes.ok) {
+        const infoData = await safeParseJson<{
+          symbols: Array<{
+            symbol: string;
+            status: string;
+            baseAsset: string;
+            quoteAsset: string;
+            isSpotTradingAllowed?: boolean;
+          }>;
+        }>(infoRes, 'Binance exchangeInfo');
+        const tickerData = await safeParseJson<
+          Array<{
+            symbol: string;
+            lastPrice: string;
+            priceChangePercent: string;
+            quoteVolume: string;
+          }>
+        >(tickerRes, 'Binance ticker');
+
+        const tickerMap = new Map<string, { lastPrice: number; pct: number; quoteVol: number }>();
+        for (const t of tickerData) {
+          tickerMap.set(t.symbol, {
+            lastPrice: Number(t.lastPrice),
+            pct: Number(t.priceChangePercent),
+            quoteVol: Number(t.quoteVolume),
+          });
+        }
+
+        const stableExclude = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'AEUR', 'EUR', 'USD1', 'USDE']);
+        const verified = [];
+
+        for (const s of infoData.symbols) {
+          if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT') continue;
+          if (stableExclude.has(s.baseAsset)) continue;
+          const tick = tickerMap.get(s.symbol);
+          if (!tick || !Number.isFinite(tick.lastPrice) || tick.lastPrice <= 0) continue;
+
+          const cg = capMap.get(s.baseAsset);
+          const known = KNOWN_COIN_NAMES[s.baseAsset];
+          const rank = cg?.rank ?? known?.rank ?? null;
+          const name = cg?.name ?? known?.name ?? s.baseAsset;
+
+          verified.push({
+            symbol: s.symbol,
+            baseAsset: s.baseAsset,
+            quoteAsset: s.quoteAsset,
+            name,
+            price: tick.lastPrice,
+            priceChangePercent24h: Number.isFinite(tick.pct) ? tick.pct : 0,
+            volume24hQuote: Number.isFinite(tick.quoteVol) ? tick.quoteVol : 0,
+            marketCapRank: rank,
+            marketCapUsd: cg?.marketCapUsd ?? null,
+            provider: 'Binance',
+            verified: true,
+          });
+        }
+
+        // Sort: known / top market cap first, then by 24h quote volume
+        verified.sort((a, b) => {
+          const rankA = a.marketCapRank ?? 9999;
+          const rankB = b.marketCapRank ?? 9999;
+          if (rankA !== rankB) return rankA - rankB;
+          return b.volume24hQuote - a.volume24hQuote;
+        });
+
+        const payload = {
+          provider: 'Binance',
+          symbols: verified.slice(0, 120),
+          updatedAt: Date.now(),
+        };
+        setCached(cacheKey, payload, 20 * 1000);
+        res.json(payload);
+        return;
+      } else {
+        errors.push(`Binance returned HTTP ${infoRes.status}/${tickerRes.status}`);
+      }
+    } catch (err) {
+      errors.push(`Binance error: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    }
+  } else {
+    errors.push('Binance temporarily rate-limited; using secondary provider');
+  }
+
+  // Secondary Provider: Coinbase Exchange public API
+  try {
+    const productsRes = await fetchJsonWithTimeout('https://api.exchange.coinbase.com/products', 8000);
+    if (productsRes.ok) {
+      const products = (await productsRes.json()) as Array<{
+        id: string;
+        base_currency: string;
+        quote_currency: string;
+        status: string;
+      }>;
+      const usdProducts = products.filter(
+        (p) => p.status === 'online' && p.quote_currency === 'USD' && KNOWN_COIN_NAMES[p.base_currency]
+      );
+
+      const enriched = await Promise.all(
+        usdProducts.slice(0, 20).map(async (p) => {
+          try {
+            const statsRes = await fetchJsonWithTimeout(
+              `https://api.exchange.coinbase.com/products/${encodeURIComponent(p.id)}/stats`,
+              5000
+            );
+            if (!statsRes.ok) return null;
+            const st = (await statsRes.json()) as { last?: string; open?: string; volume?: string };
+            const last = Number(st.last);
+            const open = Number(st.open);
+            const vol = Number(st.volume);
+            if (!Number.isFinite(last) || last <= 0) return null;
+            const pct = open > 0 ? ((last - open) / open) * 100 : 0;
+            const cg = capMap.get(p.base_currency);
+            const known = KNOWN_COIN_NAMES[p.base_currency];
+            return {
+              symbol: `${p.base_currency}USDT`,
+              baseAsset: p.base_currency,
+              quoteAsset: 'USD',
+              name: cg?.name ?? known?.name ?? p.base_currency,
+              price: last,
+              priceChangePercent24h: pct,
+              volume24hQuote: Number.isFinite(vol) ? vol * last : 0,
+              marketCapRank: cg?.rank ?? known?.rank ?? null,
+              marketCapUsd: cg?.marketCapUsd ?? null,
+              provider: 'Coinbase',
+              verified: true,
+            };
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      const valid = enriched.filter((x): x is NonNullable<typeof x> => x !== null);
+      if (valid.length > 0) {
+        valid.sort((a, b) => (a.marketCapRank ?? 9999) - (b.marketCapRank ?? 9999));
+        const payload = { provider: 'Coinbase', symbols: valid, updatedAt: Date.now(), fallbackReason: errors.join('; ') };
+        setCached(cacheKey, payload, 30 * 1000);
+        res.json(payload);
+        return;
+      }
+    }
+  } catch (err) {
+    errors.push(`Coinbase error: ${err instanceof Error ? err.message : 'Unknown error'}`);
+  }
+
+  res.status(503).json({
+    error: 'Unable to fetch verified market list from live exchanges.',
+    details: errors,
+  });
+});
+
+function intervalToSeconds(interval: string): number {
+  switch (interval) {
+    case '1m':
+      return 60;
+    case '5m':
+      return 300;
+    case '15m':
+      return 900;
+    case '1h':
+      return 3600;
+    case '4h':
+      return 14400;
+    case '1d':
+      return 86400;
+    default:
+      return 3600;
+  }
+}
+
+function intervalTtlMs(interval: string): number {
+  switch (interval) {
+    case '1m':
+      return 4000;
+    case '5m':
+      return 10000;
+    case '15m':
+      return 15000;
+    default:
+      return 25000;
+  }
+}
+
+// 2. Historical & Current OHLCV Endpoint (with Binance Primary + Coinbase/Kraken Secondary)
+app.get('/api/market/klines', async (req, res) => {
+  const symbolRaw = typeof req.query.symbol === 'string' ? req.query.symbol.toUpperCase().trim() : '';
+  const interval = typeof req.query.interval === 'string' ? req.query.interval.trim() : '';
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 500;
+  const endTimeRaw = typeof req.query.endTime === 'string' ? Number(req.query.endTime) : undefined;
+
+  if (!SYMBOL_REGEX.test(symbolRaw)) {
+    res.status(400).json({ error: 'Invalid market symbol.' });
+    return;
+  }
+  if (!ALLOWED_INTERVALS.has(interval)) {
+    res.status(400).json({ error: 'Invalid timeframe interval.' });
+    return;
+  }
+
+  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 1000) : 500;
+  const endTime = endTimeRaw && Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? Math.floor(endTimeRaw) : undefined;
+
+  const cacheKey = `klines:${symbolRaw}:${interval}:${limit}:${endTime ?? 'latest'}`;
+  const cached = getCached<unknown>(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
+  const errors: string[] = [];
+
+  // Primary: Binance public market-data API
+  if (Date.now() > binanceRateLimitedUntil) {
+    try {
+      const params = new URLSearchParams({
+        symbol: symbolRaw,
+        interval,
+        limit: String(limit),
+      });
+      if (endTime) params.set('endTime', String(endTime));
+
+      const url = `https://data-api.binance.vision/api/v3/klines?${params.toString()}`;
+      const bRes = await fetchJsonWithTimeout(url, 8500);
+
+      if (bRes.status === 429 || bRes.status === 418) {
+        const retryAfter = Number(bRes.headers.get('Retry-After') || '30');
+        binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
+        errors.push(`Binance rate limited (${bRes.status})`);
+      } else if (bRes.ok) {
+        const rawRows = await safeParseJson<
+          Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
+        >(bRes, 'Binance klines');
+        const nowMs = Date.now();
+        const candles = rawRows
+          .map((row) => {
+            const openTimeMs = Number(row[0]);
+            const closeTimeMs = Number(row[6]);
+            return {
+              time: Math.floor(openTimeMs / 1000),
+              open: Number(row[1]),
+              high: Number(row[2]),
+              low: Number(row[3]),
+              close: Number(row[4]),
+              volume: Number(row[5]),
+              closeTime: closeTimeMs,
+              isClosed: nowMs >= closeTimeMs,
+              quoteVolume: Number(row[7]),
+              takerBuyBaseVolume: Number(row[9]),
+            };
+          })
+          .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0)
+          .sort((a, b) => a.time - b.time);
+
+        const payload = {
+          symbol: symbolRaw,
+          interval,
+          provider: 'Binance',
+          hasOrderSideVolume: true,
+          candles,
+          fetchedAt: Date.now(),
+        };
+        setCached(cacheKey, payload, endTime ? 120000 : intervalTtlMs(interval));
+        res.json(payload);
+        return;
+      } else {
+        const errBody = await bRes.text();
+        errors.push(`Binance HTTP ${bRes.status}: ${errBody.slice(0, 120)}`);
+      }
+    } catch (err) {
+      errors.push(`Binance fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    }
+  } else {
+    errors.push('Binance temporarily rate-limited; falling back to secondary provider');
+  }
+
+  // Secondary Provider 1: Kraken Public OHLC (supports 1m, 5m, 15m, 1h, 4h, 1d)
+  const baseAsset = symbolRaw.replace(/USDT$|USD$/, '');
+  const krakenBase = baseAsset === 'BTC' ? 'XBT' : baseAsset === 'DOGE' ? 'XDG' : baseAsset;
+  const krakenIntervalMap: Record<string, number> = {
+    '1m': 1,
+    '5m': 5,
+    '15m': 15,
+    '1h': 60,
+    '4h': 240,
+    '1d': 1440,
+  };
+  try {
+    const kPair = `${krakenBase}USD`;
+    const kInterval = krakenIntervalMap[interval];
+    const kUrl = `https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(kPair)}&interval=${kInterval}`;
+    const kRes = await fetchJsonWithTimeout(kUrl, 8500);
+    if (kRes.ok) {
+      const kJson = await safeParseJson<{
+        error: string[];
+        result?: Record<string, Array<[number, string, string, string, string, string, string, number]>>;
+      }>(kRes, 'Kraken');
+      if ((!kJson.error || kJson.error.length === 0) && kJson.result) {
+        const resultKey = Object.keys(kJson.result).find((k) => k !== 'last');
+        if (resultKey && Array.isArray(kJson.result[resultKey])) {
+          const stepSec = intervalToSeconds(interval);
+          const nowMs = Date.now();
+          let candles = kJson.result[resultKey].map((row) => {
+            const openSec = Number(row[0]);
+            const closeTimeMs = (openSec + stepSec) * 1000 - 1;
+            const close = Number(row[4]);
+            const vol = Number(row[6]);
+            return {
+              time: openSec,
+              open: Number(row[1]),
+              high: Number(row[2]),
+              low: Number(row[3]),
+              close,
+              volume: vol,
+              closeTime: closeTimeMs,
+              isClosed: nowMs >= closeTimeMs,
+              quoteVolume: vol * close,
+              takerBuyBaseVolume: null,
+            };
+          });
+          if (endTime) {
+            const endSec = Math.floor(endTime / 1000);
+            candles = candles.filter((c) => c.time <= endSec);
+          }
+          candles = candles.slice(-limit).sort((a, b) => a.time - b.time);
+
+          if (candles.length > 0) {
+            const payload = {
+              symbol: symbolRaw,
+              interval,
+              provider: 'Kraken',
+              hasOrderSideVolume: false,
+              fallbackReason: errors.join('; '),
+              candles,
+              fetchedAt: Date.now(),
+            };
+            setCached(cacheKey, payload, intervalTtlMs(interval));
+            res.json(payload);
+            return;
+          }
+        }
+      } else if (kJson.error?.length) {
+        errors.push(`Kraken error: ${kJson.error.join(', ')}`);
+      }
+    }
+  } catch (err) {
+    errors.push(`Kraken fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+  }
+
+  // Secondary Provider 2: Coinbase Exchange Candles (supports 1m, 5m, 15m, 1h, 1d; synthesizes 4h from 1h)
+  try {
+    const cbProduct = `${baseAsset}-USD`;
+    const is4h = interval === '4h';
+    const granularity = is4h ? 3600 : intervalToSeconds(interval);
+    const cbUrl = `https://api.exchange.coinbase.com/products/${encodeURIComponent(cbProduct)}/candles?granularity=${granularity}`;
+    const cbRes = await fetchJsonWithTimeout(cbUrl, 8500);
+    if (cbRes.ok) {
+      const rows = (await cbRes.json()) as Array<[number, number, number, number, number, number]>;
+      if (Array.isArray(rows) && rows.length > 0) {
+        const nowMs = Date.now();
+        let candles = rows
+          .map((r) => {
+            const t = Number(r[0]);
+            const closeTimeMs = (t + granularity) * 1000 - 1;
+            const close = Number(r[4]);
+            const vol = Number(r[5]);
+            return {
+              time: t,
+              open: Number(r[3]),
+              high: Number(r[2]),
+              low: Number(r[1]),
+              close,
+              volume: vol,
+              closeTime: closeTimeMs,
+              isClosed: nowMs >= closeTimeMs,
+              quoteVolume: vol * close,
+              takerBuyBaseVolume: null,
+            };
+          })
+          .sort((a, b) => a.time - b.time);
+
+        if (is4h) {
+          // Aggregate 1h candles cleanly into 4h buckets aligned to UTC 4h boundaries
+          const buckets = new Map<number, typeof candles>();
+          for (const c of candles) {
+            const bucketStart = Math.floor(c.time / 14400) * 14400;
+            const list = buckets.get(bucketStart) ?? [];
+            list.push(c);
+            buckets.set(bucketStart, list);
+          }
+          candles = Array.from(buckets.entries())
+            .sort((a, b) => a[0] - b[0])
+            .map(([bucketTime, group]) => {
+              const closeTimeMs = (bucketTime + 14400) * 1000 - 1;
+              const last = group[group.length - 1];
+              const vol = group.reduce((sum, x) => sum + x.volume, 0);
+              return {
+                time: bucketTime,
+                open: group[0].open,
+                high: Math.max(...group.map((x) => x.high)),
+                low: Math.min(...group.map((x) => x.low)),
+                close: last.close,
+                volume: vol,
+                closeTime: closeTimeMs,
+                isClosed: nowMs >= closeTimeMs,
+                quoteVolume: group.reduce((sum, x) => sum + x.quoteVolume, 0),
+                takerBuyBaseVolume: null,
+              };
+            });
+        }
+
+        if (endTime) {
+          const endSec = Math.floor(endTime / 1000);
+          candles = candles.filter((c) => c.time <= endSec);
+        }
+
+        const payload = {
+          symbol: symbolRaw,
+          interval,
+          provider: 'Coinbase',
+          hasOrderSideVolume: false,
+          fallbackReason: errors.join('; '),
+          candles: candles.slice(-limit),
+          fetchedAt: Date.now(),
+        };
+        setCached(cacheKey, payload, intervalTtlMs(interval));
+        res.json(payload);
+        return;
+      }
+    }
+  } catch (err) {
+    errors.push(`Coinbase fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+  }
+
+  res.status(503).json({
+    error: `Unable to load real market data for ${symbolRaw} (${interval}) from Binance or secondary providers.`,
+    details: errors,
+  });
+});
+
+// 3. Real Trade-Flow Endpoint (Binance aggTrades for order-side buy/sell verification)
+app.get('/api/market/tradeflow', async (req, res) => {
+  const symbolRaw = typeof req.query.symbol === 'string' ? req.query.symbol.toUpperCase().trim() : '';
+  if (!SYMBOL_REGEX.test(symbolRaw)) {
+    res.status(400).json({ error: 'Invalid market symbol.' });
+    return;
+  }
+
+  const cacheKey = `tradeflow:${symbolRaw}`;
+  const cached = getCached<unknown>(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
+  if (Date.now() <= binanceRateLimitedUntil) {
+    res.status(503).json({ error: 'Binance tradeflow temporarily rate-limited' });
+    return;
+  }
+
+  try {
+    const url = `https://data-api.binance.vision/api/v3/aggTrades?symbol=${encodeURIComponent(symbolRaw)}&limit=500`;
+    const r = await fetchJsonWithTimeout(url, 6000);
+    if (!r.ok) {
+      res.status(r.status).json({ error: `Binance aggTrades HTTP ${r.status}` });
+      return;
+    }
+    const trades = (await r.json()) as Array<{ p: string; q: string; m: boolean; T: number }>;
+    let buyerQuote = 0;
+    let sellerQuote = 0;
+    let buyerCount = 0;
+    let sellerCount = 0;
+
+    for (const t of trades) {
+      const notional = Number(t.p) * Number(t.q);
+      if (!Number.isFinite(notional)) continue;
+      // In Binance aggTrades, m === true means buyer is maker -> trade was a taker SELL
+      if (t.m) {
+        sellerQuote += notional;
+        sellerCount += 1;
+      } else {
+        buyerQuote += notional;
+        buyerCount += 1;
+      }
+    }
+
+    const total = buyerQuote + sellerQuote;
+    const payload = {
+      symbol: symbolRaw,
+      provider: 'Binance',
+      sampleTradeCount: trades.length,
+      takerBuyQuote: buyerQuote,
+      takerSellQuote: sellerQuote,
+      takerBuyRatio: total > 0 ? buyerQuote / total : 0.5,
+      buyerCount,
+      sellerCount,
+      updatedAt: Date.now(),
+    };
+    setCached(cacheKey, payload, 4000);
+    res.json(payload);
+  } catch (err) {
+    res.status(503).json({
+      error: `Failed to fetch order-side trade flow: ${err instanceof Error ? err.message : 'Unknown error'}`,
+    });
+  }
+});
+
+// 4. Gemini AI Strategy Explanation Endpoint (strictly interprets structured math engine output)
+app.post('/api/analysis/explain', async (req, res) => {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    res.status(503).json({
+      error: 'Gemini API key is not configured on the server. Set GEMINI_API_KEY in Settings > Secrets.',
+    });
+    return;
+  }
+
+  const body = req.body as {
+    validationRecord?: Record<string, unknown>;
+    fibonacci?: Record<string, unknown>;
+    volume?: Record<string, unknown>;
+    xxx?: Record<string, unknown>;
+    multiTimeframe?: Record<string, unknown>;
+  };
+
+  if (!body || !body.validationRecord || typeof body.validationRecord !== 'object') {
+    res.status(400).json({ error: 'Missing structured strategy validation record.' });
+    return;
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const systemInstruction = [
+      'You are the BLACKMONEY AI Market Explanation Engine.',
+      'Your ONLY job is to translate verified, deterministic mathematical output from the BLACKMONEY strategy engine into clear, plain-English technical analysis for traders and non-technical users.',
+      'STRATEGY STRUCTURE:',
+      '- The anchor channel is ALWAYS the PREVIOUS completed directional channel (never the current forming wiggle), with Fibonacci fitted strictly from that Previous Channel Peak to Bottom.',
+      '- If the Previous Channel is BEARISH: Peak is 100%, Bottom is 0%, and the 23.61% Zone (fib2361ZoneLow to fib2361ZoneHigh) near the bottom is the key decision zone (crossing/holding above 23.61% signals Bullish Reversal toward 38.2%/50%/61.8%/100% Peak; rejecting below signals Bearish Continuation toward 0% Bottom).',
+      '- If the Previous Channel is BULLISH: Peak is 0%, Bottom is 100%, and the 23.61% Zone near the peak is the key pullback decision zone.',
+      'CRITICAL RULES:',
+      '1. NEVER invent, alter, or override prices, trends, Fibonacci levels, 23.61% zone bounds, channel quality, or signal statuses. Always repeat the exact values provided.',
+      '2. NEVER claim guaranteed accuracy, guaranteed profits, or arbitrary confidence percentages.',
+      '3. NEVER call a FORMING or NO SETUP status a CONFIRMED signal.',
+      '4. Do NOT recommend trading bots, wallets, or order execution — this is strictly analysis-only.',
+      '5. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the 23.61% zone cleanly.',
+    ].join('\n');
+
+    const prompt = `Explain this verified BLACKMONEY strategy engine result clearly:\n${JSON.stringify(body, null, 2)}`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: prompt,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            structuredHeader: {
+              type: Type.STRING,
+              description: 'Single-line summary header like "BTC/USDT — LONG-TERM ANALYSIS (4H)"',
+            },
+            narrative: {
+              type: Type.STRING,
+              description: 'Clear 2-4 sentence explanation matching the mathematical engine results and signal status.',
+            },
+            conditionsToWatch: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: 'Up to 3 concrete objective conditions from the engine (e.g., 23.61% cross, volume confirmation, candle close).',
+            },
+            invalidationNote: {
+              type: Type.STRING,
+              description: 'Clear invalidation condition based on the 23.61% level and channel boundary.',
+            },
+          },
+          required: ['structuredHeader', 'narrative', 'conditionsToWatch', 'invalidationNote'],
+        },
+      },
+    });
+
+    const text = (response.text ?? '').trim();
+    if (!text) {
+      res.status(502).json({ error: 'Gemini returned an empty response.' });
+      return;
+    }
+
+    const parsed = JSON.parse(text) as {
+      structuredHeader: string;
+      narrative: string;
+      conditionsToWatch: string[];
+      invalidationNote: string;
+    };
+
+    res.json({
+      ...parsed,
+      modelUsed: 'gemini-4-hydrogen',
+      generatedAt: Date.now(),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Gemini request failed';
+    res.status(502).json({ error: `AI explanation unavailable: ${message}` });
+  }
+});
+
+app.get('/api/market/health', (_req, res) => {
+  res.json({ ok: true, timestamp: Date.now() });
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`BLACKMONEY AI server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
