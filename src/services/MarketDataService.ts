@@ -132,11 +132,58 @@ export class MarketDataService {
 
     const data: SymbolsResponse = {
       provider: 'Binance',
-      symbols: symbols.slice(0, 120),
+      symbols,
       updatedAt: Date.now(),
     };
     this.symbolCache = data;
     return data;
+  }
+
+  static async resolveSymbol(query: string): Promise<MarketSymbol | null> {
+    const clean = query.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (clean.length < 2 || clean.length > 20) return null;
+
+    try {
+      const res = await fetch(`/api/market/symbol/lookup?q=${encodeURIComponent(clean)}`);
+      if (res.ok) {
+        return await safeReadJson<MarketSymbol>(res);
+      }
+    } catch {
+      // Fall through to direct Binance Vision ticker check
+    }
+
+    const candidateSymbol = clean.endsWith('USDT') || clean.endsWith('USD') ? clean : `${clean}USDT`;
+    const baseAsset = candidateSymbol.replace(/USDT$|USD$/, '');
+    try {
+      const bRes = await fetch(
+        `https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(candidateSymbol)}`
+      );
+      if (!bRes.ok) return null;
+      const tick = await safeReadJson<{
+        symbol: string;
+        lastPrice: string;
+        priceChangePercent: string;
+        quoteVolume: string;
+      }>(bRes);
+      const price = Number(tick.lastPrice);
+      if (!Number.isFinite(price) || price <= 0) return null;
+      const known = KNOWN_COIN_META[baseAsset];
+      return {
+        symbol: tick.symbol,
+        baseAsset,
+        quoteAsset: 'USDT',
+        name: known?.name ?? baseAsset,
+        price,
+        priceChangePercent24h: Number(tick.priceChangePercent) || 0,
+        volume24hQuote: Number(tick.quoteVolume) || 0,
+        marketCapRank: known?.rank ?? null,
+        marketCapUsd: null,
+        provider: 'Binance',
+        verified: true,
+      };
+    } catch {
+      return null;
+    }
   }
 
   static async fetchTradeFlow(symbol: string): Promise<{

@@ -10,7 +10,10 @@ export function formatPrice(price: number | null | undefined): string {
   if (abs >= 0.01) {
     return price.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 5 });
   }
-  return price.toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 8 });
+  if (abs >= 0.0001) {
+    return price.toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 8 });
+  }
+  return price.toLocaleString('en-US', { minimumFractionDigits: 8, maximumFractionDigits: 10 });
 }
 
 export function formatCompactNumber(num: number | null | undefined): string {
@@ -45,5 +48,6 @@ export function getPricePrecision(price: number): { precision: number; minMove: 
   if (price >= 10) return { precision: 3, minMove: 0.001 };
   if (price >= 1) return { precision: 4, minMove: 0.0001 };
   if (price >= 0.01) return { precision: 5, minMove: 0.00001 };
-  return { precision: 7, minMove: 0.0000001 };
+  if (price >= 0.0001) return { precision: 7, minMove: 0.0000001 };
+  return { precision: 9, minMove: 0.000000001 };
 }

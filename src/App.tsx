@@ -3,10 +3,10 @@ import {
   Activity,
   AlertCircle,
   BarChart2,
+  BookOpen,
   ChevronDown,
   Eye,
   EyeOff,
-  GitBranch,
   Layers,
   MapPin,
   Maximize2,
@@ -19,12 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  AIExplanationResponse,
   AnalysisMode,
   Candle,
   ConnectionStatus,
-  FibOrientationMode,
-  ManualChannelInput,
   MarketProvider,
   MarketSymbol,
   MultiTimeframeResult,
@@ -36,7 +33,7 @@ import type {
 import { MarketDataService } from './services/MarketDataService';
 import { HistoricalCandleService } from './services/HistoricalCandleService';
 import { LiveWebSocketService } from './services/LiveWebSocketService';
-import { SignalHistoryService } from './services/SignalHistoryService';
+import { HARDCODED_STRATEGY_FIB_MODE } from './engines/FibonacciEngine';
 import { StrategyValidationEngine } from './engines/StrategyValidationEngine';
 import {
   LONG_TERM_TIMEFRAMES,
@@ -44,16 +41,14 @@ import {
   SHORT_TERM_TIMEFRAMES,
   getModeTimeframes,
 } from './engines/MultiTimeframeEngine';
-import { AnalysisExplanationEngine } from './engines/AnalysisExplanationEngine';
-import { MarketSummaryEngine } from './engines/MarketSummaryEngine';
 import { ChartEngine, type OverlayVisibility } from './components/ChartEngine';
 import {
   CoinSelectorSidebar,
   type BackgroundFavSummary,
 } from './components/CoinSelectorSidebar';
 import { AnalysisPanel } from './components/AnalysisPanel';
-import { BottomWorkspace } from './components/BottomWorkspace';
 import { MarketSummaryBox } from './components/MarketSummaryBox';
+import { StrategyBookModal } from './components/StrategyBookModal';
 import { VolumePoolBoxes } from './components/VolumePoolBoxes';
 import { formatPrice, formatTimestampUTC } from './utils/formatters';
 
@@ -72,10 +67,10 @@ export default function App() {
     Record<string, BackgroundFavSummary>
   >({});
 
-  // Mode & Timeframe State
+  // Mode & Timeframe State (Strategy orientation is permanently hardcoded to BLACKMONEY)
   const [mode, setMode] = useState<AnalysisMode>('LONG_TERM');
   const [timeframe, setTimeframe] = useState<Timeframe>('4h');
-  const [fibOrientation, setFibOrientation] = useState<FibOrientationMode>('USER_SPEC_6C');
+  const fibOrientation = HARDCODED_STRATEGY_FIB_MODE;
 
   // Candle & Live Connection State
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -93,27 +88,13 @@ export default function App() {
     sampleTradeCount: number;
   } | null>(null);
 
-  // Strategy & AI Analysis State
+  // Strategy Analysis State
   const [longTermMtf, setLongTermMtf] = useState<MultiTimeframeResult | null>(null);
   const [shortTermMtf, setShortTermMtf] = useState<MultiTimeframeResult | null>(null);
-  const [aiExplanation, setAiExplanation] = useState<AIExplanationResponse | null>(null);
-  const [aiError, setAiError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
-  const [isGeneratingAI, setIsGeneratingAI] = useState<boolean>(false);
-  const [isRefreshingAllTfs, setIsRefreshingAllTfs] = useState<boolean>(false);
-  const [summarySyncedAt, setSummarySyncedAt] = useState<number | null>(null);
   const lastMtfSymbolRef = useRef<string>('BTCUSDT');
-
-  // History & Testing Mode State
-  const [liveHistory, setLiveHistory] = useState<SignalValidationRecord[]>(() =>
-    SignalHistoryService.getLiveRecords()
-  );
-  const [historicalHistory, setHistoricalHistory] = useState<SignalValidationRecord[]>(() =>
-    SignalHistoryService.getHistoricalRecords()
-  );
-  const [testingMode, setTestingMode] = useState<boolean>(false);
-  const [manualChannel, setManualChannel] = useState<ManualChannelInput | null>(null);
   const [isFullChart, setIsFullChart] = useState<boolean>(false);
+  const [bookOpen, setBookOpen] = useState<boolean>(false);
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState<boolean>(false);
   const overlaysMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -152,7 +133,6 @@ export default function App() {
         return {
           mainChannel: parsed.mainChannel ?? true,
           secondaryChannel: parsed.secondaryChannel ?? true,
-          minorChannel: parsed.minorChannel ?? false,
           fibonacci: parsed.fibonacci ?? true,
           formingFibonacci: parsed.formingFibonacci ?? true,
           markers: parsed.markers ?? true,
@@ -165,7 +145,6 @@ export default function App() {
     return {
       mainChannel: true,
       secondaryChannel: true,
-      minorChannel: false,
       fibonacci: true,
       formingFibonacci: true,
       markers: true,
@@ -183,6 +162,21 @@ export default function App() {
 
   const wsServiceRef = useRef<LiveWebSocketService | null>(null);
   const activeRunIdRef = useRef<number>(0);
+  const liveTickBufferRef = useRef<{
+    candle: Candle;
+    provider: MarketProvider;
+    runId: number;
+  } | null>(null);
+  const liveTickTimerRef = useRef<number | null>(null);
+  const lastLiveFlushAtRef = useRef<number>(0);
+
+  const mergeVerifiedSymbols = useCallback((incoming: MarketSymbol[]) => {
+    setSymbols((prev) => {
+      const incomingIds = new Set(incoming.map((s) => s.symbol));
+      const customExtra = prev.filter((s) => !incomingIds.has(s.symbol));
+      return [...incoming, ...customExtra];
+    });
+  }, []);
 
   // Load verified markets
   const loadSymbols = useCallback(async () => {
@@ -190,23 +184,23 @@ export default function App() {
     setSymbolError(null);
     try {
       const res = await MarketDataService.fetchVerifiedSymbols(true);
-      setSymbols(res.symbols);
+      mergeVerifiedSymbols(res.symbols);
     } catch (err) {
       setSymbolError(err instanceof Error ? err.message : 'Unable to load markets');
     } finally {
       setIsLoadingSymbols(false);
     }
-  }, []);
+  }, [mergeVerifiedSymbols]);
 
   useEffect(() => {
     void loadSymbols();
     const timer = window.setInterval(() => {
       void MarketDataService.fetchVerifiedSymbols(true)
-        .then((res) => setSymbols(res.symbols))
+        .then((res) => mergeVerifiedSymbols(res.symbols))
         .catch(() => undefined);
     }, 45_000);
     return () => clearInterval(timer);
-  }, [loadSymbols]);
+  }, [loadSymbols, mergeVerifiedSymbols]);
 
   // Deterministic Single-Timeframe Analysis derived directly from live candles
   const singleAnalysis = useMemo<SingleTimeframeAnalysis | null>(() => {
@@ -340,35 +334,7 @@ export default function App() {
     });
   }, [singleAnalysis, activeMtf, selectedSymbol, provider, mode, timeframe]);
 
-  // Run Gemini explanation against deterministic validation record
-  const runAIExplanation = useCallback(
-    async (
-      rec: SignalValidationRecord,
-      sa: SingleTimeframeAnalysis,
-      mtfResult: MultiTimeframeResult
-    ) => {
-      setIsGeneratingAI(true);
-      setAiError(null);
-      try {
-        const res = await AnalysisExplanationEngine.generateExplanation({
-          validationRecord: rec,
-          fibonacci: sa.fibonacci,
-          volume: sa.volume,
-          volumePool: sa.volumePool,
-          xxx: sa.xxx,
-          multiTimeframe: mtfResult,
-        });
-        setAiExplanation(res);
-      } catch (err) {
-        setAiError(err instanceof Error ? err.message : 'AI explanation failed');
-      } finally {
-        setIsGeneratingAI(false);
-      }
-    },
-    []
-  );
-
-  // Full BLACKMONEY Analysis workflow (MTF + Validation Record + Non-Repainting History + Gemini AI)
+  // Full BLACKMONEY Analysis workflow (MTF)
   const handleAnalyze = useCallback(
     async (
       targetSymbol = selectedSymbol,
@@ -376,13 +342,18 @@ export default function App() {
       targetTimeframe = timeframe,
       preloadedCandles?: Candle[],
       preloadedOrderSide?: boolean,
-      currentProvider?: MarketProvider
+      _currentProvider?: MarketProvider,
+      runIdSnapshot?: number
     ) => {
+      const checkRun = () =>
+        runIdSnapshot !== undefined
+          ? activeRunIdRef.current === runIdSnapshot
+          : lastMtfSymbolRef.current === targetSymbol;
+
       setIsAnalyzing(true);
       try {
         const cList = preloadedCandles ?? candles;
         const hasOrd = preloadedOrderSide ?? hasOrderSideVolume;
-        const prov = currentProvider ?? provider;
 
         const mtfResult = await MultiTimeframeEngine.analyzeMode(
           targetSymbol,
@@ -390,79 +361,32 @@ export default function App() {
           fibOrientation,
           cList.length > 0 ? { [targetTimeframe]: { candles: cList, hasOrderSideVolume: hasOrd } } : undefined
         );
+        if (!checkRun()) return;
 
         if (targetMode === 'LONG_TERM') {
           setLongTermMtf(mtfResult);
         } else {
           setShortTermMtf(mtfResult);
         }
-        setSummarySyncedAt(Date.now());
 
-        // Quietly evaluate the opposite mode as well so all 6 timeframes are populated
+        // Quietly evaluate the opposite mode as well so alignment stays populated
         const otherMode: AnalysisMode = targetMode === 'LONG_TERM' ? 'SHORT_TERM' : 'LONG_TERM';
         void MultiTimeframeEngine.analyzeMode(targetSymbol, otherMode, fibOrientation)
           .then((otherRes) => {
+            if (!checkRun()) return;
             if (otherMode === 'LONG_TERM') setLongTermMtf(otherRes);
             else setShortTermMtf(otherRes);
-            setSummarySyncedAt(Date.now());
           })
           .catch(() => undefined);
-
-        const tfAnalysis =
-          mtfResult.analyses[targetTimeframe] ??
-          (cList.length >= 15
-            ? StrategyValidationEngine.analyzeSingleTimeframe(
-                cList,
-                targetTimeframe,
-                hasOrd,
-                fibOrientation
-              )
-            : null);
-
-        if (tfAnalysis) {
-          const rec = StrategyValidationEngine.buildValidationRecord({
-            coin: targetSymbol,
-            exchange: prov,
-            mode: targetMode,
-            activeTimeframe: targetTimeframe,
-            singleAnalysis: tfAnalysis,
-            mtf: mtfResult,
-            recordKind: 'LIVE',
-          });
-          const updated = SignalHistoryService.recordSignal(rec);
-          setLiveHistory(updated.live);
-
-          // Also record a historical snapshot from closed candle anchor if confirmed or forming
-          if (cList.length > 25) {
-            const histCandles = cList.slice(0, -1).map((c) => ({ ...c, isClosed: true }));
-            const histAnalysis = StrategyValidationEngine.analyzeSingleTimeframe(
-              histCandles,
-              targetTimeframe,
-              hasOrd,
-              fibOrientation
-            );
-            const histRec = StrategyValidationEngine.buildValidationRecord({
-              coin: targetSymbol,
-              exchange: prov,
-              mode: targetMode,
-              activeTimeframe: targetTimeframe,
-              singleAnalysis: histAnalysis,
-              mtf: mtfResult,
-              recordKind: 'HISTORICAL',
-            });
-            const updatedHist = SignalHistoryService.recordSignal(histRec);
-            setHistoricalHistory(updatedHist.historical);
-          }
-
-          await runAIExplanation(rec, tfAnalysis, mtfResult);
-        }
-      } catch (err) {
-        setAiError(err instanceof Error ? err.message : 'Analysis failed');
+      } catch {
+        // ignore analysis error
       } finally {
-        setIsAnalyzing(false);
+        if (checkRun()) {
+          setIsAnalyzing(false);
+        }
       }
     },
-    [selectedSymbol, mode, timeframe, candles, hasOrderSideVolume, provider, fibOrientation, runAIExplanation]
+    [selectedSymbol, mode, timeframe, candles, hasOrderSideVolume, fibOrientation]
   );
 
   // Load chart candles & connect real-time WebSocket when symbol or timeframe changes
@@ -474,18 +398,20 @@ export default function App() {
       setTradeFlow(null);
       setChartError(null);
       setFallbackNotice(null);
-      setAiExplanation(null);
-      setAiError(null);
       if (lastMtfSymbolRef.current !== sym) {
         lastMtfSymbolRef.current = sym;
         setLongTermMtf(null);
         setShortTermMtf(null);
-        setSummarySyncedAt(null);
       }
 
       if (wsServiceRef.current) {
         wsServiceRef.current.disconnect();
       }
+      if (liveTickTimerRef.current !== null) {
+        clearTimeout(liveTickTimerRef.current);
+        liveTickTimerRef.current = null;
+      }
+      liveTickBufferRef.current = null;
 
       try {
         const res = await HistoricalCandleService.fetchKlines(sym, tf, 1000);
@@ -505,31 +431,69 @@ export default function App() {
           }
         });
 
+        const applyLiveCandle = (liveCandle: Candle, liveProv: MarketProvider, expectedRunId: number) => {
+          if (activeRunIdRef.current !== expectedRunId) return;
+          lastLiveFlushAtRef.current = Date.now();
+          setLastUpdateMs(lastLiveFlushAtRef.current);
+          setProvider(liveProv);
+          setCandles((prev) => {
+            if (prev.length === 0) return [liveCandle];
+            const last = prev[prev.length - 1];
+            if (last.time === liveCandle.time) {
+              if (
+                last.open === liveCandle.open &&
+                last.high === liveCandle.high &&
+                last.low === liveCandle.low &&
+                last.close === liveCandle.close &&
+                last.volume === liveCandle.volume &&
+                last.isClosed === liveCandle.isClosed
+              ) {
+                return prev;
+              }
+              const copy = prev.slice();
+              copy[copy.length - 1] = liveCandle;
+              return copy;
+            }
+            if (liveCandle.time > last.time) {
+              const copy = prev.slice();
+              copy[copy.length - 1] = { ...last, isClosed: true };
+              copy.push(liveCandle);
+              return copy.length > 2500 ? copy.slice(copy.length - 2500) : copy;
+            }
+            return prev;
+          });
+        };
+
         // Connect live WebSocket stream
         const ws = new LiveWebSocketService();
         wsServiceRef.current = ws;
         ws.connect(sym, tf, {
           onCandleUpdate: (liveCandle, liveProv) => {
             if (activeRunIdRef.current !== runId) return;
-            setLastUpdateMs(Date.now());
-            setProvider(liveProv);
-            setCandles((prev) => {
-              if (prev.length === 0) return [liveCandle];
-              const last = prev[prev.length - 1];
-              if (last.time === liveCandle.time) {
-                const copy = prev.slice();
-                copy[copy.length - 1] = liveCandle;
-                return copy;
+            const now = Date.now();
+            const elapsed = now - lastLiveFlushAtRef.current;
+
+            if (liveCandle.isClosed || elapsed >= 600) {
+              if (liveTickTimerRef.current !== null) {
+                clearTimeout(liveTickTimerRef.current);
+                liveTickTimerRef.current = null;
               }
-              if (liveCandle.time > last.time) {
-                // Mark previous candle closed cleanly
-                const updatedPrev = prev.map((c, idx) =>
-                  idx === prev.length - 1 ? { ...c, isClosed: true } : c
-                );
-                return [...updatedPrev, liveCandle];
-              }
-              return prev;
-            });
+              liveTickBufferRef.current = null;
+              applyLiveCandle(liveCandle, liveProv, runId);
+              return;
+            }
+
+            liveTickBufferRef.current = { candle: liveCandle, provider: liveProv, runId };
+            if (liveTickTimerRef.current === null) {
+              liveTickTimerRef.current = window.setTimeout(() => {
+                liveTickTimerRef.current = null;
+                const pending = liveTickBufferRef.current;
+                liveTickBufferRef.current = null;
+                if (pending) {
+                  applyLiveCandle(pending.candle, pending.provider, pending.runId);
+                }
+              }, Math.max(80, 600 - elapsed));
+            }
           },
           onStatusChange: (status, detail) => {
             if (activeRunIdRef.current !== runId) return;
@@ -548,7 +512,8 @@ export default function App() {
             tf,
             res.candles,
             res.hasOrderSideVolume,
-            res.provider
+            res.provider,
+            runId
           );
         }
       } catch (err) {
@@ -570,6 +535,11 @@ export default function App() {
     void loadMarketChart(selectedSymbol, timeframe, true);
     return () => {
       wsServiceRef.current?.disconnect();
+      if (liveTickTimerRef.current !== null) {
+        clearTimeout(liveTickTimerRef.current);
+        liveTickTimerRef.current = null;
+      }
+      liveTickBufferRef.current = null;
     };
   }, [selectedSymbol, timeframe]);
 
@@ -587,7 +557,10 @@ export default function App() {
         endTimeMs
       );
       if (olderRes.candles.length > 0) {
-        setCandles((prev) => HistoricalCandleService.mergeHistoricalAndLive(olderRes.candles, prev));
+        setCandles((prev) => {
+          const merged = HistoricalCandleService.mergeHistoricalAndLive(olderRes.candles, prev);
+          return merged.length > 2500 ? merged.slice(merged.length - 2500) : merged;
+        });
       }
     } catch {
       // Silently ignore pagination end if exchange has no earlier bars
@@ -637,8 +610,18 @@ export default function App() {
   const handleSelectSymbol = (sym: string) => {
     setSelectedSymbol(sym);
     setRecentSymbols(MarketDataService.recordViewed(sym));
-    setManualChannel(null);
   };
+
+  const handleResolveAndSelectSymbol = useCallback(async (query: string): Promise<boolean> => {
+    const resolved = await MarketDataService.resolveSymbol(query);
+    if (!resolved) return false;
+    setSymbols((prev) =>
+      prev.some((s) => s.symbol === resolved.symbol) ? prev : [resolved, ...prev]
+    );
+    setSelectedSymbol(resolved.symbol);
+    setRecentSymbols(MarketDataService.recordViewed(resolved.symbol));
+    return true;
+  }, []);
 
   const handleToggleFavorite = (sym: string) => {
     setFavorites(MarketDataService.toggleFavorite(sym));
@@ -668,47 +651,9 @@ export default function App() {
   const latestCandle = candles[candles.length - 1];
   const displayPrice = latestCandle?.close ?? activeCoinMeta?.price ?? null;
 
-  const handleRefreshAllTimeframes = useCallback(async () => {
-    if (isRefreshingAllTfs) return;
-    setIsRefreshingAllTfs(true);
-    try {
-      const preloaded =
-        candles.length > 0
-          ? { [timeframe]: { candles, hasOrderSideVolume } }
-          : undefined;
-      const { longTerm, shortTerm } = await MultiTimeframeEngine.analyzeAllTimeframes(
-        selectedSymbol,
-        fibOrientation,
-        preloaded
-      );
-      setLongTermMtf(longTerm);
-      setShortTermMtf(shortTerm);
-      setSummarySyncedAt(Date.now());
-    } catch {
-      // Keep existing MTF snapshots on transient network failure
-    } finally {
-      setIsRefreshingAllTfs(false);
-    }
-  }, [isRefreshingAllTfs, candles, timeframe, hasOrderSideVolume, selectedSymbol, fibOrientation]);
-
-  const globalMarketSummary = useMemo(() => {
-    const merged: Partial<Record<Timeframe, SingleTimeframeAnalysis | null>> = {
-      ...(longTermMtf?.analyses as Partial<Record<Timeframe, SingleTimeframeAnalysis>> | undefined),
-      ...(shortTermMtf?.analyses as Partial<Record<Timeframe, SingleTimeframeAnalysis>> | undefined),
-    };
-    if (singleAnalysis) {
-      merged[timeframe] = displayedVolumePool
-        ? { ...singleAnalysis, volumePool: displayedVolumePool }
-        : singleAnalysis;
-    }
-    return MarketSummaryEngine.summarize(selectedSymbol, merged, displayPrice);
-  }, [longTermMtf, shortTermMtf, singleAnalysis, displayedVolumePool, timeframe, selectedSymbol, displayPrice]);
-
   const connLabel =
-    connectionStatus === 'LIVE_WS'
-      ? 'Live WebSocket'
-      : connectionStatus === 'LIVE_POLL'
-      ? 'Live REST Sync'
+    connectionStatus === 'LIVE_WS' || connectionStatus === 'LIVE_POLL'
+      ? 'Live'
       : connectionStatus === 'RECONNECTING'
       ? 'Reconnecting'
       : connectionStatus === 'STALE'
@@ -723,7 +668,8 @@ export default function App() {
       : 'text-rose-600';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900 p-2 sm:p-2.5 gap-2.5">
+    <>
+    <div className={`min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900 p-2 sm:p-2.5 gap-2.5 ${bookOpen ? 'app-shell-print-hide' : ''}`}>
       {/* Top Bar */}
       <header className="h-14 px-4 slab-surface rounded-xl flex items-center justify-between gap-6 shrink-0">
         {/* Zone 1: Wordmark */}
@@ -737,7 +683,7 @@ export default function App() {
             <Menu className="w-5 h-5" />
           </button>
           <span className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            BLACKMONEY <span className="text-sky-600 font-semibold">AI</span>
+            BLACKMONEY
           </span>
         </div>
 
@@ -784,6 +730,16 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setBookOpen(true)}
+            title="Open complete BLACKMONEY strategy playbook"
+            className="tactile-key px-3 py-1.5 text-xs font-semibold text-slate-800 hover:text-slate-950 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-sky-600" />
+            <span>Book</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void handleAnalyze()}
             disabled={isAnalyzing || candles.length < 15}
             className="tactile-cta px-4 py-1.5 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -802,6 +758,7 @@ export default function App() {
           recentSymbols={recentSymbols}
           backgroundSummaries={backgroundSummaries}
           onSelectSymbol={handleSelectSymbol}
+          onResolveAndSelectSymbol={handleResolveAndSelectSymbol}
           onToggleFavorite={handleToggleFavorite}
           isLoadingSymbols={isLoadingSymbols}
           symbolError={symbolError}
@@ -934,9 +891,8 @@ export default function App() {
                         <div className="flex flex-col gap-0.5">
                           {(
                             [
-                              ['mainChannel', 'Old Main', TrendingUp, 'text-amber-600', 'Keep Old Main Channel (Peak to Bottom) highlighted'],
+                              ['mainChannel', 'Main', TrendingUp, 'text-amber-600', 'Keep Main Channel (Peak to Bottom) highlighted'],
                               ['secondaryChannel', 'Forming', Activity, 'text-emerald-600', 'Show Forming / Counter Channel'],
-                              ['minorChannel', 'Minor', GitBranch, 'text-violet-600', 'Show Minor Channel'],
                               ['fibonacci', 'Main Fib', Percent, 'text-sky-600', 'Show Main Fibonacci Levels & 23.61% Zone'],
                               ['formingFibonacci', 'Form Fib', Split, 'text-cyan-600', 'Double Fib: Show Forming Channel Fibonacci levels'],
                               ['markers', 'Marks', MapPin, 'text-sky-600', 'Show Touch, Wick & XXX Markers'],
@@ -1038,12 +994,11 @@ export default function App() {
                     candles={candles}
                     analysis={singleAnalysis}
                     overlays={overlays}
-                    manualChannel={manualChannel}
-                    testingMode={testingMode}
+                    manualChannel={null}
+                    testingMode={false}
                     onLoadMoreHistory={() => void handleLoadMoreHistory()}
                     isLoadingHistory={isLoadingHistory}
                     isFullScreen={isFullChart}
-                    onToggleFullScreen={() => setIsFullChart((v) => !v)}
                   />
                 )}
               </main>
@@ -1055,18 +1010,6 @@ export default function App() {
                   volumePoolOverride={displayedVolumePool}
                   mtf={activeMtf}
                   validationRecord={validationRecord}
-                  aiExplanation={aiExplanation}
-                  aiError={aiError}
-                  isGeneratingAI={isGeneratingAI}
-                  onRetryAI={() => {
-                    if (validationRecord && singleAnalysis && activeMtf) {
-                      void runAIExplanation(validationRecord, singleAnalysis, activeMtf);
-                    } else {
-                      void handleAnalyze();
-                    }
-                  }}
-                  fibOrientation={fibOrientation}
-                  onChangeFibOrientation={setFibOrientation}
                   showFormingFib={overlays.formingFibonacci}
                   onToggleFormingFib={() =>
                     setOverlays((prev) => ({ ...prev, formingFibonacci: !prev.formingFibonacci }))
@@ -1094,43 +1037,24 @@ export default function App() {
 
           {!isFullChart && (
             <MarketSummaryBox
-              summary={globalMarketSummary}
-              activeChartTimeframe={timeframe}
-              onSelectChartTimeframe={handleSelectTimeframe}
-              onRefreshAllTimeframes={() => void handleRefreshAllTimeframes()}
-              isRefreshingAll={isRefreshingAllTfs}
-              lastSyncedAt={summarySyncedAt}
+              symbol={selectedSymbol}
+              timeframe={timeframe}
+              currentPrice={displayPrice}
+              analysis={singleAnalysis}
+              volumePoolOverride={displayedVolumePool}
+              lastUpdatedAt={lastUpdateMs}
             />
           )}
-
-          <BottomWorkspace
-            symbol={selectedSymbol}
-            activeMode={mode}
-            longTermMtf={longTermMtf}
-            shortTermMtf={shortTermMtf}
-            liveHistory={liveHistory}
-            historicalHistory={historicalHistory}
-            onClearHistory={(kind) => {
-              SignalHistoryService.clearRecords(kind);
-              if (kind === 'LIVE') setLiveHistory([]);
-              else setHistoricalHistory([]);
-            }}
-            onSelectTimeframe={handleSelectTimeframe}
-            candles={candles}
-            autoChannel={singleAnalysis?.mainChannel ?? singleAnalysis?.secondaryChannel ?? null}
-            testingMode={testingMode}
-            onToggleTestingMode={setTestingMode}
-            manualChannel={manualChannel}
-            onUpdateManualChannel={setManualChannel}
-          />
         </div>
       </div>
 
       {/* Minimal Footer */}
       <footer className="px-3 py-1.5 text-[11px] text-slate-500 flex items-center justify-between gap-2">
-        <span>BLACKMONEY AI</span>
+        <span>BLACKMONEY</span>
         <span>Analysis Only · No Execution</span>
       </footer>
     </div>
+    <StrategyBookModal open={bookOpen} onClose={() => setBookOpen(false)} />
+    </>
   );
 }

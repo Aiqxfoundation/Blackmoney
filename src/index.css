@@ -100,3 +100,45 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+
+  .app-shell-print-hide {
+    display: none !important;
+  }
+
+  .strategy-book-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .strategy-book-shell {
+    height: auto !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
+
+  .strategy-book-chrome {
+    display: none !important;
+  }
+
+  .strategy-book-body,
+  .strategy-book-scroll {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
+}

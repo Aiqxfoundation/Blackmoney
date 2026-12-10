@@ -8,6 +8,7 @@ import type {
   SingleTimeframeAnalysis,
   Timeframe,
 } from '../types/market';
+import { HARDCODED_STRATEGY_FIB_MODE } from './FibonacciEngine';
 import { StrategyValidationEngine } from './StrategyValidationEngine';
 
 export const LONG_TERM_TIMEFRAMES: Timeframe[] = ['1d', '4h', '1h'];
@@ -21,9 +22,10 @@ export class MultiTimeframeEngine {
   static async analyzeMode(
     symbol: string,
     mode: AnalysisMode,
-    fibOrientation: FibOrientationMode = 'USER_SPEC_6C',
+    _fibOrientation: FibOrientationMode = HARDCODED_STRATEGY_FIB_MODE,
     preloaded?: Partial<Record<Timeframe, { candles: import('../types/market').Candle[]; hasOrderSideVolume: boolean }>>
   ): Promise<MultiTimeframeResult> {
+    const fibOrientation = HARDCODED_STRATEGY_FIB_MODE;
     const timeframes = getModeTimeframes(mode);
 
     const results = await Promise.all(
@@ -63,9 +65,10 @@ export class MultiTimeframeEngine {
 
   static async analyzeAllTimeframes(
     symbol: string,
-    fibOrientation: FibOrientationMode = 'USER_SPEC_6C',
+    _fibOrientation: FibOrientationMode = HARDCODED_STRATEGY_FIB_MODE,
     preloaded?: Partial<Record<Timeframe, { candles: import('../types/market').Candle[]; hasOrderSideVolume: boolean }>>
   ): Promise<{ longTerm: MultiTimeframeResult; shortTerm: MultiTimeframeResult }> {
+    const fibOrientation = HARDCODED_STRATEGY_FIB_MODE;
     const [longTerm, shortTerm] = await Promise.all([
       this.analyzeMode(symbol, 'LONG_TERM', fibOrientation, preloaded),
       this.analyzeMode(symbol, 'SHORT_TERM', fibOrientation, preloaded),

@@ -103,10 +103,15 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
       if (!Number.isFinite(fromIdx) || !Number.isFinite(toIdx) || fromIdx > toIdx) return;
 
       const isRichDetail = bodyWidthPx >= Math.round(5 * hRatio);
-      const depthPx = isRichDetail
+      const isExtruded3D = bodyWidthPx >= Math.round(7.5 * hRatio);
+      const depthPx = isExtruded3D
         ? Math.max(2, Math.min(Math.round(4 * hRatio), Math.round(bodyWidthPx * 0.24)))
         : 0;
-      const topExtrudePx = isRichDetail ? Math.max(1, Math.round(depthPx * 0.65)) : 0;
+      const topExtrudePx = isExtruded3D ? Math.max(1, Math.round(depthPx * 0.65)) : 0;
+      const shadowOffX = Math.round(2 * hRatio);
+      const shadowOffY = Math.round(3 * vRatio);
+      const catchH = Math.max(1, Math.round(1 * vRatio));
+      const catchW = Math.max(1, Math.round(1 * hRatio));
 
       for (let i = fromIdx; i <= toIdx; i++) {
         const bar = data.bars[i];
@@ -180,7 +185,7 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           ? this.options.bullWickColor
           : this.options.bearWickColor;
 
-        // 1. Subtle golden aura or directional drop shadow on chart stage
+        // 1. Subtle golden aura or directional drop shadow when zoomed in
         if (isGolden) {
           const padX = Math.max(2, Math.round(3 * hRatio));
           const padY = Math.max(2, Math.round(3 * vRatio));
@@ -191,14 +196,9 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
             bodyWidthPx + padX * 2,
             Math.max(bodyHeight, yLow - yHigh) + padY * 2
           );
-        } else if (isRichDetail) {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
-          ctx.fillRect(
-            bodyLeft + Math.round(2 * hRatio),
-            bodyTop + Math.round(3 * vRatio),
-            bodyWidthPx,
-            bodyHeight
-          );
+        } else if (isExtruded3D) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.1)';
+          ctx.fillRect(bodyLeft + shadowOffX, bodyTop + shadowOffY, bodyWidthPx, bodyHeight);
         }
 
         // 2. Wick: Golden Buy uses Emerald Green wick; Golden Sell uses Crimson Red wick
@@ -208,14 +208,12 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
             ? this.options.bullWickColor
             : this.options.bearWickColor
           : wickCol;
-        ctx.globalAlpha = isGolden ? 1 : 0.88;
         if (yHigh < bodyTop) {
           ctx.fillRect(wickX, yHigh, wickWidthPx, bodyTop - yHigh);
         }
         if (yLow > bodyTop + bodyHeight) {
           ctx.fillRect(wickX, bodyTop + bodyHeight, wickWidthPx, yLow - (bodyTop + bodyHeight));
         }
-        ctx.globalAlpha = 1;
 
         // 3. Compact mode for very zoomed-out views
         if (!isRichDetail) {
@@ -229,7 +227,7 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           continue;
         }
 
-        // 4. Right 3D extruded bevel flank (cast shadow plane)
+        // 4. Right & top 3D extruded bevel faces (only when zoomed in comfortably)
         if (depthPx > 0) {
           ctx.fillStyle = sideCol;
           ctx.beginPath();
@@ -240,7 +238,6 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           ctx.closePath();
           ctx.fill();
 
-          // Top 3D extruded bevel face (lit plane)
           ctx.fillStyle = topCol;
           ctx.beginPath();
           ctx.moveTo(bodyLeft, bodyTop);
@@ -251,16 +248,16 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           ctx.fill();
         }
 
-        // 5. Front sculpted candle body with directional metallic gradient
-        const x1 = bodyLeft + frontWidth;
-        const y1 = bodyTop + bodyHeight;
-        if (!Number.isFinite(x1) || !Number.isFinite(y1)) continue;
-        const grad = ctx.createLinearGradient(bodyLeft, bodyTop, x1, y1);
-        grad.addColorStop(0, topCol);
-        grad.addColorStop(0.35, midCol);
-        grad.addColorStop(1, botCol);
-        ctx.fillStyle = grad;
+        // 5. Front sculpted candle body using zero-allocation banded shading
+        ctx.fillStyle = midCol;
         ctx.fillRect(bodyLeft, bodyTop, frontWidth, bodyHeight);
+        if (bodyHeight >= 4 * vRatio) {
+          const splitH = Math.max(1, Math.floor(bodyHeight * 0.32));
+          ctx.fillStyle = topCol;
+          ctx.fillRect(bodyLeft, bodyTop, frontWidth, splitH);
+          ctx.fillStyle = botCol;
+          ctx.fillRect(bodyLeft, bodyTop + bodyHeight - splitH, frontWidth, splitH);
+        }
 
         // 6. Crisp 1px top & left specular catchlight
         ctx.fillStyle = isGolden
@@ -268,8 +265,8 @@ class SculptedCandlestickRenderer implements ICustomSeriesPaneRenderer {
           : isBull
           ? 'rgba(255, 255, 255, 0.32)'
           : 'rgba(255, 255, 255, 0.22)';
-        ctx.fillRect(bodyLeft, bodyTop, frontWidth, Math.max(1, Math.round(1 * vRatio)));
-        ctx.fillRect(bodyLeft, bodyTop, Math.max(1, Math.round(1 * hRatio)), bodyHeight);
+        ctx.fillRect(bodyLeft, bodyTop, frontWidth, catchH);
+        ctx.fillRect(bodyLeft, bodyTop, catchW, bodyHeight);
 
         // 7. Clear Buy/Sell visual sign directly on every Golden Candle:
         //    Emerald border + ▲ above wick for Golden BUY; Crimson border + ▼ below wick for Golden SELL

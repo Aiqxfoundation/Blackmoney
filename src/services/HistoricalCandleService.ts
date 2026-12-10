@@ -21,6 +21,25 @@ async function safeReadJson<T>(res: Response): Promise<T> {
 
 export class HistoricalCandleService {
   private static cache = new Map<string, HistoricalCandlesResponse>();
+  private static readonly MAX_CACHE_ENTRIES = 36;
+
+  private static setBoundedCache(key: string, value: HistoricalCandlesResponse): void {
+    const now = Date.now();
+    for (const [k, v] of this.cache.entries()) {
+      if (now - v.fetchedAt > 120_000) {
+        this.cache.delete(k);
+      }
+    }
+    if (this.cache.has(key)) {
+      this.cache.delete(key);
+    }
+    while (this.cache.size >= this.MAX_CACHE_ENTRIES) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.cache.delete(oldestKey);
+    }
+    this.cache.set(key, value);
+  }
 
   static async fetchKlines(
     symbol: string,
@@ -57,7 +76,7 @@ export class HistoricalCandleService {
       if (res.ok) {
         const data = await safeReadJson<HistoricalCandlesResponse>(res);
         data.candles = this.normalizeAndDeduplicate(data.candles);
-        this.cache.set(key, data);
+        this.setBoundedCache(key, data);
         return data;
       } else {
         const errBody = await safeReadJson<{ error?: string; details?: string[] }>(res).catch(() => ({
@@ -118,7 +137,7 @@ export class HistoricalCandleService {
         candles,
         fetchedAt: Date.now(),
       };
-      this.cache.set(key, data);
+      this.setBoundedCache(key, data);
       return data;
     } catch (directErr) {
       const directMsg = directErr instanceof Error ? directErr.message : 'Direct Binance error';

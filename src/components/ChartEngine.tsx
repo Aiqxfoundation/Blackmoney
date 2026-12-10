@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   ColorType,
   CrosshairMode,
@@ -31,12 +30,11 @@ import {
 } from './SculptedCandlestickSeries';
 import { ChannelHighlightPrimitive } from './ChannelHighlightPrimitive';
 import { VolumePoolEngine } from '../engines/VolumePoolEngine';
-import { formatCompactNumber, formatPrice, formatTimestampUTC, getPricePrecision } from '../utils/formatters';
+import { getPricePrecision } from '../utils/formatters';
 
 export interface OverlayVisibility {
   mainChannel: boolean;
   secondaryChannel: boolean;
-  minorChannel: boolean;
   fibonacci: boolean;
   formingFibonacci: boolean;
   markers: boolean;
@@ -54,7 +52,6 @@ interface ChartEngineProps {
   onLoadMoreHistory: () => void;
   isLoadingHistory: boolean;
   isFullScreen?: boolean;
-  onToggleFullScreen?: () => void;
 }
 
 function buildChannelLinePoints(
@@ -82,19 +79,26 @@ function buildChannelLinePoints(
       ? channel.innerLowerStartPrice
       : (channel.upperStartPrice + channel.lowerStartPrice) / 2;
 
-  const points: Array<{ time: UTCTimestamp; value: number }> = [];
+  const rawPoints: Array<{ time: UTCTimestamp; value: number }> = [];
   for (let i = effectiveStart; i < candles.length; i++) {
     const val = startPrice + channel.slopePerBar * (i - effectiveStart);
     if (!Number.isFinite(val) || val <= 0) break;
     if (i > impulseEnd && (val < priceBounds.min || val > priceBounds.max)) {
       break;
     }
-    points.push({
+    rawPoints.push({
       time: candles[i].time as UTCTimestamp,
       value: val,
     });
   }
-  return points;
+  if (rawPoints.length <= 24) return rawPoints;
+  const step = Math.max(1, Math.floor((rawPoints.length - 1) / 22));
+  const sampled: Array<{ time: UTCTimestamp; value: number }> = [];
+  for (let i = 0; i < rawPoints.length - 1; i += step) {
+    sampled.push(rawPoints[i]);
+  }
+  sampled.push(rawPoints[rawPoints.length - 1]);
+  return sampled;
 }
 
 function buildManualLinePoints(
@@ -133,7 +137,6 @@ export function ChartEngine({
   onLoadMoreHistory,
   isLoadingHistory,
   isFullScreen = false,
-  onToggleFullScreen,
 }: ChartEngineProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -151,8 +154,41 @@ export function ChartEngine({
   const prevSymbolTfRef = useRef<string>('');
   const lastViewChangeAtRef = useRef<number>(Date.now());
   const historyRequestedAtRef = useRef<number>(0);
+  const candlesRef = useRef<Candle[]>(candles);
+  candlesRef.current = candles;
+  const isLoadingHistoryRef = useRef<boolean>(isLoadingHistory);
+  isLoadingHistoryRef.current = isLoadingHistory;
+  const onLoadMoreHistoryRef = useRef<() => void>(onLoadMoreHistory);
+  onLoadMoreHistoryRef.current = onLoadMoreHistory;
+  const prevSeriesStateRef = useRef<{
+    key: string;
+    count: number;
+    firstTime: number;
+    lastTime: number;
+    goldenKey: string;
+    overlaysVolume: boolean;
+  } | null>(null);
+  const prevOverlaySigRef = useRef<string>('');
 
-  const [hoveredCandle, setHoveredCandle] = useState<Candle | null>(null);
+  useEffect(() => {
+    prevSeriesStateRef.current = null;
+    prevOverlaySigRef.current = '';
+  }, [symbol, timeframe]);
+
+  const goldenTimes = useMemo(
+    () =>
+      VolumePoolEngine.getGoldenCandleTimes(
+        candles,
+        analysis?.volumePool ?? null,
+        analysis?.minorChannel ?? null
+      ),
+    [candles, analysis]
+  );
+
+  const goldenKey = useMemo(() => {
+    if (goldenTimes.size === 0) return '';
+    return Array.from(goldenTimes).sort((a, b) => a - b).join(',');
+  }, [goldenTimes]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -242,6 +278,21 @@ export function ChartEngine({
     markersPluginRef.current = markersPlugin;
     highlightPrimitiveRef.current = highlightPrimitive;
 
+    const rangeHandler = (range: { from: number; to: number } | null) => {
+      if (!range || isLoadingHistoryRef.current || candlesRef.current.length < 60) return;
+      if (Date.now() - lastViewChangeAtRef.current < 2500) return;
+      if (
+        range.from < 4 &&
+        range.to - range.from > 12 &&
+        Date.now() - historyRequestedAtRef.current > 4000
+      ) {
+        historyRequestedAtRef.current = Date.now();
+        onLoadMoreHistoryRef.current();
+      }
+    };
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange(rangeHandler);
+
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
@@ -253,6 +304,7 @@ export function ChartEngine({
     resizeObserver.observe(container);
 
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeHandler);
       resizeObserver.disconnect();
       priceLinesRef.current = [];
       overlaySeriesRef.current = [];
@@ -268,41 +320,10 @@ export function ChartEngine({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-
     chart.timeScale().applyOptions({
       secondsVisible: timeframe === '1m',
     });
-
-    const candleByTime = new Map<number, Candle>();
-    for (const c of candles) candleByTime.set(c.time, c);
-
-    const crosshairHandler = (param: { time?: Time }) => {
-      if (typeof param.time === 'number') {
-        const match = candleByTime.get(param.time);
-        if (match) {
-          setHoveredCandle(match);
-          return;
-        }
-      }
-      setHoveredCandle(null);
-    };
-    chart.subscribeCrosshairMove(crosshairHandler);
-
-    const rangeHandler = (range: { from: number; to: number } | null) => {
-      if (!range || isLoadingHistory || candles.length < 60) return;
-      if (Date.now() - lastViewChangeAtRef.current < 2500) return;
-      if (range.from < 4 && range.to - range.from > 12 && Date.now() - historyRequestedAtRef.current > 4000) {
-        historyRequestedAtRef.current = Date.now();
-        onLoadMoreHistory();
-      }
-    };
-    chart.timeScale().subscribeVisibleLogicalRangeChange(rangeHandler);
-
-    return () => {
-      chart.unsubscribeCrosshairMove(crosshairHandler);
-      chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeHandler);
-    };
-  }, [candles, timeframe, isLoadingHistory, onLoadMoreHistory]);
+  }, [timeframe]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -313,20 +334,52 @@ export function ChartEngine({
     if (candles.length === 0) {
       candleSeries.setData([]);
       volumeSeries.setData([]);
+      prevSeriesStateRef.current = null;
       return;
     }
 
-    const latestPrice = candles[candles.length - 1].close;
-    const { precision, minMove } = getPricePrecision(latestPrice);
+    const latestCandle = candles[candles.length - 1];
+    const firstCandle = candles[0];
+    const key = `${symbol}:${timeframe}`;
+    const prevSeries = prevSeriesStateRef.current;
+
+    const canIncrementalUpdate =
+      prevSeries !== null &&
+      prevSeries.key === key &&
+      prevSeries.count === candles.length &&
+      prevSeries.firstTime === firstCandle.time &&
+      prevSeries.lastTime === latestCandle.time &&
+      prevSeries.goldenKey === goldenKey &&
+      prevSeries.overlaysVolume === overlays.volume;
+
+    if (canIncrementalUpdate) {
+      const isLatestGolden = goldenTimes.has(latestCandle.time);
+      candleSeries.update({
+        time: latestCandle.time as UTCTimestamp,
+        open: latestCandle.open,
+        high: latestCandle.high,
+        low: latestCandle.low,
+        close: latestCandle.close,
+        isGolden: isLatestGolden,
+      });
+      if (overlays.volume) {
+        volumeSeries.update({
+          time: latestCandle.time as UTCTimestamp,
+          value: latestCandle.volume,
+          color: isLatestGolden
+            ? 'rgba(245, 158, 11, 0.85)'
+            : latestCandle.close >= latestCandle.open
+            ? 'rgba(16, 185, 129, 0.28)'
+            : 'rgba(244, 63, 94, 0.28)',
+        });
+      }
+      return;
+    }
+
+    const { precision, minMove } = getPricePrecision(latestCandle.close);
     candleSeries.applyOptions({
       priceFormat: { type: 'price', precision, minMove },
     });
-
-    const goldenTimes = VolumePoolEngine.getGoldenCandleTimes(
-      candles,
-      analysis?.volumePool ?? null,
-      analysis?.minorChannel ?? null
-    );
 
     candleSeries.setData(
       candles.map((c) => ({
@@ -355,11 +408,18 @@ export function ChartEngine({
       volumeSeries.setData([]);
     }
 
-    const key = `${symbol}:${timeframe}`;
+    prevSeriesStateRef.current = {
+      key,
+      count: candles.length,
+      firstTime: firstCandle.time,
+      lastTime: latestCandle.time,
+      goldenKey,
+      overlaysVolume: overlays.volume,
+    };
+
     if (prevSymbolTfRef.current !== key) {
       prevSymbolTfRef.current = key;
       lastViewChangeAtRef.current = Date.now();
-      setHoveredCandle(null);
       chart.priceScale('right').applyOptions({ autoScale: true });
       const chStart =
         analysis?.mainChannel?.startTime !== undefined
@@ -390,13 +450,52 @@ export function ChartEngine({
         to: candles.length + 8,
       });
     }
-  }, [candles, symbol, timeframe, overlays.volume, analysis]);
+  }, [candles, symbol, timeframe, overlays.volume, goldenTimes, goldenKey, analysis]);
 
   useEffect(() => {
     const chart = chartRef.current;
     const candleSeries = candleSeriesRef.current;
     const markersPlugin = markersPluginRef.current;
     if (!chart || !candleSeries || !markersPlugin) return;
+
+    const firstTime = candles[0]?.time ?? 0;
+    const lastTime = candles[candles.length - 1]?.time ?? 0;
+    const manualSig =
+      testingMode && manualChannel
+        ? `${manualChannel.startTime}:${manualChannel.endTime}:${manualChannel.upperStartPrice}:${manualChannel.upperEndPrice}:${manualChannel.lowerStartPrice}:${manualChannel.lowerEndPrice}`
+        : '';
+    const overlaySig = [
+      symbol,
+      timeframe,
+      candles.length,
+      firstTime,
+      lastTime,
+      analysis?.mainChannel?.id ?? '',
+      analysis?.secondaryChannel?.id ?? '',
+      analysis?.minorChannel?.id ?? '',
+      analysis?.fibonacci?.fib2361 ?? '',
+      analysis?.formingFibonacci?.fib2361 ?? '',
+      analysis?.primaryTarget ?? '',
+      analysis?.suggestedStopLoss ?? '',
+      analysis?.signalStatus ?? '',
+      analysis?.setupDirection ?? '',
+      analysis?.volumePool?.mainPool?.startTime ?? '',
+      analysis?.volumePool?.mainPool?.endTime ?? '',
+      analysis?.volumePool?.mainPool?.highestVolumeTime ?? '',
+      analysis?.volumePool?.formingPool?.startTime ?? '',
+      analysis?.volumePool?.formingPool?.highestVolumeTime ?? '',
+      analysis?.xxx?.markers?.length ?? 0,
+      overlays.mainChannel ? 1 : 0,
+      overlays.secondaryChannel ? 1 : 0,
+      overlays.fibonacci ? 1 : 0,
+      overlays.formingFibonacci ? 1 : 0,
+      overlays.markers ? 1 : 0,
+      testingMode ? 1 : 0,
+      manualSig,
+    ].join('|');
+
+    if (overlaySig === prevOverlaySigRef.current) return;
+    prevOverlaySigRef.current = overlaySig;
 
     for (const s of overlaySeriesRef.current) {
       try {
@@ -479,9 +578,9 @@ export function ChartEngine({
       if (c.low < globalMin) globalMin = c.low;
       if (c.high > globalMax) globalMax = c.high;
     }
-    const globalSpan = Math.max(0.0001, globalMax - globalMin);
+    const globalSpan = Math.max(globalMax * 1e-6, globalMax - globalMin);
     const priceBounds = {
-      min: Math.max(0.000001, globalMin - globalSpan * 0.25),
+      min: Math.max(globalMin * 0.01, globalMin - globalSpan * 0.25),
       max: globalMax + globalSpan * 0.25,
     };
 
@@ -516,16 +615,6 @@ export function ChartEngine({
         drawChannel(analysis.secondaryChannel, secColor, secInner, 2, LineStyle.Dashed, false);
       }
 
-      if (overlays.minorChannel && analysis.minorChannel) {
-        const minColor =
-          analysis.minorChannel.direction === 'BULLISH'
-            ? 'rgba(2, 132, 199, 0.78)'
-            : analysis.minorChannel.direction === 'BEARISH'
-            ? 'rgba(147, 51, 234, 0.78)'
-            : 'rgba(100, 116, 139, 0.65)';
-        drawChannel(analysis.minorChannel, minColor, minColor, 1, LineStyle.Dotted, false);
-      }
-
       if (overlays.fibonacci && analysis.fibonacci) {
         const isBearishPrev = analysis.fibonacci.channelDirection === 'BEARISH';
 
@@ -557,7 +646,7 @@ export function ChartEngine({
           const isPrimaryTarget =
             analysis.primaryTarget !== null &&
             analysis.setupDirection !== 'NONE' &&
-            Math.abs(lvl.price - analysis.primaryTarget) <= Math.max(lvl.price * 0.0005, 1e-8);
+            Math.abs(lvl.price - analysis.primaryTarget) <= Math.max(lvl.price * 0.0005, 1e-12);
           const color = is2361
             ? '#D97706'
             : is0
@@ -595,7 +684,7 @@ export function ChartEngine({
         analysis.primaryTarget !== null &&
         analysis.fibonacci.levels.some(
           (lvl) =>
-            Math.abs(lvl.price - analysis.primaryTarget!) <= Math.max(lvl.price * 0.0005, 1e-8)
+            Math.abs(lvl.price - analysis.primaryTarget!) <= Math.max(lvl.price * 0.0005, 1e-12)
         );
 
       if (analysis.primaryTarget !== null && analysis.setupDirection !== 'NONE' && !targetMatchesFib) {
@@ -812,87 +901,12 @@ export function ChartEngine({
     }
   }, [candles, analysis, overlays, manualChannel, testingMode]);
 
-  const activeCandle = hoveredCandle ?? candles[candles.length - 1] ?? null;
-  const isUp = activeCandle ? activeCandle.close >= activeCandle.open : true;
-  const activeGoldenTimes = activeCandle
-    ? VolumePoolEngine.getGoldenCandleTimes(
-        candles,
-        analysis?.volumePool ?? null,
-        analysis?.minorChannel ?? null
-      )
-    : null;
-  const isActiveGolden = Boolean(activeCandle && activeGoldenTimes?.has(activeCandle.time));
-
   return (
     <div
       className={`relative w-full chart-stage-lighting select-none overflow-hidden ${
         isFullScreen ? 'flex-1 h-full min-h-0' : 'h-[460px] sm:h-[520px] xl:h-[560px]'
       }`}
     >
-      {activeCandle && (
-        <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 bg-white/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-200/90 shadow-[0_6px_18px_-6px_rgba(15,23,42,0.12)] text-[11px] font-mono tabular-nums">
-          <span className="text-slate-900 font-semibold">{symbol}</span>
-          <span className="text-slate-500">{timeframe.toUpperCase()}</span>
-          <span>
-            <span className="text-slate-400 mr-1">O</span>
-            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.open)}</span>
-          </span>
-          <span>
-            <span className="text-slate-400 mr-1">H</span>
-            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.high)}</span>
-          </span>
-          <span>
-            <span className="text-slate-400 mr-1">L</span>
-            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.low)}</span>
-          </span>
-          <span>
-            <span className="text-slate-400 mr-1">C</span>
-            <span className={isUp ? 'text-emerald-600' : 'text-rose-600'}>{formatPrice(activeCandle.close)}</span>
-          </span>
-          <span>
-            <span className="text-slate-400 mr-1">V</span>
-            <span className={isActiveGolden ? 'text-amber-600 font-bold' : 'text-slate-700'}>
-              {formatCompactNumber(activeCandle.volume)}
-            </span>
-            {isActiveGolden && (
-              <span
-                className={`ml-1 font-semibold ${
-                  isUp ? 'text-emerald-600' : 'text-rose-600'
-                }`}
-              >
-                · Golden {isUp ? 'Buy' : 'Sell'}
-              </span>
-            )}
-          </span>
-          <span className="text-slate-500 hidden sm:inline">
-            {formatTimestampUTC(activeCandle.time)} · {activeCandle.isClosed ? 'Closed' : 'Live'}
-          </span>
-        </div>
-      )}
-
-      <div className="absolute top-3 right-16 z-10 flex items-center gap-1.5">
-        {onToggleFullScreen && (
-          <button
-            type="button"
-            onClick={onToggleFullScreen}
-            className="tactile-key px-3 py-1.5 text-[11px] font-medium text-slate-700 rounded-lg cursor-pointer whitespace-nowrap flex items-center gap-1.5"
-            title={isFullScreen ? 'Exit full chart (Esc)' : 'View full chart'}
-          >
-            {isFullScreen ? (
-              <>
-                <Minimize2 className="w-3.5 h-3.5 text-sky-600" />
-                <span>Exit Full</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5 text-sky-600" />
-                <span>View Full</span>
-              </>
-            )}
-          </button>
-        )}
-      </div>
-
       <div ref={containerRef} className="absolute inset-0" />
     </div>
   );

@@ -28,22 +28,74 @@ interface AggregatedCandles {
   usedOrderSide: boolean;
 }
 
-export function computeSegmentGoldenThreshold(
-  slice: Candle[],
-  avgMultiplier: number,
-  quantileRatio: number
-): number {
-  if (slice.length === 0) return Infinity;
-  const vols = slice
-    .map((c) => (Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0))
-    .sort((a, b) => a - b);
-  const sum = vols.reduce((acc, v) => acc + v, 0);
-  const avg = sum / vols.length;
-  const qIdx = Math.min(vols.length - 1, Math.max(0, Math.floor((vols.length - 1) * quantileRatio)));
-  const qVal = vols[qIdx];
-  const maxVal = vols[vols.length - 1];
-  const candidate = Math.max(avg * avgMultiplier, qVal);
-  return maxVal > 0 ? Math.min(maxVal, candidate) : Infinity;
+const MAX_MAIN_GOLDEN_CANDLES = 5;
+const MAX_FORMING_GOLDEN_CANDLES = 3;
+
+function selectTopGoldenCandles(slice: Candle[], maxCount = MAX_FORMING_GOLDEN_CANDLES): Candle[] {
+  if (slice.length === 0 || maxCount <= 0) return [];
+  return slice
+    .filter((c) => Number.isFinite(c.volume) && c.volume > 0)
+    .sort((a, b) => b.volume - a.volume || b.time - a.time)
+    .slice(0, maxCount);
+}
+
+function selectMainGoldenCandles(slice: Candle[]): Candle[] {
+  const positive = slice.filter((c) => Number.isFinite(c.volume) && c.volume > 0);
+  if (positive.length === 0) return [];
+
+  const mainLimit = Math.min(
+    MAX_MAIN_GOLDEN_CANDLES,
+    Math.max(1, Math.floor(slice.length * 0.25))
+  );
+  const topOverall = [...positive]
+    .sort((a, b) => b.volume - a.volume || b.time - a.time)
+    .slice(0, mainLimit);
+
+  const selectedTimes = new Set<number>(topOverall.map((c) => c.time));
+  const result = [...topOverall];
+
+  // Also highlight standout high-volume Sell/Buy candles at the Main channel Top & Bottom
+  // so major distribution/accumulation points at the start/end of the previous Main channel stay marked.
+  if (slice.length >= 12) {
+    const avgVol = positive.reduce((acc, c) => acc + c.volume, 0) / positive.length;
+    const minSecretVol = avgVol * 1.15;
+
+    let peakIdx = 0;
+    let bottomIdx = 0;
+    for (let i = 1; i < slice.length; i++) {
+      if (slice[i].high > slice[peakIdx].high) peakIdx = i;
+      if (slice[i].low < slice[bottomIdx].low) bottomIdx = i;
+    }
+
+    const addZoneStandouts = (centerIdx: number, preferSell: boolean) => {
+      const zStart = Math.max(0, centerIdx - 3);
+      const zEnd = Math.min(slice.length - 1, centerIdx + 4);
+      const zone = slice
+        .slice(zStart, zEnd + 1)
+        .filter((c) => Number.isFinite(c.volume) && c.volume >= minSecretVol);
+      if (zone.length === 0) return;
+
+      const bestOverall = [...zone].sort((a, b) => b.volume - a.volume || b.time - a.time)[0];
+      if (bestOverall && !selectedTimes.has(bestOverall.time)) {
+        selectedTimes.add(bestOverall.time);
+        result.push(bestOverall);
+      }
+
+      const directional = zone
+        .filter((c) => (preferSell ? c.close < c.open : c.close >= c.open))
+        .filter((c) => c.volume >= avgVol * 1.25)
+        .sort((a, b) => b.volume - a.volume || b.time - a.time)[0];
+      if (directional && !selectedTimes.has(directional.time)) {
+        selectedTimes.add(directional.time);
+        result.push(directional);
+      }
+    };
+
+    addZoneStandouts(peakIdx, true);
+    addZoneStandouts(bottomIdx, false);
+  }
+
+  return result;
 }
 
 function inferStepSeconds(candles: Candle[]): number {
@@ -90,7 +142,7 @@ function aggregateSlice(
     const vol = Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0;
     rawTotalVolume += vol;
 
-    if (vol > highestVolumeValue) {
+    if (vol > 0 && vol >= highestVolumeValue) {
       highestVolumeValue = vol;
       highestVolumeTime = c.time;
     }
@@ -110,22 +162,16 @@ function aggregateSlice(
   const countBalanced = greenCandleCount + redCandleCount === slice.length;
   const auditPassed = slice.length > 0 && gapBarsDetected === 0 && sumBalanced && countBalanced;
 
-  const isFormingRole = role === 'LIQUIDITY_BOX' || role === 'DISTRIBUTION_BOX';
-  const goldenThreshold = computeSegmentGoldenThreshold(
-    slice,
-    isFormingRole ? 1.75 : 1.9,
-    isFormingRole ? 0.9 : 0.93
-  );
-  let goldenCandleCount = 0;
+  const isMainPoolRole = role === 'SUPPLY_BOX' || role === 'DEMAND_BOX';
+  const topGolden = isMainPoolRole
+    ? selectMainGoldenCandles(slice)
+    : selectTopGoldenCandles(slice, MAX_FORMING_GOLDEN_CANDLES);
+  const goldenCandleCount = topGolden.length;
   let goldenBuyCount = 0;
   let goldenSellCount = 0;
-  for (const c of slice) {
-    const vol = Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0;
-    if (vol > 0 && vol >= goldenThreshold) {
-      goldenCandleCount += 1;
-      if (c.close >= c.open) goldenBuyCount += 1;
-      else goldenSellCount += 1;
-    }
+  for (const c of topGolden) {
+    if (c.close >= c.open) goldenBuyCount += 1;
+    else goldenSellCount += 1;
   }
 
   return {
@@ -529,26 +575,33 @@ export class VolumePoolEngine {
   }
 
   /**
-   * Returns timestamps of all high-volume spike candles across every channel segment
-   * (pre-Main history, Main Channel, Forming Channel, and Minor Channel) so every
-   * channel highlights its big volume bars as Golden Candles.
+   * Returns timestamps of Golden candles:
+   * - Main channel: top 5 highest-volume candles plus standout Top/Bottom high-volume Sell/Buy candles.
+   * - Current Forming channel: top 3 highest-volume candles, dynamically shifting to newest higher-volume bars.
    */
   static getGoldenCandleTimes(
     candles: Candle[],
     volumePool: VolumePoolComparison | null,
-    minorChannel?: DetectedChannel | null
+    _minorChannel?: DetectedChannel | null
   ): Set<number> {
     const goldenTimes = new Set<number>();
     if (candles.length === 0) return goldenTimes;
 
-    const markSegment = (startIdx: number, endIdx: number, avgMult: number, qRatio: number) => {
+    const markMainGolden = (startIdx: number, endIdx: number) => {
       if (startIdx < 0 || endIdx < startIdx || endIdx >= candles.length) return;
-      const slice = candles.slice(startIdx, endIdx + 1);
-      const threshold = computeSegmentGoldenThreshold(slice, avgMult, qRatio);
-      for (const c of slice) {
-        if (Number.isFinite(c.volume) && c.volume > 0 && c.volume >= threshold) {
-          goldenTimes.add(c.time);
-        }
+      for (const c of selectMainGoldenCandles(candles.slice(startIdx, endIdx + 1))) {
+        goldenTimes.add(c.time);
+      }
+    };
+
+    const markFormingGolden = (startIdx: number, endIdx: number) => {
+      if (startIdx < 0 || endIdx < startIdx || endIdx >= candles.length) return;
+      const top = selectTopGoldenCandles(
+        candles.slice(startIdx, endIdx + 1),
+        MAX_FORMING_GOLDEN_CANDLES
+      );
+      for (const c of top) {
+        goldenTimes.add(c.time);
       }
     };
 
@@ -556,23 +609,14 @@ export class VolumePoolEngine {
     const formingPool = volumePool?.formingPool ?? null;
 
     if (mainPool) {
-      if (mainPool.startIndex >= 10) {
-        markSegment(0, mainPool.startIndex - 1, 2.0, 0.93);
-      }
-      markSegment(mainPool.startIndex, mainPool.endIndex, 1.9, 0.93);
+      markMainGolden(mainPool.startIndex, mainPool.endIndex);
       if (formingPool) {
-        markSegment(formingPool.startIndex, formingPool.endIndex, 1.75, 0.9);
+        markFormingGolden(formingPool.startIndex, formingPool.endIndex);
       }
+    } else if (formingPool) {
+      markFormingGolden(formingPool.startIndex, formingPool.endIndex);
     } else {
-      markSegment(0, candles.length - 1, 1.95, 0.93);
-    }
-
-    if (minorChannel) {
-      const mStart = candles.findIndex((c) => c.time >= minorChannel.startTime);
-      const mEnd = candles.findIndex((c) => c.time >= minorChannel.endTime);
-      if (mStart >= 0 && mEnd > mStart + 4) {
-        markSegment(mStart, mEnd, 1.85, 0.92);
-      }
+      markFormingGolden(0, candles.length - 1);
     }
 
     return goldenTimes;

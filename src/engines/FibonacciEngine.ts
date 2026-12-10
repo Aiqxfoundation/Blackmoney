@@ -5,6 +5,9 @@ import type {
   FibonacciResult,
   FibOrientationMode,
 } from '../types/market';
+import { formatPrice } from '../utils/formatters';
+
+export const HARDCODED_STRATEGY_FIB_MODE: FibOrientationMode = 'USER_SPEC_6C';
 
 const FIB_RATIOS: Array<{ ratio: number; label: string; role: string }> = [
   { ratio: 0, label: '0%', role: 'Previous Channel Extreme' },
@@ -20,15 +23,16 @@ export class FibonacciEngine {
    * Fits Fibonacci levels strictly from the PREVIOUS CHANNEL's Peak to Bottom:
    * - If Previous Channel is BEARISH: 100% at Peak (Top), 0% at Bottom, 23.61% = Bottom + 23.61% * (Peak - Bottom)
    * - If Previous Channel is BULLISH: 0% at Peak (Top), 100% at Bottom, 23.61% = Peak - 23.61% * (Peak - Bottom)
-   * Also computes the clean 23.61% zone band (+/- 0.8% of channel range around 23.61%).
+   * Also computes the clean 23.61% zone band (+/- 2.5% of channel range around 23.61%).
    */
   static calculate(
     previousChannel: DetectedChannel | null,
     candles: Candle[],
-    orientationMode: FibOrientationMode = 'USER_SPEC_6C'
+    _orientationMode: FibOrientationMode = HARDCODED_STRATEGY_FIB_MODE
   ): FibonacciResult | null {
     if (!previousChannel) return null;
 
+    const orientationMode = HARDCODED_STRATEGY_FIB_MODE;
     const topPrice = previousChannel.channelSwingHigh;
     const bottomPrice = previousChannel.channelSwingLow;
     const span = topPrice - bottomPrice;
@@ -36,10 +40,10 @@ export class FibonacciEngine {
 
     const isBearish = previousChannel.direction === 'BEARISH';
 
-    // Exact Section 6.C & ProRealTime rule:
+    // Hardcoded BLACKMONEY Section 6.C & ProRealTime rule:
     // Bearish Previous Channel: 100% at Peak (Top), 0% at Bottom.
     // Bullish Previous Channel: 0% at Peak (Top), 100% at Bottom.
-    const zeroAtTop = orientationMode === 'USER_SPEC_6C' ? !isBearish : isBearish;
+    const zeroAtTop = !isBearish;
 
     const levels: FibonacciLevel[] = FIB_RATIOS.map((spec) => {
       const price = zeroAtTop ? topPrice - spec.ratio * span : bottomPrice + spec.ratio * span;
@@ -88,15 +92,15 @@ export class FibonacciEngine {
     }
 
     const conventionDiscrepancyNote = isBearish
-      ? `Previous channel is BEARISH (Peak $${topPrice.toFixed(2)} -> Bottom $${bottomPrice.toFixed(
-          2
-        )}). Fibonacci spans Peak (100%) to Bottom (0%), placing the 23.61% decision zone at $${fib2361.toFixed(
-          2
+      ? `Previous channel is BEARISH (Peak $${formatPrice(topPrice)} -> Bottom $${formatPrice(
+          bottomPrice
+        )}). Fibonacci spans Peak (100%) to Bottom (0%), placing the 23.61% decision zone at $${formatPrice(
+          fib2361
         )}.`
-      : `Previous channel is BULLISH (Bottom $${bottomPrice.toFixed(2)} -> Peak $${topPrice.toFixed(
-          2
-        )}). Fibonacci spans Peak (0%) to Bottom (100%), placing the 23.61% decision zone at $${fib2361.toFixed(
-          2
+      : `Previous channel is BULLISH (Bottom $${formatPrice(bottomPrice)} -> Peak $${formatPrice(
+          topPrice
+        )}). Fibonacci spans Peak (0%) to Bottom (100%), placing the 23.61% decision zone at $${formatPrice(
+          fib2361
         )}.`;
 
     return {

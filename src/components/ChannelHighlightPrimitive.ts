@@ -26,6 +26,17 @@ export interface HighlightOverlayData {
 class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
   private param: SeriesAttachedParameter<Time> | null = null;
   private data: HighlightOverlayData | null = null;
+  private textWidthCache = new Map<string, number>();
+
+  private measureCached(ctx: CanvasRenderingContext2D, font: string, text: string): number {
+    const key = `${font}|${text}`;
+    const hit = this.textWidthCache.get(key);
+    if (hit !== undefined) return hit;
+    const width = ctx.measureText(text).width;
+    if (this.textWidthCache.size > 120) this.textWidthCache.clear();
+    this.textWidthCache.set(key, width);
+    return width;
+  }
 
   update(param: SeriesAttachedParameter<Time> | null, data: HighlightOverlayData | null) {
     this.param = param;
@@ -48,14 +59,12 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
         if (yHigh !== null && yLow !== null && Number.isFinite(yHigh) && Number.isFinite(yLow)) {
           const topY = Math.min(yHigh, yLow) * vRatio;
           const height = Math.max(2 * vRatio, Math.abs(yLow - yHigh) * vRatio);
-          ctx.save();
           ctx.fillStyle = 'rgba(217, 119, 6, 0.09)';
           ctx.fillRect(0, topY, bitmapSize.width, height);
-          ctx.restore();
         }
       }
 
-      // 2. Highlight the Old Main Channel (Peak -> Bottom) corridor prominently
+      // 2. Highlight the Main Channel (Peak -> Bottom) corridor prominently
       if (data.showMainHighlight && data.mainChannel) {
         const ch = data.mainChannel;
         const startXRaw = timeScale.timeToCoordinate(ch.startTime as UTCTimestamp);
@@ -145,9 +154,10 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             }
 
             // Crisp highlighted origin marker tag at channel start
-            const label = `OLD MAIN · ${ch.direction}`;
-            ctx.font = `600 ${Math.round(10 * vRatio)}px "JetBrains Mono", monospace`;
-            const textWidth = ctx.measureText(label).width;
+            const label = `MAIN · ${ch.direction}`;
+            const mainFont = `600 ${Math.round(10 * vRatio)}px "JetBrains Mono", monospace`;
+            ctx.font = mainFont;
+            const textWidth = this.measureCached(ctx, mainFont, label);
             const padX = 6 * hRatio;
             const boxH = 16 * vRatio;
             const boxW = textWidth + padX * 2;
@@ -156,7 +166,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
               Math.min(bitmapSize.width - boxW - 4 * hRatio, sx + 4 * hRatio)
             );
             const labelY = Math.max(
-              24 * vRatio,
+              10 * vRatio,
               Math.min(bitmapSize.height - boxH - 4 * vRatio, uyS - boxH - 5 * vRatio)
             );
 
@@ -194,14 +204,13 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
         if (fyH !== null && fyL !== null && Number.isFinite(fyH) && Number.isFinite(fyL)) {
           const topY = Math.min(fyH, fyL) * vRatio;
           const height = Math.max(2 * vRatio, Math.abs(fyL - fyH) * vRatio);
-          ctx.save();
           ctx.fillStyle = 'rgba(8, 145, 178, 0.08)';
           ctx.fillRect(startX, topY, endX - startX, height);
-          ctx.restore();
         }
 
         ctx.save();
-        ctx.font = `500 ${Math.round(9.5 * vRatio)}px "JetBrains Mono", monospace`;
+        const formFont = `500 ${Math.round(9.5 * vRatio)}px "JetBrains Mono", monospace`;
+        ctx.font = formFont;
         ctx.textBaseline = 'middle';
 
         let lastLabelY = -999;
@@ -231,7 +240,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
           if (Math.abs(y - lastLabelY) >= 13 * vRatio) {
             lastLabelY = y;
             const tag = `F ${lvl.label} · $${formatPrice(lvl.price)}`;
-            const textW = ctx.measureText(tag).width;
+            const textW = this.measureCached(ctx, formFont, tag);
             const padX = 4 * hRatio;
             const boxH = 13 * vRatio;
             const boxW = textW + padX * 2;

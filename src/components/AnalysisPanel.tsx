@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import type {
-  AIExplanationResponse,
-  FibOrientationMode,
   MultiTimeframeResult,
   SignalValidationRecord,
   SingleTimeframeAnalysis,
@@ -16,12 +14,6 @@ interface AnalysisPanelProps {
   volumePoolOverride?: VolumePoolComparison | null;
   mtf: MultiTimeframeResult | null;
   validationRecord: SignalValidationRecord | null;
-  aiExplanation: AIExplanationResponse | null;
-  aiError: string | null;
-  isGeneratingAI: boolean;
-  onRetryAI: () => void;
-  fibOrientation: FibOrientationMode;
-  onChangeFibOrientation: (mode: FibOrientationMode) => void;
   showFormingFib: boolean;
   onToggleFormingFib: () => void;
   tradeFlow: {
@@ -31,17 +23,10 @@ interface AnalysisPanelProps {
 }
 
 export function AnalysisPanel({
-  symbol,
   analysis,
   volumePoolOverride,
   mtf,
   validationRecord,
-  aiExplanation,
-  aiError,
-  isGeneratingAI,
-  onRetryAI,
-  fibOrientation,
-  onChangeFibOrientation,
   showFormingFib,
   onToggleFormingFib,
   tradeFlow,
@@ -119,70 +104,6 @@ export function AnalysisPanel({
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             <span>{validationRecord.invalidationWarning}</span>
           </div>
-        )}
-      </section>
-
-      {/* 2. 23.61% Zone & AI Summary */}
-      <section className="p-4 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-slate-800">Strategy Brief</h2>
-          <button
-            type="button"
-            onClick={onRetryAI}
-            disabled={isGeneratingAI}
-            className="text-[11px] text-sky-600 hover:text-sky-700 font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40 whitespace-nowrap"
-          >
-            <RefreshCw className={`w-3 h-3 ${isGeneratingAI ? 'animate-spin' : ''}`} />
-            {isGeneratingAI ? 'Updating...' : 'Refresh AI'}
-          </button>
-        </div>
-
-        {analysis.fibonacci && (
-          <div className="recessed-well rounded-lg p-3 space-y-1.5 text-xs font-mono tabular-nums">
-            <div className="flex items-center justify-between">
-              <span className="text-amber-700 font-semibold">23.61% Zone</span>
-              <span className="text-amber-800 font-medium">
-                ${formatPrice(analysis.fibonacci.fib2361ZoneLow)} – ${formatPrice(analysis.fibonacci.fib2361ZoneHigh)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span>Center Trigger</span>
-              <span className="text-slate-800 font-medium">
-                ${formatPrice(analysis.fibonacci.fib2361)} ·{' '}
-                {analysis.fibonacci.in2361Zone
-                  ? 'In Zone'
-                  : analysis.fibonacci.crossed2361Upward
-                  ? 'Crossed Up'
-                  : analysis.fibonacci.crossed2361Downward
-                  ? 'Crossed Down'
-                  : 'Watching'}
-              </span>
-            </div>
-          </div>
-        )}
-
-        {isGeneratingAI && !aiExplanation ? (
-          <div className="space-y-1.5 pt-0.5">
-            <div className="h-3.5 bg-slate-200/80 rounded animate-pulse w-full" />
-            <div className="h-3.5 bg-slate-200/80 rounded animate-pulse w-5/6" />
-          </div>
-        ) : aiError ? (
-          <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-            {aiError}
-          </div>
-        ) : aiExplanation ? (
-          <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
-            <p>{aiExplanation.narrative}</p>
-            {aiExplanation.conditionsToWatch.length > 0 && (
-              <ul className="space-y-1 text-[11px] text-slate-600 list-disc pl-4">
-                {aiExplanation.conditionsToWatch.map((cond, idx) => (
-                  <li key={idx}>{cond}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ) : (
-          <p className="text-xs text-slate-500">Click Analyze for AI narrative.</p>
         )}
       </section>
 
@@ -292,19 +213,16 @@ export function AnalysisPanel({
         </div>
       </section>
 
-      {/* 3. Old Main Channel & Fibonacci */}
+      {/* 3. Main Channel & Fibonacci */}
       <section className="p-4 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-slate-800">Old Main Channel & Fib</h2>
-          <select
-            value={fibOrientation}
-            onChange={(e) => onChangeFibOrientation(e.target.value as FibOrientationMode)}
-            aria-label="Fibonacci orientation"
-            className="recessed-well text-[11px] text-slate-800 rounded-md px-2 py-1 focus:outline-none focus:border-sky-500 cursor-pointer"
+          <h2 className="text-xs font-semibold text-slate-800">Main Channel & Fib</h2>
+          <span
+            title="Hardcoded BLACKMONEY Peak-to-Bottom Strategy"
+            className="recessed-well text-[10px] font-mono font-semibold text-sky-700 rounded-md px-2 py-1 whitespace-nowrap"
           >
-            <option value="USER_SPEC_6C">BLACKMONEY</option>
-            <option value="CONTINUATION_SWING">Inverted</option>
-          </select>
+            BLACKMONEY · Fixed
+          </span>
         </div>
 
         {activeCh ? (

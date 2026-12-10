@@ -12,11 +12,12 @@ import type {
   Timeframe,
 } from '../types/market';
 import { ChannelDetectionEngine } from './ChannelDetectionEngine';
-import { FibonacciEngine } from './FibonacciEngine';
+import { FibonacciEngine, HARDCODED_STRATEGY_FIB_MODE } from './FibonacciEngine';
 import { TrendDetectionEngine } from './TrendDetectionEngine';
 import { VolumeAnalysisEngine } from './VolumeAnalysisEngine';
 import { VolumePoolEngine } from './VolumePoolEngine';
 import { XXXDetectionEngine } from './XXXDetectionEngine';
+import { formatPrice } from '../utils/formatters';
 
 export class StrategyValidationEngine {
   /**
@@ -32,8 +33,9 @@ export class StrategyValidationEngine {
     candles: Candle[],
     timeframe: Timeframe,
     hasOrderSideVolume: boolean,
-    fibOrientation: FibOrientationMode = 'USER_SPEC_6C'
+    _fibOrientation: FibOrientationMode = HARDCODED_STRATEGY_FIB_MODE
   ): SingleTimeframeAnalysis {
+    const fibOrientation = HARDCODED_STRATEGY_FIB_MODE;
     const latestCandle = candles[candles.length - 1];
     const currentPrice = latestCandle?.close ?? 0;
     const latestCandleTime = latestCandle?.time ?? Math.floor(Date.now() / 1000);
@@ -195,8 +197,8 @@ export class StrategyValidationEngine {
             lastClosed.close < zoneLow &&
             movingDown
           ) {
-            invalidationWarning = `Closed back below the 23.61% zone (${zoneLow.toFixed(
-              2
+            invalidationWarning = `Closed back below the 23.61% zone ($${formatPrice(
+              zoneLow
             )}) against bullish reversal.`;
             signalStatus = 'INVALIDATED';
           }
@@ -286,8 +288,8 @@ export class StrategyValidationEngine {
             lastClosed.close > zoneHigh &&
             movingUp
           ) {
-            invalidationWarning = `Closed back above the 23.61% zone (${zoneHigh.toFixed(
-              2
+            invalidationWarning = `Closed back above the 23.61% zone ($${formatPrice(
+              zoneHigh
             )}) against bearish reversal.`;
             signalStatus = 'INVALIDATED';
           }
@@ -381,12 +383,12 @@ export class StrategyValidationEngine {
 
     const priceCrossingConfirmation = fib
       ? fib.in2361Zone
-        ? `Inside 23.61% Zone (${fib.fib2361ZoneLow.toFixed(2)} – ${fib.fib2361ZoneHigh.toFixed(2)})`
+        ? `Inside 23.61% Zone ($${formatPrice(fib.fib2361ZoneLow)} – $${formatPrice(fib.fib2361ZoneHigh)})`
         : fib.crossed2361Upward
-        ? `Crossed 23.61% upward (${fib.fib2361.toFixed(2)})`
+        ? `Crossed 23.61% upward ($${formatPrice(fib.fib2361)})`
         : fib.crossed2361Downward
-        ? `Crossed 23.61% downward (${fib.fib2361.toFixed(2)})`
-        : `Watching 23.61% Zone (${fib.fib2361ZoneLow.toFixed(2)} – ${fib.fib2361ZoneHigh.toFixed(2)})`
+        ? `Crossed 23.61% downward ($${formatPrice(fib.fib2361)})`
+        : `Watching 23.61% Zone ($${formatPrice(fib.fib2361ZoneLow)} – $${formatPrice(fib.fib2361ZoneHigh)})`
       : 'No Fibonacci range (no previous channel)';
 
     const volumeConfirmation =

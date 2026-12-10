@@ -48,7 +48,7 @@ export class LiveWebSocketService {
         this.reconnectAttempt = 0;
         this.lastMessageAt = Date.now();
         this.stopPollingFallback();
-        this.callbacks?.onStatusChange('LIVE_WS', 'Binance WebSocket connected');
+        this.callbacks?.onStatusChange('LIVE_WS', 'Binance live stream connected');
       };
 
       this.ws.onmessage = (event) => {
@@ -114,7 +114,7 @@ export class LiveWebSocketService {
     if (this.hasOpenedOnce) {
       this.callbacks?.onStatusChange(
         'RECONNECTING',
-        `WebSocket reconnecting (attempt ${this.reconnectAttempt}); REST sync active`
+        `Reconnecting live feed (attempt ${this.reconnectAttempt})`
       );
     }
 

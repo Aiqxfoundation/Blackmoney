@@ -19,6 +19,7 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
+const MAX_SERVER_CACHE_ENTRIES = 150;
 const cache = new Map<string, CacheEntry<unknown>>();
 let binanceRateLimitedUntil = 0;
 
@@ -33,7 +34,19 @@ function getCached<T>(key: string): T | null {
 }
 
 function setCached<T>(key: string, data: T, ttlMs: number): void {
-  cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+  const now = Date.now();
+  if (cache.size >= MAX_SERVER_CACHE_ENTRIES) {
+    for (const [k, v] of cache.entries()) {
+      if (now > v.expiresAt) cache.delete(k);
+    }
+    while (cache.size >= MAX_SERVER_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  }
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, { data, expiresAt: now + ttlMs });
 }
 
 const KNOWN_COIN_NAMES: Record<string, { name: string; rank: number }> = {
@@ -236,7 +249,7 @@ app.get('/api/market/symbols', async (_req, res) => {
 
         const payload = {
           provider: 'Binance',
-          symbols: verified.slice(0, 120),
+          symbols: verified,
           updatedAt: Date.now(),
         };
         setCached(cacheKey, payload, 20 * 1000);
@@ -262,12 +275,16 @@ app.get('/api/market/symbols', async (_req, res) => {
         quote_currency: string;
         status: string;
       }>;
-      const usdProducts = products.filter(
-        (p) => p.status === 'online' && p.quote_currency === 'USD' && KNOWN_COIN_NAMES[p.base_currency]
-      );
+      const usdProducts = products
+        .filter((p) => p.status === 'online' && p.quote_currency === 'USD')
+        .sort((a, b) => {
+          const rA = capMap.get(a.base_currency)?.rank ?? KNOWN_COIN_NAMES[a.base_currency]?.rank ?? 9999;
+          const rB = capMap.get(b.base_currency)?.rank ?? KNOWN_COIN_NAMES[b.base_currency]?.rank ?? 9999;
+          return rA - rB;
+        });
 
       const enriched = await Promise.all(
-        usdProducts.slice(0, 20).map(async (p) => {
+        usdProducts.slice(0, 60).map(async (p) => {
           try {
             const statsRes = await fetchJsonWithTimeout(
               `https://api.exchange.coinbase.com/products/${encodeURIComponent(p.id)}/stats`,
@@ -318,6 +335,90 @@ app.get('/api/market/symbols', async (_req, res) => {
     error: 'Unable to fetch verified market list from live exchanges.',
     details: errors,
   });
+});
+
+// 1b. On-demand Symbol Lookup (resolves any searched asset ticker even outside initial list)
+app.get('/api/market/symbol/lookup', async (req, res) => {
+  const raw = typeof req.query.q === 'string' ? req.query.q.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  if (raw.length < 2 || raw.length > 20) {
+    res.status(400).json({ error: 'Invalid symbol query.' });
+    return;
+  }
+
+  const candidateSymbol = raw.endsWith('USDT') || raw.endsWith('USD') ? raw : `${raw}USDT`;
+  const baseAsset = candidateSymbol.replace(/USDT$|USD$/, '');
+  const capMap = await getCoinGeckoMarketCaps();
+  const cg = capMap.get(baseAsset);
+  const known = KNOWN_COIN_NAMES[baseAsset];
+
+  if (Date.now() > binanceRateLimitedUntil) {
+    try {
+      const bRes = await fetchJsonWithTimeout(
+        `https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(candidateSymbol)}`,
+        6000
+      );
+      if (bRes.ok) {
+        const tick = await safeParseJson<{
+          symbol: string;
+          lastPrice: string;
+          priceChangePercent: string;
+          quoteVolume: string;
+        }>(bRes, 'Binance ticker');
+        const price = Number(tick.lastPrice);
+        if (Number.isFinite(price) && price > 0) {
+          res.json({
+            symbol: tick.symbol,
+            baseAsset,
+            quoteAsset: 'USDT',
+            name: cg?.name ?? known?.name ?? baseAsset,
+            price,
+            priceChangePercent24h: Number(tick.priceChangePercent) || 0,
+            volume24hQuote: Number(tick.quoteVolume) || 0,
+            marketCapRank: cg?.rank ?? known?.rank ?? null,
+            marketCapUsd: cg?.marketCapUsd ?? null,
+            provider: 'Binance',
+            verified: true,
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fall through to Coinbase
+    }
+  }
+
+  try {
+    const statsRes = await fetchJsonWithTimeout(
+      `https://api.exchange.coinbase.com/products/${encodeURIComponent(`${baseAsset}-USD`)}/stats`,
+      6000
+    );
+    if (statsRes.ok) {
+      const st = await safeParseJson<{ last?: string; open?: string; volume?: string }>(statsRes, 'Coinbase stats');
+      const last = Number(st.last);
+      const open = Number(st.open);
+      const vol = Number(st.volume);
+      if (Number.isFinite(last) && last > 0) {
+        res.json({
+          symbol: `${baseAsset}USDT`,
+          baseAsset,
+          quoteAsset: 'USD',
+          name: cg?.name ?? known?.name ?? baseAsset,
+          price: last,
+          priceChangePercent24h: open > 0 ? ((last - open) / open) * 100 : 0,
+          volume24hQuote: Number.isFinite(vol) ? vol * last : 0,
+          marketCapRank: cg?.rank ?? known?.rank ?? null,
+          marketCapUsd: cg?.marketCapUsd ?? null,
+          provider: 'Coinbase',
+          verified: true,
+        });
+        return;
+      }
+    }
+  } catch {
+    // Not found on Coinbase
+  }
+
+  res.status(404).json({ error: `Asset ${baseAsset}/USDT was not found on live exchanges.` });
 });
 
 function intervalToSeconds(interval: string): number {
