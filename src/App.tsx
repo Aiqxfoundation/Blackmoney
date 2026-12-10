@@ -3,7 +3,6 @@ import {
   Activity,
   AlertCircle,
   BarChart2,
-  BookOpen,
   ChevronDown,
   Eye,
   EyeOff,
@@ -728,24 +727,6 @@ export default function App() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setBookOpen(true)}
-            title="Open complete BLACKMONEY strategy playbook"
-            className="tactile-key px-3 py-1.5 text-xs font-semibold text-slate-800 hover:text-slate-950 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-sky-600" />
-            <span>Book</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleAnalyze()}
-            disabled={isAnalyzing || candles.length < 15}
-            className="tactile-cta px-4 py-1.5 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            {isAnalyzing ? 'Analyzing...' : 'Analyze'}
-          </button>
         </div>
       </header>
 
