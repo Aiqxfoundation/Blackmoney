@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Express, NextFunction, Request, Response } from 'express';
+import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
+import type { TrackedAnalysisRecord, TrackedAnalysisStatus } from './src/types/market.ts';
 
 const HARDCODED_ADMIN_USERNAME_LOWER = 'bilawal';
 const HARDCODED_ADMIN_PHONE = '+923166695606';
@@ -331,9 +332,121 @@ function toPublicUser(u: StoredUser, twoFactorEnabled = false): PublicAuthUser {
   };
 }
 
-export function registerAuthRoutes(app: Express, rootDir: string): void {
+export interface AuthRouteGuards {
+  requireAuth: RequestHandler;
+  requireAdvanceAuth: RequestHandler;
+}
+
+const VALID_HISTORY_STATUSES = new Set<TrackedAnalysisStatus>([
+  'TRACKING',
+  'TARGET_REACHED',
+  'WAITING_REVERSAL',
+  'ARCHIVED',
+]);
+const VALID_TIMEFRAMES = new Set(['1d', '4h', '1h', '15m', '5m', '1m']);
+const VALID_MODES = new Set(['LONG_TERM', 'SHORT_TERM']);
+const VALID_DIRECTIONS = new Set(['LONG', 'SHORT', 'NONE']);
+const VALID_SETUP_TYPES = new Set(['CONTINUATION', 'REVERSAL', 'NONE']);
+const VALID_TRENDS = new Set(['BULLISH', 'BEARISH', 'SIDEWAYS']);
+const VALID_SIGNAL_STATUSES = new Set(['FORMING', 'CONFIRMED', 'INVALIDATED', 'NO SETUP']);
+const VALID_XXX_STATUSES = new Set([
+  'NOT_DETECTED',
+  'WICK_ONLY_PENETRATION',
+  'SUSTAINED_BREAKOUT',
+  'XXX_BULLISH_REVERSAL',
+  'XXX_BEARISH_REVERSAL',
+]);
+const SAFE_USER_ID_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
+const SYMBOL_REGEX = /^[A-Z0-9]{2,20}$/;
+
+function finiteOrNull(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  return null;
+}
+
+function sanitizeHistoryRecord(
+  raw: unknown,
+  existing?: TrackedAnalysisRecord
+): TrackedAnalysisRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+
+  const symbol = typeof r.symbol === 'string' ? r.symbol.toUpperCase().trim() : '';
+  const timeframe = typeof r.timeframe === 'string' ? r.timeframe.trim() : '';
+  const mode = typeof r.mode === 'string' ? r.mode.trim() : '';
+  const status = typeof r.status === 'string' ? r.status.trim() : '';
+
+  if (!SYMBOL_REGEX.test(symbol)) return null;
+  if (!VALID_TIMEFRAMES.has(timeframe)) return null;
+  if (!VALID_MODES.has(mode)) return null;
+  if (!VALID_HISTORY_STATUSES.has(status as TrackedAnalysisStatus)) return null;
+
+  const setupDirection = VALID_DIRECTIONS.has(String(r.setupDirection))
+    ? (r.setupDirection as TrackedAnalysisRecord['setupDirection'])
+    : 'NONE';
+  const setupType = VALID_SETUP_TYPES.has(String(r.setupType))
+    ? (r.setupType as TrackedAnalysisRecord['setupType'])
+    : 'NONE';
+  const signalStatusAtLock = VALID_SIGNAL_STATUSES.has(String(r.signalStatusAtLock))
+    ? (r.signalStatusAtLock as TrackedAnalysisRecord['signalStatusAtLock'])
+    : 'NO SETUP';
+  const trend = VALID_TRENDS.has(String(r.trend))
+    ? (r.trend as TrackedAnalysisRecord['trend'])
+    : 'SIDEWAYS';
+  const formingTrend = VALID_TRENDS.has(String(r.formingTrend))
+    ? (r.formingTrend as TrackedAnalysisRecord['formingTrend'])
+    : 'SIDEWAYS';
+  const xxxStatus = VALID_XXX_STATUSES.has(String(r.xxxStatus))
+    ? (r.xxxStatus as TrackedAnalysisRecord['xxxStatus'])
+    : 'NOT_DETECTED';
+
+  const now = Date.now();
+  const idRaw = typeof r.id === 'string' ? r.id.trim() : '';
+  const id = SAFE_USER_ID_REGEX.test(idRaw) ? idRaw : existing?.id ?? crypto.randomUUID();
+
+  const lockedPrice = finiteOrNull(r.lockedPrice) ?? existing?.lockedPrice ?? 0;
+  const poolHealthPct = finiteOrNull(r.poolHealthPct) ?? 0;
+  const lockedAt = finiteOrNull(r.lockedAt) ?? existing?.lockedAt ?? now;
+
+  return {
+    id,
+    symbol,
+    timeframe: timeframe as TrackedAnalysisRecord['timeframe'],
+    mode: mode as TrackedAnalysisRecord['mode'],
+    status: status as TrackedAnalysisStatus,
+    setupDirection,
+    setupType,
+    signalStatusAtLock,
+    trend,
+    formingTrend,
+    mainChannelId:
+      typeof r.mainChannelId === 'string' ? r.mainChannelId.slice(0, 80) : null,
+    channelPeak: finiteOrNull(r.channelPeak),
+    channelBottom: finiteOrNull(r.channelBottom),
+    fib2361: finiteOrNull(r.fib2361),
+    entryPrice: finiteOrNull(r.entryPrice),
+    targetPrice: finiteOrNull(r.targetPrice),
+    stopLoss: finiteOrNull(r.stopLoss),
+    poolHealthPct: Math.max(0, Math.min(100000, poolHealthPct)),
+    poolMeets70Pct: Boolean(r.poolMeets70Pct),
+    xxxStatus,
+    lockedPrice,
+    lockedGainPct: finiteOrNull(r.lockedGainPct),
+    peakPriceReached: finiteOrNull(r.peakPriceReached),
+    peakGainPct: finiteOrNull(r.peakGainPct),
+    hitPrice: finiteOrNull(r.hitPrice),
+    targetHitAt: finiteOrNull(r.targetHitAt),
+    lockedAt,
+    updatedAt: now,
+    note: typeof r.note === 'string' ? r.note.trim().slice(0, 160) : undefined,
+  };
+}
+
+export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuards {
   const dataDir = path.resolve(rootDir, '.data');
   const storePath = path.resolve(dataDir, 'auth-store.json');
+  const historyDir = path.resolve(dataDir, 'user-history');
 
   function defaultTwoFactor(): AdminTwoFactorState {
     return {
@@ -464,6 +577,68 @@ export function registerAuthRoutes(app: Express, rootDir: string): void {
     }
     req.authUser = user;
     next();
+  }
+
+  function requireAdvanceAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    const store = readStore();
+    const user = extractBearerUser(req, store);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required. Please sign in with Advance access.' });
+      return;
+    }
+    const isAdmin = isHardcodedAdminIdentity(user.username, user.phoneNormalized);
+    if (!isAdmin && !user.premiumActive) {
+      res.status(403).json({
+        error: 'Advance access is required to scan Top 20 15M Pool Health opportunities.',
+      });
+      return;
+    }
+    req.authUser = user;
+    next();
+  }
+
+  function resolveUserHistoryPath(userId: string): string | null {
+    if (!SAFE_USER_ID_REGEX.test(userId)) return null;
+    const resolved = path.resolve(historyDir, `${userId}.json`);
+    if (!resolved.startsWith(historyDir + path.sep)) return null;
+    return resolved;
+  }
+
+  function readUserHistory(userId: string): TrackedAnalysisRecord[] {
+    const filePath = resolveUserHistoryPath(userId);
+    if (!filePath) return [];
+    try {
+      if (!fs.existsSync(filePath)) return [];
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .map((item) => sanitizeHistoryRecord(item, item as TrackedAnalysisRecord))
+        .filter((x): x is TrackedAnalysisRecord => x !== null)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    } catch {
+      return [];
+    }
+  }
+
+  function writeUserHistory(userId: string, records: TrackedAnalysisRecord[]): void {
+    const filePath = resolveUserHistoryPath(userId);
+    if (!filePath) throw new Error('Invalid user history storage path.');
+    fs.mkdirSync(historyDir, { recursive: true });
+
+    let bounded = [...records].sort((a, b) => b.updatedAt - a.updatedAt);
+    if (bounded.length > 250) {
+      const nonArchived = bounded.filter((r) => r.status !== 'ARCHIVED');
+      const archived = bounded.filter((r) => r.status === 'ARCHIVED');
+      const keepArchivedCount = Math.max(0, 250 - nonArchived.length);
+      bounded = [...nonArchived, ...archived.slice(0, keepArchivedCount)].sort(
+        (a, b) => b.updatedAt - a.updatedAt
+      );
+    }
+
+    const tmpPath = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(bounded, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
   }
 
   function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -1141,4 +1316,149 @@ export function registerAuthRoutes(app: Express, rootDir: string): void {
       accountLabel,
     });
   });
+
+  // =========================================================================
+  // Per-User Analysis History & Target-Lock Persistence APIs
+  // =========================================================================
+
+  app.get('/api/user/history', requireAuth, (req: AuthenticatedRequest, res) => {
+    const records = readUserHistory(req.authUser!.id);
+    res.json({ records });
+  });
+
+  app.post('/api/user/history/upsert', requireAuth, (req: AuthenticatedRequest, res) => {
+    const userId = req.authUser!.id;
+    const records = readUserHistory(userId);
+    const body = req.body as { record?: unknown; archivePreviousForPair?: unknown };
+
+    const incomingRaw = (body?.record ?? req.body) as Record<string, unknown>;
+    const existingIdx =
+      typeof incomingRaw?.id === 'string'
+        ? records.findIndex((r) => r.id === incomingRaw.id)
+        : -1;
+    const existing = existingIdx >= 0 ? records[existingIdx] : undefined;
+
+    const clean = sanitizeHistoryRecord(incomingRaw, existing);
+    if (!clean) {
+      res.status(400).json({ error: 'Invalid analysis history record payload.' });
+      return;
+    }
+
+    let updatedRecords = [...records];
+
+    // Ensure at most one active/locked record per (symbol, timeframe) when starting/updating active tracking
+    if (clean.status !== 'ARCHIVED' && body?.archivePreviousForPair !== false) {
+      const now = Date.now();
+      updatedRecords = updatedRecords.map((item) => {
+        if (
+          item.id !== clean.id &&
+          item.symbol === clean.symbol &&
+          item.timeframe === clean.timeframe &&
+          item.status !== 'ARCHIVED'
+        ) {
+          return {
+            ...item,
+            status: 'ARCHIVED',
+            updatedAt: now,
+          };
+        }
+        return item;
+      });
+    }
+
+    if (existingIdx >= 0) {
+      const idx = updatedRecords.findIndex((r) => r.id === clean.id);
+      if (idx >= 0) updatedRecords[idx] = clean;
+      else updatedRecords.unshift(clean);
+    } else {
+      updatedRecords.unshift(clean);
+    }
+
+    writeUserHistory(userId, updatedRecords);
+    res.json({
+      record: clean,
+      records: readUserHistory(userId),
+    });
+  });
+
+  app.post('/api/user/history/:recordId/status', requireAuth, (req: AuthenticatedRequest, res) => {
+    const userId = req.authUser!.id;
+    const { recordId } = req.params;
+    if (!SAFE_USER_ID_REGEX.test(recordId)) {
+      res.status(400).json({ error: 'Invalid record identifier.' });
+      return;
+    }
+
+    const body = req.body as {
+      status?: unknown;
+      hitPrice?: unknown;
+      targetHitAt?: unknown;
+      peakPriceReached?: unknown;
+      peakGainPct?: unknown;
+      lockedGainPct?: unknown;
+      note?: unknown;
+    };
+
+    const nextStatus = typeof body?.status === 'string' ? body.status.trim() : '';
+    if (!VALID_HISTORY_STATUSES.has(nextStatus as TrackedAnalysisStatus)) {
+      res.status(400).json({ error: 'Invalid status value.' });
+      return;
+    }
+
+    const records = readUserHistory(userId);
+    const idx = records.findIndex((r) => r.id === recordId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Analysis history entry not found.' });
+      return;
+    }
+
+    const prev = records[idx];
+    const now = Date.now();
+    const updated: TrackedAnalysisRecord = {
+      ...prev,
+      status: nextStatus as TrackedAnalysisStatus,
+      hitPrice: finiteOrNull(body.hitPrice) ?? prev.hitPrice,
+      targetHitAt: finiteOrNull(body.targetHitAt) ?? prev.targetHitAt,
+      peakPriceReached: finiteOrNull(body.peakPriceReached) ?? prev.peakPriceReached,
+      peakGainPct: finiteOrNull(body.peakGainPct) ?? prev.peakGainPct,
+      lockedGainPct: finiteOrNull(body.lockedGainPct) ?? prev.lockedGainPct,
+      note: typeof body.note === 'string' ? body.note.trim().slice(0, 160) : prev.note,
+      updatedAt: now,
+    };
+
+    records[idx] = updated;
+    writeUserHistory(userId, records);
+    res.json({
+      record: updated,
+      records: readUserHistory(userId),
+    });
+  });
+
+  app.delete('/api/user/history/:recordId', requireAuth, (req: AuthenticatedRequest, res) => {
+    const userId = req.authUser!.id;
+    const { recordId } = req.params;
+    if (!SAFE_USER_ID_REGEX.test(recordId)) {
+      res.status(400).json({ error: 'Invalid record identifier.' });
+      return;
+    }
+
+    const records = readUserHistory(userId);
+    const exists = records.some((r) => r.id === recordId);
+    if (!exists) {
+      res.status(404).json({ error: 'Analysis history entry not found.' });
+      return;
+    }
+
+    const filtered = records.filter((r) => r.id !== recordId);
+    writeUserHistory(userId, filtered);
+    res.json({
+      deletedId: recordId,
+      records: readUserHistory(userId),
+    });
+  });
+
+  return {
+    requireAuth: requireAuth as RequestHandler,
+    requireAdvanceAuth: requireAdvanceAuth as RequestHandler,
+  };
 }

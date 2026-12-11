@@ -303,3 +303,75 @@ export interface ManualChannelInput {
   lowerStartPrice: number;
   lowerEndPrice: number;
 }
+
+export type TrackedAnalysisStatus =
+  | 'TRACKING'
+  | 'TARGET_REACHED'
+  | 'WAITING_REVERSAL'
+  | 'ARCHIVED';
+
+export interface TrackedAnalysisRecord {
+  id: string;
+  symbol: string;
+  timeframe: Timeframe;
+  mode: AnalysisMode;
+  status: TrackedAnalysisStatus;
+  setupDirection: SetupDirection;
+  setupType: SetupType;
+  signalStatusAtLock: SignalStatus;
+  trend: ChannelDirection;
+  formingTrend: ChannelDirection;
+  mainChannelId: string | null;
+  channelPeak: number | null;
+  channelBottom: number | null;
+  fib2361: number | null;
+  entryPrice: number | null;
+  targetPrice: number | null;
+  stopLoss: number | null;
+  poolHealthPct: number;
+  poolMeets70Pct: boolean;
+  xxxStatus: XXXStatus;
+  lockedPrice: number;
+  lockedGainPct: number | null;
+  peakPriceReached: number | null;
+  peakGainPct: number | null;
+  hitPrice: number | null;
+  targetHitAt: number | null;
+  lockedAt: number;
+  updatedAt: number;
+  note?: string;
+}
+
+export interface PoolScannerItem {
+  symbol: string;
+  baseAsset: string;
+  name: string;
+  price: number;
+  priceChangePercent24h: number;
+  volume24hQuote: number;
+  timeframe: '15m';
+  trend: ChannelDirection;
+  formingTrend: ChannelDirection;
+  setupDirection: SetupDirection;
+  setupType: SetupType;
+  signalStatus: SignalStatus;
+  absorptionPct: number;
+  healthLabel: string;
+  poolMetAt: number | null;
+  fib2361: number | null;
+  entryPrice: number | null;
+  targetPrice: number | null;
+  stopLoss: number | null;
+  goldenBuyCount: number;
+  goldenSellCount: number;
+  targetAlreadyHit: boolean;
+}
+
+export interface PoolScannerResponse {
+  timeframe: '15m';
+  scannedCount: number;
+  qualifyingCount: number;
+  updatedAt: number;
+  items: PoolScannerItem[];
+}
+

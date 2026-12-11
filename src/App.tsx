@@ -3,7 +3,9 @@ import {
   Activity,
   AlertCircle,
   BarChart2,
+  CheckCircle2,
   ChevronDown,
+  Clock,
   Eye,
   EyeOff,
   KeyRound,
@@ -14,6 +16,7 @@ import {
   Menu,
   Minimize2,
   Percent,
+  Play,
   RefreshCw,
   ShieldCheck,
   Split,
@@ -27,9 +30,11 @@ import type {
   MarketProvider,
   MarketSymbol,
   MultiTimeframeResult,
+  PoolScannerResponse,
   SignalValidationRecord,
   SingleTimeframeAnalysis,
   Timeframe,
+  TrackedAnalysisRecord,
   VolumePoolComparison,
 } from './types/market';
 import { MarketDataService } from './services/MarketDataService';
@@ -51,15 +56,26 @@ import {
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { MarketSummaryBox } from './components/MarketSummaryBox';
 import { PublicDecisionCard } from './components/PublicDecisionCard';
+import { TargetLifecycleBanner } from './components/TargetLifecycleBanner';
+import { PoolScanner15mPanel } from './components/PoolScanner15mPanel';
+import { UserHistoryPanel } from './components/UserHistoryPanel';
+import { LiveAlertToasts, type LiveAlertToastItem } from './components/LiveAlertToasts';
 import { AdvanceAccessModal } from './components/AdvanceAccessModal';
 import { SecretAdminPanel } from './components/SecretAdminPanel';
 import { StrategyBookModal } from './components/StrategyBookModal';
-import { VolumePoolBoxes } from './components/VolumePoolBoxes';
 import {
   AuthService,
   type AuthSessionResponse,
   type PublicAuthUser,
 } from './services/AuthService';
+import { UserHistoryService } from './services/UserHistoryService';
+import { PoolScannerService } from './services/PoolScannerService';
+import {
+  buildLockedRecordFromAnalysis,
+  evaluateLiveTrackingUpdate,
+  isNewReversalReady,
+} from './utils/targetLifecycle';
+import { evaluateLiveStrategyAlert } from './utils/strategyAlerts';
 import { formatPrice, formatTimestampUTC } from './utils/formatters';
 
 const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
@@ -130,6 +146,18 @@ export default function App() {
   const brandTapCountRef = useRef<number>(0);
   const brandTapTimerRef = useRef<number | null>(null);
 
+  // Per-Timeframe Analyze-on-Demand, Target Lock History & 15M Pool Scanner State
+  const [trackedHistory, setTrackedHistory] = useState<TrackedAnalysisRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [scannerData, setScannerData] = useState<PoolScannerResponse | null>(null);
+  const [scannerLoading, setScannerLoading] = useState<boolean>(false);
+  const [scannerError, setScannerError] = useState<string | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<'SCANNER' | 'HISTORY'>('HISTORY');
+  const pendingAutoAnalyzeRef = useRef<{ symbol: string; timeframe: Timeframe } | null>(null);
+  const lastLiveHistorySyncRef = useRef<number>(0);
+  const [liveAlertToasts, setLiveAlertToasts] = useState<LiveAlertToastItem[]>([]);
+  const lastAlertSignatureByPairRef = useRef<Record<string, string>>({});
+
   const effectiveAdvanceMode = Boolean(authUser?.premiumActive && viewMode === 'ADVANCE');
 
   useEffect(() => {
@@ -140,7 +168,10 @@ export default function App() {
         setCanSetupInitialCode(res.canSetupInitialCode);
         if (res.user) {
           setAuthUser(res.user);
-          if (res.user.premiumActive) setViewMode('ADVANCE');
+          if (res.user.premiumActive) {
+            setViewMode('ADVANCE');
+            setWorkspaceTab('SCANNER');
+          }
         }
       })
       .catch(() => undefined);
@@ -157,14 +188,35 @@ export default function App() {
     };
   }, []);
 
+  const loadUserHistory = useCallback(async (token: string) => {
+    setHistoryLoading(true);
+    try {
+      const res = await UserHistoryService.fetchHistory(token);
+      setTrackedHistory(res.records);
+    } catch {
+      // Ignore history fetch errors gracefully
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authToken) {
+      return;
+    }
+    void loadUserHistory(authToken);
+  }, [authToken, loadUserHistory]);
+
   const handleSessionUpdated = useCallback((res: AuthSessionResponse) => {
     if (res.token) setAuthToken(res.token);
     setAuthUser(res.user);
     setCanSetupInitialCode(res.canSetupInitialCode);
     if (res.user?.premiumActive) {
       setViewMode('ADVANCE');
+      setWorkspaceTab('SCANNER');
     } else {
       setViewMode('PUBLIC');
+      setWorkspaceTab('HISTORY');
     }
     if (!res.user?.isAdmin) {
       setAdminToken(null);
@@ -179,6 +231,10 @@ export default function App() {
     setAdminPanelOpen(false);
     brandTapCountRef.current = 0;
     setViewMode('PUBLIC');
+    setWorkspaceTab('HISTORY');
+    setTrackedHistory([]);
+    setScannerData(null);
+    setScannerError(null);
     setOverlaysMenuOpen(false);
   }, []);
 
@@ -443,6 +499,18 @@ export default function App() {
     });
   }, [singleAnalysis, activeMtf, selectedSymbol, provider, mode, timeframe]);
 
+  const pushAlertToast = useCallback(
+    (toast: Omit<LiveAlertToastItem, 'id' | 'createdAt'>) => {
+      const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const item: LiveAlertToastItem = { ...toast, id, createdAt: Date.now() };
+      setLiveAlertToasts((prev) => [item, ...prev].slice(0, 2));
+      window.setTimeout(() => {
+        setLiveAlertToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    []
+  );
+
   // Full BLACKMONEY Analysis workflow (MTF)
   const handleAnalyze = useCallback(
     async (
@@ -641,7 +709,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    void loadMarketChart(selectedSymbol, timeframe, true);
+    void loadMarketChart(selectedSymbol, timeframe, false);
     return () => {
       wsServiceRef.current?.disconnect();
       if (liveTickTimerRef.current !== null) {
@@ -651,6 +719,274 @@ export default function App() {
       liveTickBufferRef.current = null;
     };
   }, [selectedSymbol, timeframe]);
+
+  // Active locked / tracked state for the current (selectedSymbol, timeframe)
+  const activeTrackedRecord = useMemo<TrackedAnalysisRecord | null>(
+    () =>
+      trackedHistory.find(
+        (r) =>
+          r.symbol === selectedSymbol &&
+          r.timeframe === timeframe &&
+          r.status !== 'ARCHIVED'
+      ) ?? null,
+    [trackedHistory, selectedSymbol, timeframe]
+  );
+
+  const isTimeframeTrackingActive = activeTrackedRecord?.status === 'TRACKING';
+
+  const reversalOpportunityReady = useMemo(() => {
+    if (!activeTrackedRecord || activeTrackedRecord.status !== 'WAITING_REVERSAL') return false;
+    return isNewReversalReady(activeTrackedRecord, singleAnalysis, displayedVolumePool);
+  }, [activeTrackedRecord, singleAnalysis, displayedVolumePool]);
+
+  const liveAlert = useMemo(() => {
+    if (!singleAnalysis) return null;
+    return evaluateLiveStrategyAlert({
+      candles,
+      analysis: singleAnalysis,
+      volumePool: displayedVolumePool,
+      activeRecord: activeTrackedRecord,
+    });
+  }, [candles, singleAnalysis, displayedVolumePool, activeTrackedRecord]);
+
+  const persistTrackedRecord = useCallback(
+    async (record: TrackedAnalysisRecord, archivePreviousForPair = true) => {
+      setTrackedHistory((prev) => {
+        const nextList = archivePreviousForPair
+          ? prev.map((item) =>
+              item.id !== record.id &&
+              item.symbol === record.symbol &&
+              item.timeframe === record.timeframe &&
+              item.status !== 'ARCHIVED'
+                ? { ...item, status: 'ARCHIVED' as const, updatedAt: Date.now() }
+                : item
+            )
+          : [...prev];
+        const idx = nextList.findIndex((item) => item.id === record.id);
+        if (idx >= 0) nextList[idx] = record;
+        else nextList.unshift(record);
+        return nextList;
+      });
+
+      if (authToken) {
+        try {
+          const res = await UserHistoryService.upsertRecord(
+            authToken,
+            record,
+            archivePreviousForPair
+          );
+          setTrackedHistory(res.records);
+        } catch {
+          // Keep optimistic in-memory record if request fails transiently
+        }
+      }
+    },
+    [authToken]
+  );
+
+  const handleRunAnalyze = useCallback(
+    async (archivePrevious = true) => {
+      if (candles.length < 15) return;
+      const computed =
+        singleAnalysis ??
+        StrategyValidationEngine.analyzeSingleTimeframe(
+          candles,
+          timeframe,
+          hasOrderSideVolume,
+          fibOrientation
+        );
+      const pool = displayedVolumePool ?? computed.volumePool;
+      const recordId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `rec_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+      const newRecord = buildLockedRecordFromAnalysis({
+        id: recordId,
+        symbol: selectedSymbol,
+        timeframe,
+        mode,
+        analysis: computed,
+        pool,
+        candles,
+      });
+
+      await persistTrackedRecord(newRecord, archivePrevious);
+      if (newRecord.status === 'TRACKING') {
+        void handleAnalyze(selectedSymbol, mode, timeframe, candles, hasOrderSideVolume);
+      }
+    },
+    [
+      candles,
+      singleAnalysis,
+      timeframe,
+      hasOrderSideVolume,
+      fibOrientation,
+      displayedVolumePool,
+      selectedSymbol,
+      mode,
+      persistTrackedRecord,
+      handleAnalyze,
+    ]
+  );
+
+  const handleFindNextReversal = useCallback(async () => {
+    if (!activeTrackedRecord) return;
+    const waitingRecord: TrackedAnalysisRecord = {
+      ...activeTrackedRecord,
+      status: 'WAITING_REVERSAL',
+      updatedAt: Date.now(),
+    };
+    await persistTrackedRecord(waitingRecord, false);
+  }, [activeTrackedRecord, persistTrackedRecord]);
+
+  const handleResetTimeframeToIdle = useCallback(async () => {
+    if (!activeTrackedRecord) return;
+    const archivedRecord: TrackedAnalysisRecord = {
+      ...activeTrackedRecord,
+      status: 'ARCHIVED',
+      updatedAt: Date.now(),
+    };
+    await persistTrackedRecord(archivedRecord, false);
+  }, [activeTrackedRecord, persistTrackedRecord]);
+
+  const handleDeleteHistoryRecord = useCallback(
+    async (recordId: string) => {
+      setTrackedHistory((prev) => prev.filter((r) => r.id !== recordId));
+      if (authToken) {
+        try {
+          const res = await UserHistoryService.deleteRecord(authToken, recordId);
+          setTrackedHistory(res.records);
+        } catch {
+          // Ignore delete error
+        }
+      }
+    },
+    [authToken]
+  );
+
+  // Auto-run MTF refresh only when user returns to an already TRACKING timeframe or clicked Open 15M from Scanner
+  useEffect(() => {
+    if (isLoadingChart || candles.length < 15) return;
+
+    const pending = pendingAutoAnalyzeRef.current;
+    if (pending && pending.symbol === selectedSymbol && pending.timeframe === timeframe) {
+      pendingAutoAnalyzeRef.current = null;
+      void handleRunAnalyze(true);
+      return;
+    }
+
+    if (isTimeframeTrackingActive && !activeMtf) {
+      void handleAnalyze(selectedSymbol, mode, timeframe, candles, hasOrderSideVolume);
+    }
+  }, [
+    isLoadingChart,
+    candles,
+    selectedSymbol,
+    timeframe,
+    isTimeframeTrackingActive,
+    activeMtf,
+    mode,
+    hasOrderSideVolume,
+    handleAnalyze,
+    handleRunAnalyze,
+  ]);
+
+  // Monitor live candles against TRACKING record to lock TARGET_REACHED automatically
+  useEffect(() => {
+    if (!activeTrackedRecord || activeTrackedRecord.status !== 'TRACKING' || candles.length === 0) {
+      return;
+    }
+    const updated = evaluateLiveTrackingUpdate(activeTrackedRecord, candles, displayedVolumePool);
+    if (!updated) return;
+
+    const hitNow = updated.status === 'TARGET_REACHED';
+    const now = Date.now();
+    if (!hitNow && now - lastLiveHistorySyncRef.current < 15_000) {
+      return;
+    }
+    lastLiveHistorySyncRef.current = now;
+    if (hitNow) {
+      const gainStr =
+        updated.lockedGainPct !== null
+          ? ` (${updated.lockedGainPct >= 0 ? '+' : ''}${updated.lockedGainPct.toFixed(2)}%)`
+          : '';
+      pushAlertToast({
+        symbol: updated.symbol,
+        timeframe: updated.timeframe,
+        severity: 'CONFIRMED',
+        title: `${updated.timeframe.toUpperCase()} Target Reached`,
+        message: effectiveAdvanceMode
+          ? `${updated.setupDirection} target locked${gainStr}. Timeframe paused for next choice.`
+          : `${updated.setupDirection} move completed and locked. Wait for next setup.`,
+      });
+    }
+    void persistTrackedRecord(updated, false);
+  }, [
+    activeTrackedRecord,
+    candles,
+    displayedVolumePool,
+    persistTrackedRecord,
+    pushAlertToast,
+    effectiveAdvanceMode,
+  ]);
+
+  // Emit brief live alert toasts only on state transitions for the active analyzed timeframe
+  useEffect(() => {
+    const pairKey = `${selectedSymbol}:${timeframe}`;
+    if (!isTimeframeTrackingActive || !liveAlert) {
+      delete lastAlertSignatureByPairRef.current[pairKey];
+      return;
+    }
+    const prevSig = lastAlertSignatureByPairRef.current[pairKey];
+    if (!prevSig) {
+      lastAlertSignatureByPairRef.current[pairKey] = liveAlert.stateKey;
+      return;
+    }
+    if (prevSig !== liveAlert.stateKey) {
+      lastAlertSignatureByPairRef.current[pairKey] = liveAlert.stateKey;
+      pushAlertToast({
+        symbol: selectedSymbol,
+        timeframe,
+        severity: liveAlert.severity,
+        title: effectiveAdvanceMode ? liveAlert.toastTitle : liveAlert.publicHeadline,
+        message: effectiveAdvanceMode ? liveAlert.toastMessage : liveAlert.publicBrief,
+      });
+    }
+  }, [
+    selectedSymbol,
+    timeframe,
+    isTimeframeTrackingActive,
+    liveAlert,
+    effectiveAdvanceMode,
+    pushAlertToast,
+  ]);
+
+  // Top 20 15M Pool Health (>= 70%) Scanner (Advance Mode Only)
+  const load15mScanner = useCallback(
+    async (fresh = false) => {
+      if (!authToken || !effectiveAdvanceMode) return;
+      setScannerLoading(true);
+      setScannerError(null);
+      try {
+        const res = await PoolScannerService.fetch15mPoolTop20(authToken, fresh);
+        setScannerData(res);
+      } catch (err) {
+        setScannerError(
+          err instanceof Error ? err.message : 'Unable to scan 15M Pool Health opportunities.'
+        );
+      } finally {
+        setScannerLoading(false);
+      }
+    },
+    [authToken, effectiveAdvanceMode]
+  );
+
+  useEffect(() => {
+    if (effectiveAdvanceMode && workspaceTab === 'SCANNER' && !scannerData && !scannerLoading) {
+      void load15mScanner(false);
+    }
+  }, [effectiveAdvanceMode, workspaceTab, scannerData, scannerLoading, load15mScanner]);
 
   // Historical pagination when user scrolls left or clicks Load Earlier
   const handleLoadMoreHistory = useCallback(async () => {
@@ -897,7 +1233,7 @@ export default function App() {
                 className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-sky-700 hover:text-sky-900 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                <span>Activate Access</span>
+                <span>Activate Advance</span>
               </button>
               <button
                 type="button"
@@ -916,7 +1252,7 @@ export default function App() {
               className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-              <span>Advance Access</span>
+              <span>Sign In</span>
             </button>
           )}
 
@@ -1032,8 +1368,52 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Overlays (Advance Mode only) & Full Chart */}
+                {/* Analyze On-Demand CTA & Overlays (Advance Mode only) & Full Chart */}
                 <div className="flex items-center gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={isAnalyzing || isLoadingChart}
+                    onClick={() => void handleRunAnalyze(true)}
+                    title={
+                      activeTrackedRecord?.status === 'TARGET_REACHED'
+                        ? 'Target reached — click to continue from current level'
+                        : 'Run BLACKMONEY analysis & lock setup for this timeframe'
+                    }
+                    className={`px-3 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 font-semibold disabled:opacity-50 ${
+                      activeTrackedRecord?.status === 'TARGET_REACHED'
+                        ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                        : activeTrackedRecord?.status === 'TRACKING'
+                        ? 'bg-sky-700 text-white hover:bg-sky-800'
+                        : activeTrackedRecord?.status === 'WAITING_REVERSAL'
+                        ? 'bg-amber-600 text-white hover:bg-amber-700'
+                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {activeTrackedRecord?.status === 'TARGET_REACHED' ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Target Hit · Re-Analyze</span>
+                      </>
+                    ) : activeTrackedRecord?.status === 'WAITING_REVERSAL' ? (
+                      <>
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
+                        <span>Waiting Reversal</span>
+                      </>
+                    ) : activeTrackedRecord?.status === 'TRACKING' ? (
+                      <>
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 shrink-0 ${isAnalyzing ? 'animate-spin' : ''}`}
+                        />
+                        <span>Re-Analyze</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAnalyzing ? 'Analyzing...' : 'Analyze'}</span>
+                      </>
+                    )}
+                  </button>
+
                   {effectiveAdvanceMode && (
                     <div className="relative" ref={overlaysMenuRef}>
                       <button
@@ -1180,23 +1560,26 @@ export default function App() {
                     symbol={selectedSymbol}
                     timeframe={timeframe}
                     candles={candles}
-                    analysis={singleAnalysis}
-                    overlays={effectiveAdvanceMode ? overlays : CLEAN_PUBLIC_OVERLAYS}
+                    analysis={isTimeframeTrackingActive ? singleAnalysis : null}
+                    overlays={
+                      effectiveAdvanceMode && isTimeframeTrackingActive
+                        ? overlays
+                        : CLEAN_PUBLIC_OVERLAYS
+                    }
                     manualChannel={null}
                     testingMode={false}
                     onLoadMoreHistory={() => void handleLoadMoreHistory()}
                     isLoadingHistory={isLoadingHistory}
                     isFullScreen={isFullChart}
-                    cleanMode={!effectiveAdvanceMode}
+                    cleanMode={!effectiveAdvanceMode || !isTimeframeTrackingActive}
                   />
                 )}
               </main>
 
-              {!isFullChart && effectiveAdvanceMode && (
+              {!isFullChart && effectiveAdvanceMode && isTimeframeTrackingActive && (
                 <AnalysisPanel
                   symbol={selectedSymbol}
                   analysis={singleAnalysis}
-                  volumePoolOverride={displayedVolumePool}
                   mtf={activeMtf}
                   validationRecord={validationRecord}
                   showFormingFib={overlays.formingFibonacci}
@@ -1209,40 +1592,164 @@ export default function App() {
             </div>
           </div>
 
-          {!isFullChart && effectiveAdvanceMode && displayedVolumePool && (
-            <VolumePoolBoxes
+          {!isFullChart && (
+            <TargetLifecycleBanner
               symbol={selectedSymbol}
-              volumePool={displayedVolumePool}
-              onCountLive={() => void handleCountLiveVolume()}
-              isCountingLive={isCountingLive}
-              lastCountedAt={
-                countedPoolState?.key === `${selectedSymbol}:${timeframe}`
-                  ? countedPoolState.countedAt
-                  : null
-              }
-              hasPendingLiveDelta={hasPendingLiveDelta}
+              timeframe={timeframe}
+              currentPrice={displayPrice}
+              effectiveAdvanceMode={effectiveAdvanceMode}
+              isAnalyzing={isAnalyzing}
+              activeRecord={activeTrackedRecord}
+              liveAnalysis={singleAnalysis}
+              livePool={displayedVolumePool}
+              reversalOpportunityReady={reversalOpportunityReady}
+              onContinueFromLevel={() => void handleRunAnalyze(true)}
+              onFindNextReversal={() => void handleFindNextReversal()}
+              onLockNewReversal={() => void handleRunAnalyze(true)}
+              onResetToIdle={() => void handleResetTimeframeToIdle()}
+              onSwitchTimeframe={handleSelectTimeframe}
             />
           )}
 
           {!isFullChart &&
+            isTimeframeTrackingActive &&
             (effectiveAdvanceMode ? (
               <MarketSummaryBox
                 symbol={selectedSymbol}
                 timeframe={timeframe}
                 currentPrice={displayPrice}
+                candles={candles}
                 analysis={singleAnalysis}
                 volumePoolOverride={displayedVolumePool}
                 lastUpdatedAt={lastUpdateMs}
+                activeRecord={activeTrackedRecord}
+                onReAnalyze={() => void handleRunAnalyze(true)}
+                onPauseTracking={() => void handleResetTimeframeToIdle()}
+                onCountLive={() => void handleCountLiveVolume()}
+                isCountingLive={isCountingLive}
+                lastCountedAt={
+                  countedPoolState?.key === `${selectedSymbol}:${timeframe}`
+                    ? countedPoolState.countedAt
+                    : null
+                }
+                hasPendingLiveDelta={hasPendingLiveDelta}
               />
             ) : (
               <PublicDecisionCard
                 symbol={selectedSymbol}
                 timeframe={timeframe}
+                candles={candles}
                 analysis={singleAnalysis}
                 volumePoolOverride={displayedVolumePool}
                 lastUpdatedAt={lastUpdateMs}
+                activeRecord={activeTrackedRecord}
+                onReAnalyze={() => void handleRunAnalyze(true)}
+                onPauseTracking={() => void handleResetTimeframeToIdle()}
               />
             ))}
+
+          {!isFullChart && !authUser && (
+            <section
+              aria-label="Sign In"
+              className="slab-surface rounded-xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="space-y-0.5 min-w-0">
+                <h2 className="text-xs sm:text-sm font-display font-semibold text-slate-900">
+                  Sign in to track live setups &amp; history
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Save multi-timeframe results to your account or activate Advance access.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccessModalOpen(true)}
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span>Sign In</span>
+              </button>
+            </section>
+          )}
+
+          {!isFullChart && authUser && !effectiveAdvanceMode && (
+            <UserHistoryPanel
+              records={trackedHistory}
+              effectiveAdvanceMode={false}
+              loading={historyLoading}
+              onOpenRecord={(sym, tf) => {
+                setSelectedSymbol(sym);
+                setMode(LONG_TERM_TIMEFRAMES.includes(tf) ? 'LONG_TERM' : 'SHORT_TERM');
+                setTimeframe(tf);
+                setRecentSymbols(MarketDataService.recordViewed(sym));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onDeleteRecord={(recordId) => void handleDeleteHistoryRecord(recordId)}
+            />
+          )}
+
+          {!isFullChart && authUser && effectiveAdvanceMode && (
+            <div className="space-y-2.5">
+              <div className="flex items-center">
+                <div className="flex items-center recessed-well p-1 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceTab('SCANNER')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                      workspaceTab === 'SCANNER'
+                        ? 'tactile-key text-slate-900 font-semibold'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    Top 20 · 15M Pool (≥ 70%)
+                    {scannerData ? ` (${scannerData.items.length})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceTab('HISTORY')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                      workspaceTab === 'HISTORY'
+                        ? 'tactile-key text-slate-900 font-semibold'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    Saved History ({trackedHistory.length})
+                  </button>
+                </div>
+              </div>
+
+              {workspaceTab === 'SCANNER' ? (
+                <PoolScanner15mPanel
+                  data={scannerData}
+                  loading={scannerLoading}
+                  error={scannerError}
+                  onRefresh={(fresh) => void load15mScanner(Boolean(fresh))}
+                  onSelectAndAnalyze15m={(sym) => {
+                    pendingAutoAnalyzeRef.current = { symbol: sym, timeframe: '15m' };
+                    setSelectedSymbol(sym);
+                    setMode('SHORT_TERM');
+                    setTimeframe('15m');
+                    setRecentSymbols(MarketDataService.recordViewed(sym));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              ) : (
+                <UserHistoryPanel
+                  records={trackedHistory}
+                  effectiveAdvanceMode={true}
+                  loading={historyLoading}
+                  onOpenRecord={(sym, tf) => {
+                    setSelectedSymbol(sym);
+                    setMode(LONG_TERM_TIMEFRAMES.includes(tf) ? 'LONG_TERM' : 'SHORT_TERM');
+                    setTimeframe(tf);
+                    setRecentSymbols(MarketDataService.recordViewed(sym));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onDeleteRecord={(recordId) => void handleDeleteHistoryRecord(recordId)}
+                />
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1270,6 +1777,10 @@ export default function App() {
       adminToken={adminToken}
       onAdminTokenChange={setAdminToken}
       onTwoFactorStatusChange={handleTwoFactorStatusChange}
+    />
+    <LiveAlertToasts
+      toasts={liveAlertToasts}
+      onDismiss={(id) => setLiveAlertToasts((prev) => prev.filter((t) => t.id !== id))}
     />
     </>
   );

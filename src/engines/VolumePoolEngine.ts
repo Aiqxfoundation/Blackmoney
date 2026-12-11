@@ -531,6 +531,12 @@ export class VolumePoolEngine {
     const netDeltaAbsorptionPct = absorptionPct;
     const meets70PctThreshold = absorptionPct >= thresholdPct;
 
+    const isBalancedPool =
+      formingPool.totalVolume <= 0 ||
+      Math.abs(formingPool.buyVolume - formingPool.sellVolume) <= formingPool.totalVolume * 0.01;
+    const sellersDominateForming = formingPool.sellVolume > formingPool.buyVolume;
+    const buyersDominateForming = formingPool.buyVolume > formingPool.sellVolume;
+
     let healthStatus: PoolHealthStatus = 'EARLY';
     let healthLabel = 'Early Accumulation';
     if (meets70PctThreshold) {
@@ -539,20 +545,33 @@ export class VolumePoolEngine {
     } else if (absorptionPct >= 40) {
       healthStatus = 'BUILDING';
       healthLabel = isBearishMain ? 'Building Net Buy (40–69%)' : 'Building Net Sell (40–69%)';
-    } else {
+    } else if (absorptionPct > 0) {
       healthLabel = isBearishMain ? 'Early Net Buy (< 40%)' : 'Early Net Sell (< 40%)';
+    } else if (isBalancedPool) {
+      healthStatus = 'NO_DATA';
+      healthLabel = 'Neutral Pool · 0% (Avoid Pair)';
+    } else if (isBearishMain && sellersDominateForming) {
+      healthLabel = 'Sellers Lead · 0% Absorption';
+    } else if (isBullishMain && buyersDominateForming) {
+      healthLabel = 'Buyers Lead · 0% Distribution';
+    } else {
+      healthLabel = '0% Counter Pool';
     }
 
     const summary = isBearishMain
       ? meets70PctThreshold
         ? `Forming Net Buy (Green − Red) reached ${absorptionPct.toFixed(1)}% of Main Net Sell (≥ 70% threshold) — strong buying health supports higher highs.`
+        : isBalancedPool
+        ? `Forming Green Buy and Red Sell are balanced at 0% net pool — neither side controls. Avoid trading this pair or check higher timeframes.`
         : formingPool.buyVolume <= formingPool.sellVolume
-        ? `Forming Red Sell still leads Forming Green Buy — Net Buy is 0% of Main Net Sell (needs 70% Net Buy to confirm supply absorption).`
+        ? `Forming Red Sell leads Forming Green Buy (0% supply absorbed) — sellers control. Avoid Long; wait for bulls or check higher timeframes.`
         : `Forming Net Buy (Green − Red) is at ${absorptionPct.toFixed(1)}% of Main Net Sell (needs 70% to confirm strong supply absorption).`
       : meets70PctThreshold
       ? `Forming Net Sell (Red − Green) reached ${absorptionPct.toFixed(1)}% of Main Net Buy (≥ 70% threshold) — heavy distribution favors downside continuation.`
+      : isBalancedPool
+      ? `Forming Red Sell and Green Buy are balanced at 0% net pool — neither side controls. Avoid trading this pair or check higher timeframes.`
       : formingPool.sellVolume <= formingPool.buyVolume
-      ? `Forming Green Buy still leads Forming Red Sell — Net Sell is 0% of Main Net Buy (needs 70% Net Sell to overcome prior demand).`
+      ? `Forming Green Buy leads Forming Red Sell (0% distribution) — buyers control. Avoid Short; wait for bears or check higher timeframes.`
       : `Forming Net Sell (Red − Green) is at ${absorptionPct.toFixed(1)}% of Main Net Buy (needs 70% to overcome prior demand).`;
 
     return {

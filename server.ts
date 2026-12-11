@@ -4,6 +4,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerAuthRoutes } from './serverAuth.ts';
+import { StrategyValidationEngine } from './src/engines/StrategyValidationEngine.ts';
+import type { Candle, MarketSymbol, PoolScannerItem, PoolScannerResponse } from './src/types/market.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -891,7 +893,303 @@ app.get('/api/market/health', (_req, res) => {
   res.json({ ok: true, timestamp: Date.now() });
 });
 
-registerAuthRoutes(app, __dirname);
+const authGuards = registerAuthRoutes(app, __dirname);
+
+function computePoolMetTimestampMs(
+  candles: Candle[],
+  mainEndIndex: number,
+  formingStartIndex: number,
+  formingEndIndex: number,
+  isBearishMain: boolean,
+  targetBaseVolume: number
+): number | null {
+  if (targetBaseVolume <= 0) return null;
+  const start = Math.max(mainEndIndex + 1, formingStartIndex);
+  const end = Math.min(candles.length - 1, formingEndIndex);
+  let buyVol = 0;
+  let sellVol = 0;
+  for (let i = start; i <= end; i++) {
+    const c = candles[i];
+    const vol = Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0;
+    if (c.close >= c.open) buyVol += vol;
+    else sellVol += vol;
+    const netCounter = isBearishMain ? Math.max(0, buyVol - sellVol) : Math.max(0, sellVol - buyVol);
+    if ((netCounter / targetBaseVolume) * 100 >= 70) {
+      return c.time * 1000;
+    }
+  }
+  return null;
+}
+
+function checkTargetReachedInForming(
+  candles: Candle[],
+  formingStartIndex: number,
+  direction: 'LONG' | 'SHORT' | 'NONE',
+  fib2361: number | null,
+  targetPrice: number | null
+): boolean {
+  if (direction === 'NONE' || targetPrice === null || fib2361 === null) return false;
+  const start = Math.max(0, formingStartIndex);
+  let enteredTrigger = false;
+  for (let i = start; i < candles.length; i++) {
+    const c = candles[i];
+    if (direction === 'LONG') {
+      if (!enteredTrigger && c.high >= fib2361) enteredTrigger = true;
+      if (enteredTrigger && c.high >= targetPrice) return true;
+    } else {
+      if (!enteredTrigger && c.low <= fib2361) enteredTrigger = true;
+      if (enteredTrigger && c.low <= targetPrice) return true;
+    }
+  }
+  return false;
+}
+
+async function fetchScannerBaseSymbols(): Promise<MarketSymbol[]> {
+  const cached = getCached<{ symbols: MarketSymbol[] }>('market_symbols_v1');
+  if (cached && Array.isArray(cached.symbols) && cached.symbols.length > 0) {
+    return cached.symbols;
+  }
+
+  const capMap = await getCoinGeckoMarketCaps();
+  if (Date.now() <= binanceRateLimitedUntil) return [];
+
+  try {
+    const [infoRes, tickerRes] = await Promise.all([
+      fetchJsonWithTimeout('https://data-api.binance.vision/api/v3/exchangeInfo', 8000),
+      fetchJsonWithTimeout('https://data-api.binance.vision/api/v3/ticker/24hr', 8000),
+    ]);
+    if (!infoRes.ok || !tickerRes.ok) return [];
+    const infoData = await safeParseJson<{
+      symbols: Array<{ symbol: string; status: string; baseAsset: string; quoteAsset: string }>;
+    }>(infoRes, 'Binance exchangeInfo');
+    const tickerData = await safeParseJson<
+      Array<{ symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }>
+    >(tickerRes, 'Binance ticker');
+
+    const tickerMap = new Map<string, { lastPrice: number; pct: number; quoteVol: number }>();
+    for (const t of tickerData) {
+      tickerMap.set(t.symbol, {
+        lastPrice: Number(t.lastPrice),
+        pct: Number(t.priceChangePercent),
+        quoteVol: Number(t.quoteVolume),
+      });
+    }
+
+    const stableExclude = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'AEUR', 'EUR', 'USD1', 'USDE']);
+    const list: MarketSymbol[] = [];
+    for (const s of infoData.symbols) {
+      if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT') continue;
+      if (stableExclude.has(s.baseAsset)) continue;
+      const tick = tickerMap.get(s.symbol);
+      if (!tick || !Number.isFinite(tick.lastPrice) || tick.lastPrice <= 0) continue;
+      const cg = capMap.get(s.baseAsset);
+      const known = KNOWN_COIN_NAMES[s.baseAsset];
+      list.push({
+        symbol: s.symbol,
+        baseAsset: s.baseAsset,
+        quoteAsset: 'USDT',
+        name: cg?.name ?? known?.name ?? s.baseAsset,
+        price: tick.lastPrice,
+        priceChangePercent24h: Number.isFinite(tick.pct) ? tick.pct : 0,
+        volume24hQuote: Number.isFinite(tick.quoteVol) ? tick.quoteVol : 0,
+        marketCapRank: cg?.rank ?? known?.rank ?? null,
+        marketCapUsd: cg?.marketCapUsd ?? null,
+        provider: 'Binance',
+        verified: true,
+      });
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+async function fetch15mCandlesQuick(symbol: string): Promise<{ candles: Candle[]; hasOrderSideVolume: boolean } | null> {
+  const cacheKey = `klines:${symbol}:15m:600:latest`;
+  const cached = getCached<{ candles: Candle[]; hasOrderSideVolume: boolean }>(cacheKey);
+  if (cached && Array.isArray(cached.candles) && cached.candles.length >= 40) {
+    return cached;
+  }
+  if (Date.now() <= binanceRateLimitedUntil) return null;
+
+  try {
+    const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=15m&limit=600`;
+    const bRes = await fetchJsonWithTimeout(url, 7500);
+    if (bRes.status === 429 || bRes.status === 418) {
+      const retryAfter = Number(bRes.headers.get('Retry-After') || '30');
+      binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
+      return null;
+    }
+    if (!bRes.ok) return null;
+    const rawRows = await safeParseJson<
+      Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
+    >(bRes, 'Binance 15m scanner');
+    const nowMs = Date.now();
+    const candles: Candle[] = rawRows
+      .map((row) => {
+        const openTimeMs = Number(row[0]);
+        const closeTimeMs = Number(row[6]);
+        return {
+          time: Math.floor(openTimeMs / 1000),
+          open: Number(row[1]),
+          high: Number(row[2]),
+          low: Number(row[3]),
+          close: Number(row[4]),
+          volume: Number(row[5]),
+          closeTime: closeTimeMs,
+          isClosed: nowMs >= closeTimeMs,
+          quoteVolume: Number(row[7]),
+          takerBuyBaseVolume: Number(row[9]),
+        };
+      })
+      .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0)
+      .sort((a, b) => a.time - b.time);
+
+    const payload = {
+      symbol,
+      interval: '15m',
+      provider: 'Binance',
+      hasOrderSideVolume: true,
+      candles,
+      fetchedAt: nowMs,
+    };
+    setCached(cacheKey, payload, 20000);
+    return { candles, hasOrderSideVolume: true };
+  } catch {
+    return null;
+  }
+}
+
+let last15mScannerRefreshAt = 0;
+
+// 5. Advance-Only Top 20 Short-Term 15M Pool Health (>= 70%) Opportunity Scanner
+app.get('/api/market/scanner/15m-pool', authGuards.requireAdvanceAuth, async (req, res) => {
+  const forceFresh = req.query.fresh === '1' && Date.now() - last15mScannerRefreshAt > 20_000;
+  const cacheKey = 'scanner_15m_pool_v1';
+  const cached = !forceFresh ? getCached<PoolScannerResponse>(cacheKey) : null;
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
+  try {
+    if (req.query.fresh === '1') {
+      last15mScannerRefreshAt = Date.now();
+    }
+    const allSymbols = await fetchScannerBaseSymbols();
+    const liquidTargets = [...allSymbols]
+      .sort((a, b) => b.volume24hQuote - a.volume24hQuote)
+      .slice(0, 55);
+
+    const qualifying: PoolScannerItem[] = [];
+    const batchSize = 8;
+
+    for (let i = 0; i < liquidTargets.length; i += batchSize) {
+      if (Date.now() <= binanceRateLimitedUntil) break;
+      const chunk = liquidTargets.slice(i, i + batchSize);
+      const results = await Promise.all(
+        chunk.map(async (symMeta) => {
+          const kl = await fetch15mCandlesQuick(symMeta.symbol);
+          if (!kl || kl.candles.length < 40) return null;
+
+          const analysis = StrategyValidationEngine.analyzeSingleTimeframe(
+            kl.candles,
+            '15m',
+            kl.hasOrderSideVolume
+          );
+          const pool = analysis.volumePool;
+          if (!pool.meets70PctThreshold || !pool.mainPool || !pool.formingPool) {
+            return null;
+          }
+
+          const isBearishMain = pool.mainPool.channelDirection === 'BEARISH';
+          const poolMetAt = computePoolMetTimestampMs(
+            kl.candles,
+            pool.mainPool.endIndex,
+            pool.formingPool.startIndex,
+            pool.formingPool.endIndex,
+            isBearishMain,
+            pool.targetBaseVolume
+          );
+
+          const targetAlreadyHit = checkTargetReachedInForming(
+            kl.candles,
+            pool.formingPool.startIndex,
+            analysis.setupDirection,
+            analysis.fibonacci?.fib2361 ?? null,
+            analysis.primaryTarget
+          );
+
+          const gBuy =
+            (pool.mainPool?.goldenBuyCount ?? 0) + (pool.formingPool?.goldenBuyCount ?? 0);
+          const gSell =
+            (pool.mainPool?.goldenSellCount ?? 0) + (pool.formingPool?.goldenSellCount ?? 0);
+
+          const item: PoolScannerItem = {
+            symbol: symMeta.symbol,
+            baseAsset: symMeta.baseAsset,
+            name: symMeta.name,
+            price: analysis.currentPrice || symMeta.price,
+            priceChangePercent24h: symMeta.priceChangePercent24h,
+            volume24hQuote: symMeta.volume24hQuote,
+            timeframe: '15m',
+            trend: analysis.trend,
+            formingTrend: analysis.formingTrend,
+            setupDirection: analysis.setupDirection,
+            setupType: analysis.setupType,
+            signalStatus: analysis.signalStatus,
+            absorptionPct: pool.absorptionPct,
+            healthLabel: pool.healthLabel,
+            poolMetAt,
+            fib2361: analysis.fibonacci?.fib2361 ?? null,
+            entryPrice: analysis.potentialEntry,
+            targetPrice: analysis.primaryTarget,
+            stopLoss: analysis.suggestedStopLoss,
+            goldenBuyCount: gBuy,
+            goldenSellCount: gSell,
+            targetAlreadyHit,
+          };
+          return item;
+        })
+      );
+
+      for (const r of results) {
+        if (r) qualifying.push(r);
+      }
+
+      if (i + batchSize < liquidTargets.length) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    }
+
+    qualifying.sort((a, b) => {
+      if (a.targetAlreadyHit !== b.targetAlreadyHit) {
+        return a.targetAlreadyHit ? 1 : -1;
+      }
+      const metA = a.poolMetAt ?? 0;
+      const metB = b.poolMetAt ?? 0;
+      if (metA !== metB) return metB - metA;
+      return b.absorptionPct - a.absorptionPct;
+    });
+
+    const responsePayload: PoolScannerResponse = {
+      timeframe: '15m',
+      scannedCount: liquidTargets.length,
+      qualifyingCount: qualifying.length,
+      updatedAt: Date.now(),
+      items: qualifying.slice(0, 20),
+    };
+
+    setCached(cacheKey, responsePayload, 60_000);
+    res.json(responsePayload);
+  } catch (err) {
+    res.status(503).json({
+      error: `Unable to complete 15M Pool Health scan: ${
+        err instanceof Error ? err.message : 'Unknown error'
+      }`,
+    });
+  }
+});
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });

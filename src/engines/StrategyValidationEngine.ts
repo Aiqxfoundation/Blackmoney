@@ -92,17 +92,42 @@ export class StrategyValidationEngine {
       ? xxxOnForming
       : xxxOnPrev;
 
-    // Determine price zone relative to the Previous Channel projected boundaries
+    // Determine price zone cleanly:
+    // Use projected Main boundaries only while price is still near the Main channel window and bounds are valid;
+    // once a Main channel ended far earlier or drifted negative, anchor strictly to the Main Fib Peak/Bottom range.
     let priceZone: SingleTimeframeAnalysis['priceZone'] = 'NO_CHANNEL';
-    if (previousChannel && previousChannel.widthPrice > 0) {
-      const upper = previousChannel.upperEndPrice;
-      const lower = previousChannel.lowerEndPrice;
+    if (previousChannel && fibonacci && fibonacci.topPrice > fibonacci.bottomPrice) {
+      const barsSinceMainEnd = Math.max(0, candles.length - 1 - previousChannel.endIndex);
+      const projUpper = previousChannel.upperEndPrice;
+      const projLower = previousChannel.lowerEndPrice;
+      const projValid =
+        barsSinceMainEnd <= 20 &&
+        projUpper > 0 &&
+        projLower > 0 &&
+        projUpper > projLower &&
+        projLower >= fibonacci.bottomPrice * 0.5 &&
+        projUpper <= fibonacci.topPrice * 1.5;
+
+      const upper = projValid ? projUpper : fibonacci.topPrice;
+      const lower = projValid ? projLower : fibonacci.bottomPrice;
       const pos = (currentPrice - lower) / (upper - lower);
+
       if (pos > 1.01) priceZone = 'OUTSIDE_ABOVE';
       else if (pos < -0.01) priceZone = 'OUTSIDE_BELOW';
       else if (pos <= 0.35) priceZone = 'LOWER_CHANNEL';
       else if (pos >= 0.65) priceZone = 'UPPER_CHANNEL';
       else priceZone = 'MIDDLE_CHANNEL';
+    } else if (previousChannel && previousChannel.widthPrice > 0) {
+      const upper = previousChannel.upperEndPrice;
+      const lower = previousChannel.lowerEndPrice;
+      if (upper > 0 && lower > 0 && upper > lower) {
+        const pos = (currentPrice - lower) / (upper - lower);
+        if (pos > 1.01) priceZone = 'OUTSIDE_ABOVE';
+        else if (pos < -0.01) priceZone = 'OUTSIDE_BELOW';
+        else if (pos <= 0.35) priceZone = 'LOWER_CHANNEL';
+        else if (pos >= 0.65) priceZone = 'UPPER_CHANNEL';
+        else priceZone = 'MIDDLE_CHANNEL';
+      }
     }
 
     const closed = candles.filter((c) => c.isClosed);
@@ -141,6 +166,11 @@ export class StrategyValidationEngine {
           fibonacci.in2361Zone ||
           fibonacci.crossed2361Downward ||
           (lastClosed ? lastClosed.high >= zoneLow && lastClosed.close <= zoneHigh : false);
+
+        const formingStillBearishAndWeak =
+          !counterBullishForming &&
+          !volumePool.meets70PctThreshold &&
+          (formingFibonacci ? currentPrice < formingFibonacci.fib2361 : currentPrice < fib2361);
 
         if (xxx.status === 'XXX_BULLISH_REVERSAL') {
           setupDirection = 'LONG';
@@ -202,12 +232,26 @@ export class StrategyValidationEngine {
             )}) against bullish reversal.`;
             signalStatus = 'INVALIDATED';
           }
+        } else if (formingStillBearishAndWeak) {
+          // Forming channel remains BEARISH / below Forming 23.61% with weak pool -> do NOT flash Watch Long
+          setupDirection = 'NONE';
+          setupType = 'NONE';
+          potentialEntry = fib2361;
+          primaryTarget = fib100;
+          targetLabel = formingFibonacci
+            ? 'Wait · Reclaim Forming 23.61% First'
+            : 'Wait · Below 23.61% (Sellers Lead)';
+          suggestedStopLoss = fib0 - buffer * 0.5;
+          signalStatus = 'NO SETUP';
         } else if (
           fibonacci.in2361Zone ||
           counterBullishForming ||
-          (currentPrice >= fib0 && currentPrice < fib2361 && movingUp)
+          (currentPrice >= fib0 &&
+            currentPrice < fib2361 &&
+            movingUp &&
+            (!formingFibonacci || currentPrice >= formingFibonacci.fib2361 || volumePool.meets70PctThreshold))
         ) {
-          // Price is bouncing from Previous Channel Bottom toward/into the 23.61% decision zone
+          // Price is bouncing from Previous Channel Bottom with Forming reclaim or counter-bullish channel
           setupDirection = 'LONG';
           setupType = 'REVERSAL';
           potentialEntry = fib2361;
@@ -234,6 +278,11 @@ export class StrategyValidationEngine {
         const counterBearishForming =
           formingTrend === 'BEARISH' ||
           (minorChannel && minorChannel.direction === 'BEARISH' && minorChannel.quality !== 'REJECTED');
+
+        const formingStillBullishAndWeak =
+          !counterBearishForming &&
+          !volumePool.meets70PctThreshold &&
+          (formingFibonacci ? currentPrice > formingFibonacci.fib2361 : currentPrice > fib2361);
 
         if (xxx.status === 'XXX_BEARISH_REVERSAL') {
           setupDirection = 'SHORT';
@@ -316,6 +365,17 @@ export class StrategyValidationEngine {
           } else {
             signalStatus = 'FORMING';
           }
+        } else if (formingStillBullishAndWeak) {
+          // Forming remains BULLISH / above Forming 23.61% with weak sell pool -> do NOT flash Watch Short
+          setupDirection = 'NONE';
+          setupType = 'NONE';
+          potentialEntry = fib2361;
+          primaryTarget = fib100;
+          targetLabel = formingFibonacci
+            ? 'Wait · Break Below Forming 23.61% First'
+            : 'Wait · Above 23.61% (Buyers Lead)';
+          suggestedStopLoss = fib0 + buffer * 0.5;
+          signalStatus = 'NO SETUP';
         } else {
           // Pulled deeper below 23.61% -> Watch 23.61% reclaim vs reversal down
           setupDirection = movingDown ? 'SHORT' : 'LONG';

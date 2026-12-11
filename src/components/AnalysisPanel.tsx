@@ -1,17 +1,16 @@
 import { useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type {
   MultiTimeframeResult,
   SignalValidationRecord,
   SingleTimeframeAnalysis,
-  VolumePoolComparison,
 } from '../types/market';
-import { formatCompactNumber, formatPrice, formatTimestampUTC } from '../utils/formatters';
+import { formatPrice, formatTimestampUTC } from '../utils/formatters';
+import { formatTruePricePosition } from '../utils/strategyAlerts';
 
 interface AnalysisPanelProps {
   symbol: string;
   analysis: SingleTimeframeAnalysis | null;
-  volumePoolOverride?: VolumePoolComparison | null;
   mtf: MultiTimeframeResult | null;
   validationRecord: SignalValidationRecord | null;
   showFormingFib: boolean;
@@ -24,7 +23,6 @@ interface AnalysisPanelProps {
 
 export function AnalysisPanel({
   analysis,
-  volumePoolOverride,
   mtf,
   validationRecord,
   showFormingFib,
@@ -35,24 +33,15 @@ export function AnalysisPanel({
 
   if (!analysis || !validationRecord) {
     return (
-      <aside className="w-full xl:w-[376px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/80 p-4 bg-slate-50/70">
+      <aside className="w-full xl:w-[344px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/80 p-4 bg-slate-50/70">
         <div className="space-y-3">
-          <div className="h-6 w-36 bg-slate-200/70 rounded-lg animate-pulse" />
+          <div className="h-5 w-32 bg-slate-200/70 rounded animate-pulse" />
           <div className="h-24 bg-slate-200/70 rounded-lg animate-pulse" />
           <div className="h-44 bg-slate-200/70 rounded-lg animate-pulse" />
         </div>
       </aside>
     );
   }
-
-  const statusColor =
-    validationRecord.signalStatus === 'CONFIRMED'
-      ? 'text-emerald-600'
-      : validationRecord.signalStatus === 'FORMING'
-      ? 'text-amber-600'
-      : validationRecord.signalStatus === 'INVALIDATED'
-      ? 'text-rose-600'
-      : 'text-slate-500';
 
   const trendColor =
     analysis.trend === 'BULLISH'
@@ -61,187 +50,66 @@ export function AnalysisPanel({
       ? 'text-rose-600'
       : 'text-slate-600';
 
+  const formingColor =
+    analysis.formingTrend === 'BULLISH'
+      ? 'text-emerald-600'
+      : analysis.formingTrend === 'BEARISH'
+      ? 'text-rose-600'
+      : 'text-slate-600';
+
   const activeCh = analysis.mainChannel ?? analysis.secondaryChannel;
-  const pool = volumePoolOverride ?? analysis.volumePool;
 
   return (
-    <aside className="w-full xl:w-[376px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/80 bg-slate-50/60 flex flex-col xl:h-[560px] xl:overflow-y-auto divide-y divide-slate-200/80">
-      {/* 1. Verdict */}
-      <section className="p-4 space-y-2">
+    <aside className="w-full xl:w-[344px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/80 bg-slate-50/50 flex flex-col xl:h-[560px] xl:overflow-y-auto divide-y divide-slate-200/80">
+      {/* 1. Chart Structure & True Position */}
+      <section className="p-3.5 space-y-1.5">
         <div className="flex items-center justify-between text-[11px] text-slate-500">
-          <span className="font-medium text-slate-700">Signal Verdict</span>
+          <span className="font-semibold text-slate-800">Chart Structure</span>
           <span className="font-mono tabular-nums">
-            {analysis.candleCloseConfirmed ? 'Confirmed Close' : 'Live Forming'}
+            {analysis.timeframe.toUpperCase()} · {analysis.candleCloseConfirmed ? 'Closed' : 'Live'}
           </span>
         </div>
 
-        <div className="flex items-baseline justify-between gap-3">
-          <div className={`text-lg font-display font-bold tracking-tight ${statusColor}`}>
-            {validationRecord.signalStatus}
-            {validationRecord.setupDirection !== 'NONE' && (
-              <span className="ml-2 text-xs font-mono font-semibold text-slate-800">
-                {validationRecord.setupDirection} · {validationRecord.setupType}
-              </span>
-            )}
-          </div>
-          <div className="text-right font-mono tabular-nums text-xs text-slate-500">
-            {analysis.timeframe.toUpperCase()}
-          </div>
-        </div>
-
-        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="text-xs font-mono flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-600">
           <span>
-            Prev <strong className={trendColor}>{analysis.trend}</strong>
+            Main <strong className={trendColor}>{analysis.trend}</strong>
+          </span>
+          <span aria-hidden="true">→</span>
+          <span>
+            Forming <strong className={formingColor}>{analysis.formingTrend}</strong>
           </span>
           <span aria-hidden="true">·</span>
-          <span>Forming {analysis.formingTrend}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">{mtf?.alignmentLabel ?? 'Pending MTF'}</span>
-        </div>
-
-        {validationRecord.invalidationWarning && (
-          <div className="mt-2 p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-            <span>{validationRecord.invalidationWarning}</span>
-          </div>
-        )}
-      </section>
-
-      {/* 2b. Supply & Liquidity Pool Math */}
-      <section className="p-4 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-slate-800">Supply & Liquidity Pool</h2>
-          <span
-            className={`text-[11px] font-mono font-semibold tabular-nums ${
-              pool.healthStatus === 'STRONG_HEALTH'
-                ? 'text-emerald-600'
-                : pool.healthStatus === 'BUILDING'
-                ? 'text-amber-600'
-                : pool.healthStatus === 'EARLY'
-                ? 'text-sky-600'
-                : 'text-slate-500'
-            }`}
-          >
-            {pool.absorptionPct.toFixed(1)}% ·{' '}
-            {pool.meets70PctThreshold ? '≥ 70% Met' : '70% Target'}
+          <span className="text-slate-500 font-sans truncate">
+            {mtf?.alignmentLabel ?? 'MTF Pending'}
           </span>
         </div>
 
-        <div className="recessed-well rounded-lg p-3 space-y-2">
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs tabular-nums">
-            <div className="text-slate-500">Candles (Main / Form)</div>
-            <div className="text-right font-mono font-medium text-slate-900">
-              {pool.mainPool
-                ? `${pool.mainPool.candleCount} (${pool.mainPool.greenCandleCount}G/${pool.mainPool.redCandleCount}R)`
-                : '—'}{' '}
-              /{' '}
-              {pool.formingPool
-                ? `${pool.formingPool.candleCount} (${pool.formingPool.greenCandleCount}G/${pool.formingPool.redCandleCount}R)`
-                : '—'}
-            </div>
-
-            <div className="text-slate-500">
-              {pool.usedRawFallback
-                ? pool.mainPool?.channelDirection === 'BEARISH'
-                  ? 'Main Supply (Sell)'
-                  : 'Main Demand (Buy)'
-                : pool.mainPool?.channelDirection === 'BEARISH'
-                ? 'Main Final Net Sell'
-                : pool.mainPool?.channelDirection === 'BULLISH'
-                ? 'Main Final Net Buy'
-                : 'Main Final Net'}
-            </div>
-            <div className="text-right font-mono font-semibold text-slate-900">
-              {pool.mainPool ? formatCompactNumber(pool.targetBaseVolume) : '—'}
-            </div>
-
-            <div className="text-slate-500">
-              {pool.formingPool
-                ? pool.formingPool.netSignedVolume > 0
-                  ? 'Forming Net Buy'
-                  : pool.formingPool.netSignedVolume < 0
-                  ? 'Forming Net Sell'
-                  : 'Forming Net'
-                : 'Forming Net'}
-            </div>
-            <div className="text-right font-mono font-semibold text-slate-900">
-              {pool.formingPool
-                ? formatCompactNumber(Math.abs(pool.formingPool.netSignedVolume))
-                : '—'}
-            </div>
-
-            <div className="text-slate-500">
-              {pool.mainPool?.channelDirection === 'BEARISH'
-                ? 'vs Main (Net Buy)'
-                : pool.mainPool?.channelDirection === 'BULLISH'
-                ? 'vs Main (Net Sell)'
-                : 'vs Main'}
-            </div>
-            <div className="text-right font-mono font-semibold text-slate-900">
-              {pool.formingPool
-                ? `${formatCompactNumber(pool.formingNetCounterVolume)} (${pool.absorptionPct.toFixed(1)}%)`
-                : '—'}
-            </div>
-
-            <div className="text-slate-500">Pool Health</div>
-            <div
-              className={`text-right font-mono font-medium ${
-                pool.meets70PctThreshold ? 'text-emerald-700' : 'text-slate-800'
-              }`}
-            >
-              {pool.healthLabel}
-            </div>
-          </div>
-
-          <div className="relative h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-            <div
-              className={`h-full transition-all duration-300 ${
-                pool.meets70PctThreshold
-                  ? 'bg-emerald-500'
-                  : pool.healthStatus === 'BUILDING'
-                  ? 'bg-amber-500'
-                  : 'bg-sky-500'
-              }`}
-              style={{ width: `${Math.max(0, Math.min(100, pool.absorptionPct))}%` }}
-            />
-            <div
-              className="absolute top-0 bottom-0 w-0.5 bg-slate-900/75"
-              style={{ left: '70%' }}
-              title="70% Threshold"
-            />
-          </div>
+        <div className="text-[11px] font-mono text-slate-700 truncate">
+          {formatTruePricePosition(analysis)}
         </div>
       </section>
 
-      {/* 3. Main Channel & Fibonacci */}
-      <section className="p-4 space-y-2.5">
+      {/* 2. Main Channel & Fibonacci Ladder */}
+      <section className="p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-slate-800">Main Channel & Fib</h2>
-          <span
-            title="Hardcoded BLACKMONEY Peak-to-Bottom Strategy"
-            className="recessed-well text-[10px] font-mono font-semibold text-sky-700 rounded-md px-2 py-1 whitespace-nowrap"
-          >
-            BLACKMONEY · Fixed
+          <h2 className="text-xs font-semibold text-slate-800">Main Channel &amp; Fib</h2>
+          <span className="text-[11px] font-mono text-slate-500">
+            {activeCh ? `${activeCh.direction} · ${activeCh.quality}` : 'No Channel'}
           </span>
         </div>
 
-        {activeCh ? (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs tabular-nums">
-            <div className="text-slate-500">Channel</div>
-            <div className="text-right font-mono text-slate-900">
-              {activeCh.direction} · {activeCh.quality}
-            </div>
+        {activeCh && (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] tabular-nums">
             <div className="text-slate-500">Peak / Bottom</div>
             <div className="text-right font-mono text-slate-900">
               ${formatPrice(activeCh.channelSwingHigh)} / ${formatPrice(activeCh.channelSwingLow)}
             </div>
             <div className="text-slate-500">Touches</div>
             <div className="text-right font-mono text-slate-900">
-              {activeCh.totalTouches} ({activeCh.upperTouches.length}U / {activeCh.lowerTouches.length}L) · {Math.round(activeCh.containmentRatio * 100)}%
+              {activeCh.totalTouches} ({activeCh.upperTouches.length}U / {activeCh.lowerTouches.length}L) ·{' '}
+              {Math.round(activeCh.containmentRatio * 100)}%
             </div>
           </div>
-        ) : (
-          <p className="text-xs text-slate-500">No previous channel found.</p>
         )}
 
         {analysis.fibonacci && (
@@ -266,9 +134,21 @@ export function AnalysisPanel({
                 >
                   <span>
                     {lvl.label}
-                    {isTrigger && <span className="ml-1.5 text-[10px] font-sans font-normal text-amber-600">Zone</span>}
-                    {isZero && <span className="ml-1.5 text-[10px] font-sans font-normal text-slate-400">{isBearishPrev ? 'Bottom' : 'Peak'}</span>}
-                    {isHundred && <span className="ml-1.5 text-[10px] font-sans font-normal text-slate-400">{isBearishPrev ? 'Peak' : 'Bottom'}</span>}
+                    {isTrigger && (
+                      <span className="ml-1.5 text-[10px] font-sans font-normal text-amber-600">
+                        Zone
+                      </span>
+                    )}
+                    {isZero && (
+                      <span className="ml-1.5 text-[10px] font-sans font-normal text-slate-400">
+                        {isBearishPrev ? 'Bottom' : 'Peak'}
+                      </span>
+                    )}
+                    {isHundred && (
+                      <span className="ml-1.5 text-[10px] font-sans font-normal text-slate-400">
+                        {isBearishPrev ? 'Peak' : 'Bottom'}
+                      </span>
+                    )}
                   </span>
                   <span>${formatPrice(lvl.price)}</span>
                 </div>
@@ -277,12 +157,12 @@ export function AnalysisPanel({
           </div>
         )}
 
-        {/* Double Fib: Optional Forming Channel Fib for Multi-Targets on Breakdown/Breakout */}
+        {/* Forming Channel Fib */}
         {analysis.formingFibonacci && analysis.secondaryChannel && (
-          <div className="pt-2.5 mt-1 border-t border-slate-200/80 space-y-2">
+          <div className="pt-2 border-t border-slate-200/80 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold text-cyan-700">
-                Forming Channel Fib
+                Forming Fib
                 <span className="ml-1.5 text-[10px] font-mono font-normal text-slate-500">
                   {analysis.secondaryChannel.direction}
                 </span>
@@ -320,9 +200,21 @@ export function AnalysisPanel({
                     >
                       <span>
                         F {lvl.label}
-                        {isTrigger && <span className="ml-1 text-[10px] font-sans font-normal text-cyan-600">Break</span>}
-                        {isZero && <span className="ml-1 text-[10px] font-sans font-normal text-slate-400">{isBearishForming ? 'Bot' : 'Peak'}</span>}
-                        {isHundred && <span className="ml-1 text-[10px] font-sans font-normal text-slate-400">{isBearishForming ? 'Peak' : 'Bot'}</span>}
+                        {isTrigger && (
+                          <span className="ml-1 text-[10px] font-sans font-normal text-cyan-600">
+                            Break
+                          </span>
+                        )}
+                        {isZero && (
+                          <span className="ml-1 text-[10px] font-sans font-normal text-slate-400">
+                            {isBearishForming ? 'Bot' : 'Peak'}
+                          </span>
+                        )}
+                        {isHundred && (
+                          <span className="ml-1 text-[10px] font-sans font-normal text-slate-400">
+                            {isBearishForming ? 'Peak' : 'Bot'}
+                          </span>
+                        )}
                       </span>
                       <span>${formatPrice(lvl.price)}</span>
                     </div>
@@ -334,34 +226,12 @@ export function AnalysisPanel({
         )}
       </section>
 
-      {/* 4. Execution Reference Levels (Analysis Only) */}
-      <section className="p-4 space-y-2">
-        <div className="flex items-center justify-between text-xs">
-          <h2 className="font-semibold text-slate-800">Reference Levels</h2>
-          <span className="text-[11px] text-slate-400">Analysis Only</span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs tabular-nums">
-          <div className="text-slate-500">Setup</div>
+      {/* 3. Live Volume & Order Flow */}
+      <section className="p-3.5 space-y-1.5">
+        <h2 className="text-xs font-semibold text-slate-800">Volume &amp; XXX</h2>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] tabular-nums">
+          <div className="text-slate-500">Candle Volume</div>
           <div className="text-right font-mono text-slate-900">
-            {analysis.setupDirection !== 'NONE'
-              ? `${analysis.setupDirection} ${analysis.setupType}`
-              : 'None'}
-          </div>
-          <div className="text-slate-500">23.61% Reference</div>
-          <div className="text-right font-mono text-sky-600 font-medium">
-            {analysis.potentialEntry ? `$${formatPrice(analysis.potentialEntry)}` : '—'}
-          </div>
-          <div className="text-slate-500">Target</div>
-          <div className="text-right font-mono text-emerald-600 font-medium">
-            {analysis.primaryTarget ? `$${formatPrice(analysis.primaryTarget)}` : '—'}
-          </div>
-          <div className="text-slate-500">Stop-Loss</div>
-          <div className="text-right font-mono text-rose-600 font-medium">
-            {analysis.suggestedStopLoss ? `$${formatPrice(analysis.suggestedStopLoss)}` : '—'}
-          </div>
-          <div className="text-slate-500">Volume</div>
-          <div className="text-right font-mono text-slate-800">
             {analysis.volume.buyingConfirmed
               ? 'Buy Confirmed'
               : analysis.volume.sellingConfirmed
@@ -369,44 +239,61 @@ export function AnalysisPanel({
               : `${analysis.volume.volumeRatioVsAvg.toFixed(1)}x Avg`}
           </div>
           <div className="text-slate-500">XXX Status</div>
-          <div className="text-right font-mono text-slate-800">
+          <div className="text-right font-mono text-slate-900">
             {analysis.xxx.status.replace(/_/g, ' ')}
           </div>
           {tradeFlow && (
             <>
               <div className="text-slate-500">Order Flow</div>
-              <div className="text-right font-mono text-slate-800">
-                <span className="text-emerald-600">{Math.round(tradeFlow.takerBuyRatio * 100)}%B</span>
+              <div className="text-right font-mono text-slate-900">
+                <span className="text-emerald-600">
+                  {Math.round(tradeFlow.takerBuyRatio * 100)}%B
+                </span>
                 {' / '}
-                <span className="text-rose-600">{Math.round((1 - tradeFlow.takerBuyRatio) * 100)}%S</span>
+                <span className="text-rose-600">
+                  {Math.round((1 - tradeFlow.takerBuyRatio) * 100)}%S
+                </span>
               </div>
             </>
           )}
         </div>
       </section>
 
-      {/* 5. Validation Record Disclosure */}
-      <section className="p-4">
+      {/* 4. Validation Record */}
+      <section className="p-3.5">
         <button
           type="button"
           onClick={() => setShowValidationJson((v) => !v)}
           className="w-full flex items-center justify-between text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
         >
           <span>Validation Record</span>
-          {showValidationJson ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+          {showValidationJson ? (
+            <ChevronDown className="w-4 h-4" />
+          ) : (
+            <ChevronRight className="w-4 h-4" />
+          )}
         </button>
 
         {showValidationJson && (
-          <div className="mt-3 space-y-1 text-[11px] font-mono tabular-nums recessed-well rounded-lg p-3 text-slate-700">
-            <div>Coin: {validationRecord.coin} ({validationRecord.exchange})</div>
-            <div>TF: {validationRecord.timeframe.toUpperCase()} · {validationRecord.trendDirection}</div>
+          <div className="mt-2.5 space-y-1 text-[11px] font-mono tabular-nums recessed-well rounded-lg p-2.5 text-slate-700">
+            <div>
+              {validationRecord.coin} ({validationRecord.exchange}) ·{' '}
+              {validationRecord.timeframe.toUpperCase()}
+            </div>
             <div>
               Bounds: {formatPrice(validationRecord.detectedChannelBoundaries.upperCurrent)} /{' '}
               {formatPrice(validationRecord.detectedChannelBoundaries.lowerCurrent)}
             </div>
-            <div>Touches: {validationRecord.touchCount} · {validationRecord.channelQuality}</div>
-            <div>Fib 0 / 23.61 / 100: {formatPrice(validationRecord.fib0)} / {formatPrice(validationRecord.fib2361)} / {formatPrice(validationRecord.fib100)}</div>
-            <div>Status: {validationRecord.signalStatus} · {formatTimestampUTC(validationRecord.dataTimestamp)}</div>
+            <div>
+              Touches: {validationRecord.touchCount} · {validationRecord.channelQuality}
+            </div>
+            <div>
+              Fib 0 / 23.61 / 100: {formatPrice(validationRecord.fib0)} /{' '}
+              {formatPrice(validationRecord.fib2361)} / {formatPrice(validationRecord.fib100)}
+            </div>
+            <div>
+              {validationRecord.signalStatus} · {formatTimestampUTC(validationRecord.dataTimestamp)}
+            </div>
           </div>
         )}
       </section>

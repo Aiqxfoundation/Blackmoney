@@ -1,107 +1,89 @@
-import { Compass } from 'lucide-react';
-import type { SingleTimeframeAnalysis, Timeframe, VolumePoolComparison } from '../types/market';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Compass,
+  RefreshCw,
+  ShieldAlert,
+} from 'lucide-react';
+import type {
+  Candle,
+  SingleTimeframeAnalysis,
+  Timeframe,
+  TrackedAnalysisRecord,
+  VolumePoolComparison,
+} from '../types/market';
 import { formatTimestampUTC } from '../utils/formatters';
+import { evaluateLiveStrategyAlert, type StrategyAlertSeverity } from '../utils/strategyAlerts';
 
 interface PublicDecisionCardProps {
   symbol: string;
   timeframe: Timeframe;
+  candles: Candle[];
   analysis: SingleTimeframeAnalysis | null;
   volumePoolOverride?: VolumePoolComparison | null;
   lastUpdatedAt?: number | null;
+  activeRecord?: TrackedAnalysisRecord | null;
+  onReAnalyze?: () => void;
+  onPauseTracking?: () => void;
 }
 
-interface PublicDecisionView {
-  decisionLabel: 'LONG' | 'SHORT' | 'WAIT';
-  decisionTone: string;
-  decisionSub: string;
-  poolLabel: 'Confirmed' | 'Building' | 'Waiting';
-  poolTone: string;
-  poolSub: string;
-  summaryText: string;
-}
-
-function buildPublicDecision(
-  tfLabel: string,
-  analysis: SingleTimeframeAnalysis,
-  pool: VolumePoolComparison
-): PublicDecisionView {
-  const { signalStatus, setupDirection } = analysis;
-
-  let decisionLabel: 'LONG' | 'SHORT' | 'WAIT' = 'WAIT';
-  let decisionTone = 'text-amber-700';
-  let decisionSub = 'No clear direction yet — waiting for confirmation';
-
-  if (signalStatus === 'CONFIRMED' && setupDirection === 'LONG') {
-    decisionLabel = 'LONG';
-    decisionTone = 'text-emerald-700';
-    decisionSub = 'Long setup confirmed';
-  } else if (signalStatus === 'CONFIRMED' && setupDirection === 'SHORT') {
-    decisionLabel = 'SHORT';
-    decisionTone = 'text-rose-700';
-    decisionSub = 'Short setup confirmed';
-  } else if (signalStatus === 'INVALIDATED') {
-    decisionLabel = 'WAIT';
-    decisionTone = 'text-rose-700';
-    decisionSub = 'Setup invalidated — waiting for clean reset';
-  } else if (setupDirection === 'LONG') {
-    decisionLabel = 'WAIT';
-    decisionTone = 'text-amber-700';
-    decisionSub = 'Potential Long forming — waiting for confirmation';
-  } else if (setupDirection === 'SHORT') {
-    decisionLabel = 'WAIT';
-    decisionTone = 'text-amber-700';
-    decisionSub = 'Potential Short forming — waiting for confirmation';
+function alertBarClasses(severity: StrategyAlertSeverity, decision: 'LONG' | 'SHORT' | 'WAIT'): {
+  bg: string;
+  text: string;
+  icon: string;
+  decisionColor: string;
+} {
+  if (severity === 'CONFIRMED') {
+    if (decision === 'SHORT') {
+      return {
+        bg: 'bg-rose-50/75',
+        text: 'text-rose-900',
+        icon: 'text-rose-700',
+        decisionColor: 'text-rose-700',
+      };
+    }
+    return {
+      bg: 'bg-emerald-50/75',
+      text: 'text-emerald-950',
+      icon: 'text-emerald-700',
+      decisionColor: 'text-emerald-700',
+    };
   }
-
-  let poolLabel: 'Confirmed' | 'Building' | 'Waiting' = 'Waiting';
-  let poolTone = 'text-slate-700';
-  let poolSub = 'Awaiting volume confirmation';
-
-  if (!pool.mainPool) {
-    poolLabel = 'Waiting';
-    poolTone = 'text-slate-600';
-    poolSub = 'Building baseline market activity';
-  } else if (pool.meets70PctThreshold) {
-    poolLabel = 'Confirmed';
-    poolTone = 'text-emerald-700';
-    poolSub = 'Volume confirmation met';
-  } else if (pool.healthStatus === 'BUILDING') {
-    poolLabel = 'Building';
-    poolTone = 'text-amber-700';
-    poolSub = 'Volume is still building';
+  if (severity === 'INVALIDATED') {
+    return {
+      bg: 'bg-rose-50/75',
+      text: 'text-rose-900',
+      icon: 'text-rose-700',
+      decisionColor: 'text-rose-700',
+    };
   }
-
-  let summaryText = `Market structure on ${tfLabel} is neutral or transitioning. WAIT for a clear signal — favor LONG when bullish confirmation and pool health align together, or SHORT when bearish confirmation and pool health align.`;
-
-  if (signalStatus === 'CONFIRMED' && setupDirection === 'LONG') {
-    summaryText = `Bullish structure and pool health are aligned on ${tfLabel}, favoring a LONG bias while buyers maintain control. Wait cleanly for pullbacks rather than chasing sharp spikes, and step aside if momentum weakens.`;
-  } else if (signalStatus === 'CONFIRMED' && setupDirection === 'SHORT') {
-    summaryText = `Bearish structure and pool health are aligned on ${tfLabel}, favoring a SHORT bias while sellers maintain control. Avoid chasing sharp drops, and step aside if momentum shifts back upward.`;
-  } else if (signalStatus === 'INVALIDATED') {
-    summaryText = `The prior setup on ${tfLabel} lost confirmation. Stay patient and WAIT until price action and pool health rebuild a clean LONG or SHORT direction.`;
-  } else if (setupDirection === 'LONG') {
-    summaryText = `A potential LONG setup is forming on ${tfLabel}, but confirmation is still incomplete. WAIT for a confirmed candle close alongside pool health confirmation before favoring LONG.`;
-  } else if (setupDirection === 'SHORT') {
-    summaryText = `A potential SHORT setup is forming on ${tfLabel}, but confirmation is still incomplete. WAIT for a confirmed candle close alongside pool health confirmation before favoring SHORT.`;
+  if (severity === 'TRAP') {
+    return {
+      bg: 'bg-amber-50/80',
+      text: 'text-amber-950',
+      icon: 'text-amber-700',
+      decisionColor: 'text-amber-700',
+    };
   }
-
   return {
-    decisionLabel,
-    decisionTone,
-    decisionSub,
-    poolLabel,
-    poolTone,
-    poolSub,
-    summaryText,
+    bg: 'bg-slate-50/85',
+    text: 'text-slate-800',
+    icon: 'text-slate-600',
+    decisionColor: 'text-amber-700',
   };
 }
 
 export function PublicDecisionCard({
   symbol,
   timeframe,
+  candles,
   analysis,
   volumePoolOverride,
   lastUpdatedAt,
+  activeRecord,
+  onReAnalyze,
+  onPauseTracking,
 }: PublicDecisionCardProps) {
   const baseAsset = symbol.replace(/(USDT|USD|BUSD|USDC)$/i, '') || symbol;
   const tfLabel = timeframe.toUpperCase();
@@ -110,71 +92,153 @@ export function PublicDecisionCard({
     return (
       <section
         aria-label="Public Final Decision"
-        className="slab-surface rounded-xl p-4 sm:p-5 space-y-2"
+        className="slab-surface rounded-xl p-4 space-y-1"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 text-xs font-display font-semibold text-slate-900">
           <Compass className="w-4 h-4 text-sky-600 shrink-0" />
-          <h2 className="text-xs sm:text-sm font-display font-semibold text-slate-900">
-            Final Decision
-          </h2>
+          <span>Final Decision · {baseAsset}/USDT · {tfLabel}</span>
         </div>
-        <p className="text-xs text-slate-500">
-          Checking {baseAsset}/USDT · {tfLabel} confirmation...
-        </p>
+        <p className="text-xs text-slate-500">Checking live confirmation...</p>
       </section>
     );
   }
 
   const pool = volumePoolOverride ?? analysis.volumePool;
-  const view = buildPublicDecision(tfLabel, analysis, pool);
+  const alertState = evaluateLiveStrategyAlert({
+    candles,
+    analysis,
+    volumePool: pool,
+    activeRecord,
+  });
+
+  if (!alertState) return null;
+
+  const tone = alertBarClasses(alertState.severity, alertState.publicDecisionLabel);
+
+  const isZeroBalanced = pool.mainPool && pool.absorptionPct === 0 && pool.healthStatus === 'NO_DATA';
+  const isSellersControl =
+    pool.mainPool && pool.absorptionPct === 0 && pool.healthLabel.startsWith('Sellers Lead');
+  const isBuyersControl =
+    pool.mainPool && pool.absorptionPct === 0 && pool.healthLabel.startsWith('Buyers Lead');
+
+  const poolLabel = !pool.mainPool
+    ? 'Waiting'
+    : pool.meets70PctThreshold
+    ? 'Confirmed'
+    : isZeroBalanced
+    ? 'Neutral'
+    : isSellersControl
+    ? 'Sellers Lead'
+    : isBuyersControl
+    ? 'Buyers Lead'
+    : pool.healthStatus === 'BUILDING'
+    ? 'Building'
+    : 'Waiting';
+
+  const poolTone = !pool.mainPool
+    ? 'text-slate-600'
+    : pool.meets70PctThreshold
+    ? 'text-emerald-700'
+    : isSellersControl
+    ? 'text-rose-700'
+    : isBuyersControl
+    ? 'text-emerald-700'
+    : pool.healthStatus === 'BUILDING'
+    ? 'text-amber-700'
+    : 'text-slate-700';
+
+  const poolSub = !pool.mainPool
+    ? 'Awaiting baseline activity'
+    : pool.meets70PctThreshold
+    ? 'Volume confirmation met'
+    : isZeroBalanced
+    ? 'Balanced pool — avoid pair or check higher timeframes'
+    : isSellersControl
+    ? 'Sellers lead wave — wait for buyers'
+    : isBuyersControl
+    ? 'Buyers lead wave — wait for sellers'
+    : pool.healthStatus === 'BUILDING'
+    ? 'Volume building toward confirmation'
+    : 'Awaiting volume confirmation';
 
   return (
     <section
       aria-label="Public Final Decision"
       className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-slate-200/80"
     >
-      <div className="px-4 sm:px-5 py-3 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+      {/* Header */}
+      <div className="px-4 sm:px-5 py-2.5 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <Compass className="w-4 h-4 text-sky-600 shrink-0" />
-          <h2 className="text-xs sm:text-sm font-display font-semibold text-slate-900 truncate">
+          <span className="text-xs sm:text-sm font-display font-semibold text-slate-900">
             Final Decision
-          </h2>
-        </div>
-
-        <div className="text-[11px] font-mono tabular-nums text-slate-500 flex items-center gap-2">
-          <span className="font-semibold text-slate-800">
+          </span>
+          <span className="text-[11px] font-mono text-slate-500">
             {baseAsset}/USDT · {tfLabel}
           </span>
           {lastUpdatedAt ? (
-            <span className="hidden sm:inline text-slate-400">
+            <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-slate-400">
               · {formatTimestampUTC(lastUpdatedAt)}
             </span>
           ) : null}
         </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {onReAnalyze && (
+            <button
+              type="button"
+              onClick={onReAnalyze}
+              className="tactile-key px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-700 hover:text-slate-950 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Re-Analyze</span>
+            </button>
+          )}
+          {onPauseTracking && (
+            <button
+              type="button"
+              onClick={onPauseTracking}
+              className="text-[11px] text-slate-500 hover:text-slate-900 whitespace-nowrap cursor-pointer"
+            >
+              Pause
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* Live Public Alert Strip */}
+      <div className={`px-4 sm:px-5 py-2 flex items-center gap-2 ${tone.bg}`}>
+        {alertState.severity === 'CONFIRMED' ? (
+          <CheckCircle2 className={`w-4 h-4 shrink-0 ${tone.icon}`} />
+        ) : alertState.severity === 'INVALIDATED' ? (
+          <ShieldAlert className={`w-4 h-4 shrink-0 ${tone.icon}`} />
+        ) : alertState.severity === 'TRAP' ? (
+          <AlertTriangle className={`w-4 h-4 shrink-0 ${tone.icon}`} />
+        ) : (
+          <Clock className={`w-4 h-4 shrink-0 ${tone.icon}`} />
+        )}
+        <span className={`text-xs font-semibold truncate ${tone.text}`}>
+          {alertState.publicHeadline}
+        </span>
+      </div>
+
+      {/* Clean 2-Column Decision Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200/80">
-        <div className="px-4 sm:px-5 py-3.5 space-y-1">
-          <div className="text-[11px] font-medium text-slate-500">Direction Decision</div>
-          <div className={`text-lg sm:text-xl font-display font-bold tracking-tight ${view.decisionTone}`}>
-            {view.decisionLabel}
+        <div className="px-4 sm:px-5 py-3 space-y-0.5">
+          <div className="text-[11px] font-medium text-slate-500">Direction</div>
+          <div className={`text-lg font-display font-bold tracking-tight ${tone.decisionColor}`}>
+            {alertState.publicDecisionLabel}
           </div>
-          <div className="text-xs text-slate-600">{view.decisionSub}</div>
+          <p className="text-xs text-slate-600 leading-snug">{alertState.publicBrief}</p>
         </div>
 
-        <div className="px-4 sm:px-5 py-3.5 space-y-1">
-          <div className="text-[11px] font-medium text-slate-500">Pool Health Confirmation</div>
-          <div className={`text-lg sm:text-xl font-display font-bold tracking-tight ${view.poolTone}`}>
-            {view.poolLabel}
+        <div className="px-4 sm:px-5 py-3 space-y-0.5">
+          <div className="text-[11px] font-medium text-slate-500">Pool Confirmation</div>
+          <div className={`text-lg font-display font-bold tracking-tight ${poolTone}`}>
+            {poolLabel}
           </div>
-          <div className="text-xs text-slate-600">{view.poolSub}</div>
+          <p className="text-xs text-slate-600 leading-snug">{poolSub}</p>
         </div>
-      </div>
-
-      <div className="px-4 sm:px-5 py-3.5 bg-slate-50/40">
-        <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
-          {view.summaryText}
-        </p>
       </div>
     </section>
   );
