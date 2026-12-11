@@ -6,13 +6,16 @@ import {
   ChevronDown,
   Eye,
   EyeOff,
+  KeyRound,
   Layers,
+  LogOut,
   MapPin,
   Maximize2,
   Menu,
   Minimize2,
   Percent,
   RefreshCw,
+  ShieldCheck,
   Split,
   TrendingUp,
   X,
@@ -47,9 +50,26 @@ import {
 } from './components/CoinSelectorSidebar';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { MarketSummaryBox } from './components/MarketSummaryBox';
+import { PublicDecisionCard } from './components/PublicDecisionCard';
+import { AdvanceAccessModal } from './components/AdvanceAccessModal';
+import { SecretAdminPanel } from './components/SecretAdminPanel';
 import { StrategyBookModal } from './components/StrategyBookModal';
 import { VolumePoolBoxes } from './components/VolumePoolBoxes';
+import {
+  AuthService,
+  type AuthSessionResponse,
+  type PublicAuthUser,
+} from './services/AuthService';
 import { formatPrice, formatTimestampUTC } from './utils/formatters';
+
+const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
+  mainChannel: false,
+  secondaryChannel: false,
+  fibonacci: false,
+  formingFibonacci: false,
+  markers: false,
+  volume: false,
+};
 
 export default function App() {
   // Market Symbols & Selector State
@@ -96,6 +116,96 @@ export default function App() {
   const [bookOpen, setBookOpen] = useState<boolean>(false);
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState<boolean>(false);
   const overlaysMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Public + Advance Auth & View Mode State (in-memory Bearer session only)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<PublicAuthUser | null>(null);
+  const [canSetupInitialCode, setCanSetupInitialCode] = useState<boolean>(false);
+  const [accessModalOpen, setAccessModalOpen] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<'PUBLIC' | 'ADVANCE'>('PUBLIC');
+
+  // Secret Admin Console State (8-tap trigger active ONLY when hardcoded admin is signed in)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminPanelOpen, setAdminPanelOpen] = useState<boolean>(false);
+  const brandTapCountRef = useRef<number>(0);
+  const brandTapTimerRef = useRef<number | null>(null);
+
+  const effectiveAdvanceMode = Boolean(authUser?.premiumActive && viewMode === 'ADVANCE');
+
+  useEffect(() => {
+    let active = true;
+    void AuthService.getSession()
+      .then((res) => {
+        if (!active) return;
+        setCanSetupInitialCode(res.canSetupInitialCode);
+        if (res.user) {
+          setAuthUser(res.user);
+          if (res.user.premiumActive) setViewMode('ADVANCE');
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (brandTapTimerRef.current !== null) {
+        window.clearTimeout(brandTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSessionUpdated = useCallback((res: AuthSessionResponse) => {
+    if (res.token) setAuthToken(res.token);
+    setAuthUser(res.user);
+    setCanSetupInitialCode(res.canSetupInitialCode);
+    if (res.user?.premiumActive) {
+      setViewMode('ADVANCE');
+    } else {
+      setViewMode('PUBLIC');
+    }
+    if (!res.user?.isAdmin) {
+      setAdminToken(null);
+      setAdminPanelOpen(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    setAuthToken(null);
+    setAuthUser(null);
+    setAdminToken(null);
+    setAdminPanelOpen(false);
+    brandTapCountRef.current = 0;
+    setViewMode('PUBLIC');
+    setOverlaysMenuOpen(false);
+  }, []);
+
+  const handleTwoFactorStatusChange = useCallback((enabled: boolean) => {
+    setAuthUser((prev) => {
+      if (!prev || prev.twoFactorEnabled === enabled) return prev;
+      return { ...prev, twoFactorEnabled: enabled };
+    });
+  }, []);
+
+  const handleBrandTap = useCallback(() => {
+    if (!authUser?.isAdmin) return;
+    brandTapCountRef.current += 1;
+    if (brandTapTimerRef.current !== null) {
+      window.clearTimeout(brandTapTimerRef.current);
+    }
+    if (brandTapCountRef.current >= 8) {
+      brandTapCountRef.current = 0;
+      brandTapTimerRef.current = null;
+      setAdminPanelOpen(true);
+      return;
+    }
+    brandTapTimerRef.current = window.setTimeout(() => {
+      brandTapCountRef.current = 0;
+      brandTapTimerRef.current = null;
+    }, 2500);
+  }, [authUser?.isAdmin]);
 
   useEffect(() => {
     if (!overlaysMenuOpen) return;
@@ -681,7 +791,10 @@ export default function App() {
           >
             <Menu className="w-5 h-5" />
           </button>
-          <span className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+          <span
+            onClick={handleBrandTap}
+            className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap shrink-0 select-none"
+          >
             BLACKMONEY
           </span>
         </div>
@@ -704,28 +817,108 @@ export default function App() {
           <span className="hidden xl:inline">{formatTimestampUTC(lastUpdateMs)}</span>
         </div>
 
-        {/* Zone 3: Primary Action */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="hidden sm:flex items-center recessed-well p-1 rounded-lg">
+        {/* Zone 3: Tier Controls & Primary Action */}
+        <div className="flex items-center gap-2 shrink-0">
+          {effectiveAdvanceMode && (
+            <div className="hidden md:flex items-center recessed-well p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => handleSwitchMode('LONG_TERM')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  mode === 'LONG_TERM'
+                    ? 'tactile-key text-slate-900 font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Long-Term
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchMode('SHORT_TERM')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  mode === 'SHORT_TERM'
+                    ? 'tactile-key text-slate-900 font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Short-Term
+              </button>
+            </div>
+          )}
+
+          {authUser?.premiumActive ? (
+            <div className="flex items-center gap-2">
+              <div className="flex items-center recessed-well p-1 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('PUBLIC');
+                    setOverlaysMenuOpen(false);
+                  }}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                    viewMode === 'PUBLIC'
+                      ? 'tactile-key text-slate-900 font-semibold'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Public
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('ADVANCE')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                    viewMode === 'ADVANCE'
+                      ? 'tactile-key text-sky-700 font-semibold'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Advance</span>
+                </button>
+              </div>
+              <span className="hidden lg:inline text-xs font-mono text-slate-500 whitespace-nowrap">
+                {authUser.username}
+              </span>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title="Sign out of Advance access"
+                aria-label="Sign out"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : authUser ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAccessModalOpen(true)}
+                className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-sky-700 hover:text-sky-900 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span>Activate Access</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title="Sign out"
+                aria-label="Sign out"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              onClick={() => handleSwitchMode('LONG_TERM')}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                mode === 'LONG_TERM' ? 'tactile-key text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-900'
-              }`}
+              onClick={() => setAccessModalOpen(true)}
+              className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              Long-Term
+              <KeyRound className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+              <span>Advance Access</span>
             </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchMode('SHORT_TERM')}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                mode === 'SHORT_TERM' ? 'tactile-key text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              Short-Term
-            </button>
-          </div>
+          )}
 
           <a
             href="https://whatsapp.com/channel/0029VbCM726LY6dEXt2MnC1F"
@@ -749,7 +942,7 @@ export default function App() {
           selectedSymbol={selectedSymbol}
           favorites={favorites}
           recentSymbols={recentSymbols}
-          backgroundSummaries={backgroundSummaries}
+          backgroundSummaries={effectiveAdvanceMode ? backgroundSummaries : {}}
           onSelectSymbol={handleSelectSymbol}
           onResolveAndSelectSymbol={handleResolveAndSelectSymbol}
           onToggleFavorite={handleToggleFavorite}
@@ -839,88 +1032,90 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Overlays */}
+                {/* Overlays (Advance Mode only) & Full Chart */}
                 <div className="flex items-center gap-1.5 text-[11px]">
-                  <div className="relative" ref={overlaysMenuRef}>
-                    <button
-                      type="button"
-                      onClick={() => setOverlaysMenuOpen((v) => !v)}
-                      aria-expanded={overlaysMenuOpen}
-                      title="Show or hide chart overlays"
-                      className={`px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                        overlaysMenuOpen
-                          ? 'tactile-key text-sky-700 border border-sky-500/40 bg-sky-50/70'
-                          : 'tactile-key text-slate-700 hover:text-slate-950'
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5 text-sky-600" />
-                      <span>Overlays</span>
-                      <span className="font-mono text-[10px] text-slate-500">
-                        {Object.values(overlays).filter(Boolean).length}/{Object.keys(overlays).length}
-                      </span>
-                      <ChevronDown
-                        className={`w-3 h-3 text-slate-400 transition-transform ${
-                          overlaysMenuOpen ? 'rotate-180' : ''
+                  {effectiveAdvanceMode && (
+                    <div className="relative" ref={overlaysMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setOverlaysMenuOpen((v) => !v)}
+                        aria-expanded={overlaysMenuOpen}
+                        title="Show or hide chart overlays"
+                        className={`px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                          overlaysMenuOpen
+                            ? 'tactile-key text-sky-700 border border-sky-500/40 bg-sky-50/70'
+                            : 'tactile-key text-slate-700 hover:text-slate-950'
                         }`}
-                      />
-                    </button>
+                      >
+                        <Layers className="w-3.5 h-3.5 text-sky-600" />
+                        <span>Overlays</span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {Object.values(overlays).filter(Boolean).length}/{Object.keys(overlays).length}
+                        </span>
+                        <ChevronDown
+                          className={`w-3 h-3 text-slate-400 transition-transform ${
+                            overlaysMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
 
-                    {overlaysMenuOpen && (
-                      <div className="absolute left-0 xl:left-auto xl:right-0 top-full mt-2 w-52 slab-raised rounded-xl p-1.5 z-40">
-                        <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-slate-200/70">
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                            Chart Overlays
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setOverlaysMenuOpen(false)}
-                            className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
-                            title="Hide menu"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                      {overlaysMenuOpen && (
+                        <div className="absolute left-0 xl:left-auto xl:right-0 top-full mt-2 w-52 slab-raised rounded-xl p-1.5 z-40">
+                          <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-slate-200/70">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                              Chart Overlays
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setOverlaysMenuOpen(false)}
+                              className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                              title="Hide menu"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
 
-                        <div className="flex flex-col gap-0.5">
-                          {(
-                            [
-                              ['mainChannel', 'Main', TrendingUp, 'text-amber-600', 'Keep Main Channel (Peak to Bottom) highlighted'],
-                              ['secondaryChannel', 'Forming', Activity, 'text-emerald-600', 'Show Forming / Counter Channel'],
-                              ['fibonacci', 'Main Fib', Percent, 'text-sky-600', 'Show Main Fibonacci Levels & 23.61% Zone'],
-                              ['formingFibonacci', 'Form Fib', Split, 'text-cyan-600', 'Double Fib: Show Forming Channel Fibonacci levels'],
-                              ['markers', 'Marks', MapPin, 'text-sky-600', 'Show Touch, Wick & XXX Markers'],
-                              ['volume', 'Vol', BarChart2, 'text-emerald-600', 'Show Volume Bars'],
-                            ] as Array<[keyof OverlayVisibility, string, typeof TrendingUp, string, string]>
-                          ).map(([key, label, Icon, iconColor, tooltip]) => {
-                            const active = overlays[key];
-                            return (
-                              <button
-                                key={key}
-                                type="button"
-                                onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
-                                title={tooltip}
-                                className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
-                                  active
-                                    ? 'bg-slate-100/90 text-slate-900 hover:bg-slate-100'
-                                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? iconColor : 'text-slate-400'}`} />
-                                  <span className="truncate font-medium">{label}</span>
-                                </span>
-                                {active ? (
-                                  <Eye className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                                ) : (
-                                  <EyeOff className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                                )}
-                              </button>
-                            );
-                          })}
+                          <div className="flex flex-col gap-0.5">
+                            {(
+                              [
+                                ['mainChannel', 'Main', TrendingUp, 'text-amber-600', 'Keep Main Channel (Peak to Bottom) highlighted'],
+                                ['secondaryChannel', 'Forming', Activity, 'text-emerald-600', 'Show Forming / Counter Channel'],
+                                ['fibonacci', 'Main Fib', Percent, 'text-sky-600', 'Show Main Fibonacci Levels & 23.61% Zone'],
+                                ['formingFibonacci', 'Form Fib', Split, 'text-cyan-600', 'Double Fib: Show Forming Channel Fibonacci levels'],
+                                ['markers', 'Marks', MapPin, 'text-sky-600', 'Show Touch, Wick & XXX Markers'],
+                                ['volume', 'Vol', BarChart2, 'text-emerald-600', 'Show Volume Bars'],
+                              ] as Array<[keyof OverlayVisibility, string, typeof TrendingUp, string, string]>
+                            ).map(([key, label, Icon, iconColor, tooltip]) => {
+                              const active = overlays[key];
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
+                                  title={tooltip}
+                                  className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                                    active
+                                      ? 'bg-slate-100/90 text-slate-900 hover:bg-slate-100'
+                                      : 'text-slate-400 hover:text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? iconColor : 'text-slate-400'}`} />
+                                    <span className="truncate font-medium">{label}</span>
+                                  </span>
+                                  {active ? (
+                                    <Eye className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                  ) : (
+                                    <EyeOff className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -986,17 +1181,18 @@ export default function App() {
                     timeframe={timeframe}
                     candles={candles}
                     analysis={singleAnalysis}
-                    overlays={overlays}
+                    overlays={effectiveAdvanceMode ? overlays : CLEAN_PUBLIC_OVERLAYS}
                     manualChannel={null}
                     testingMode={false}
                     onLoadMoreHistory={() => void handleLoadMoreHistory()}
                     isLoadingHistory={isLoadingHistory}
                     isFullScreen={isFullChart}
+                    cleanMode={!effectiveAdvanceMode}
                   />
                 )}
               </main>
 
-              {!isFullChart && (
+              {!isFullChart && effectiveAdvanceMode && (
                 <AnalysisPanel
                   symbol={selectedSymbol}
                   analysis={singleAnalysis}
@@ -1013,7 +1209,7 @@ export default function App() {
             </div>
           </div>
 
-          {!isFullChart && displayedVolumePool && (
+          {!isFullChart && effectiveAdvanceMode && displayedVolumePool && (
             <VolumePoolBoxes
               symbol={selectedSymbol}
               volumePool={displayedVolumePool}
@@ -1028,16 +1224,25 @@ export default function App() {
             />
           )}
 
-          {!isFullChart && (
-            <MarketSummaryBox
-              symbol={selectedSymbol}
-              timeframe={timeframe}
-              currentPrice={displayPrice}
-              analysis={singleAnalysis}
-              volumePoolOverride={displayedVolumePool}
-              lastUpdatedAt={lastUpdateMs}
-            />
-          )}
+          {!isFullChart &&
+            (effectiveAdvanceMode ? (
+              <MarketSummaryBox
+                symbol={selectedSymbol}
+                timeframe={timeframe}
+                currentPrice={displayPrice}
+                analysis={singleAnalysis}
+                volumePoolOverride={displayedVolumePool}
+                lastUpdatedAt={lastUpdateMs}
+              />
+            ) : (
+              <PublicDecisionCard
+                symbol={selectedSymbol}
+                timeframe={timeframe}
+                analysis={singleAnalysis}
+                volumePoolOverride={displayedVolumePool}
+                lastUpdatedAt={lastUpdateMs}
+              />
+            ))}
         </div>
       </div>
 
@@ -1048,6 +1253,24 @@ export default function App() {
       </footer>
     </div>
     <StrategyBookModal open={bookOpen} onClose={() => setBookOpen(false)} />
+    <AdvanceAccessModal
+      open={accessModalOpen}
+      onClose={() => setAccessModalOpen(false)}
+      user={authUser}
+      token={authToken}
+      canSetupInitialCode={canSetupInitialCode}
+      onSessionUpdated={handleSessionUpdated}
+      onSignOut={handleSignOut}
+    />
+    <SecretAdminPanel
+      open={adminPanelOpen}
+      onClose={() => setAdminPanelOpen(false)}
+      user={authUser}
+      token={authToken}
+      adminToken={adminToken}
+      onAdminTokenChange={setAdminToken}
+      onTwoFactorStatusChange={handleTwoFactorStatusChange}
+    />
     </>
   );
 }

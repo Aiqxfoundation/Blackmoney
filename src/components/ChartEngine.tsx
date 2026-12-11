@@ -52,6 +52,7 @@ interface ChartEngineProps {
   onLoadMoreHistory: () => void;
   isLoadingHistory: boolean;
   isFullScreen?: boolean;
+  cleanMode?: boolean;
 }
 
 function buildChannelLinePoints(
@@ -137,6 +138,7 @@ export function ChartEngine({
   onLoadMoreHistory,
   isLoadingHistory,
   isFullScreen = false,
+  cleanMode = false,
 }: ChartEngineProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -177,12 +179,14 @@ export function ChartEngine({
 
   const goldenTimes = useMemo(
     () =>
-      VolumePoolEngine.getGoldenCandleTimes(
-        candles,
-        analysis?.volumePool ?? null,
-        analysis?.minorChannel ?? null
-      ),
-    [candles, analysis]
+      cleanMode
+        ? new Set<number>()
+        : VolumePoolEngine.getGoldenCandleTimes(
+            candles,
+            analysis?.volumePool ?? null,
+            analysis?.minorChannel ?? null
+          ),
+    [candles, analysis, cleanMode]
   );
 
   const goldenKey = useMemo(() => {
@@ -324,6 +328,14 @@ export function ChartEngine({
       secondsVisible: timeframe === '1m',
     });
   }, [timeframe]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.priceScale('right').applyOptions({
+      scaleMargins: { top: 0.1, bottom: overlays.volume ? 0.22 : 0.08 },
+    });
+  }, [overlays.volume]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -490,6 +502,7 @@ export function ChartEngine({
       overlays.fibonacci ? 1 : 0,
       overlays.formingFibonacci ? 1 : 0,
       overlays.markers ? 1 : 0,
+      cleanMode ? 1 : 0,
       testingMode ? 1 : 0,
       manualSig,
     ].join('|');
@@ -532,13 +545,13 @@ export function ChartEngine({
     }
 
     highlightPrimitiveRef.current?.setData({
-      mainChannel: analysis?.mainChannel ?? null,
-      showMainHighlight: overlays.mainChannel,
-      fibonacci: analysis?.fibonacci ?? null,
-      showFibZone: overlays.fibonacci,
-      formingChannel: analysis?.secondaryChannel ?? null,
-      formingFibonacci: analysis?.formingFibonacci ?? null,
-      showFormingFib: overlays.formingFibonacci,
+      mainChannel: cleanMode ? null : analysis?.mainChannel ?? null,
+      showMainHighlight: !cleanMode && overlays.mainChannel,
+      fibonacci: cleanMode ? null : analysis?.fibonacci ?? null,
+      showFibZone: !cleanMode && overlays.fibonacci,
+      formingChannel: cleanMode ? null : analysis?.secondaryChannel ?? null,
+      formingFibonacci: cleanMode ? null : analysis?.formingFibonacci ?? null,
+      showFormingFib: !cleanMode && overlays.formingFibonacci,
       candlesCount: candles.length,
       lastCandleTime: candles[candles.length - 1]?.time ?? null,
     });
@@ -602,7 +615,7 @@ export function ChartEngine({
       }
     };
 
-    if (analysis) {
+    if (!cleanMode && analysis) {
       if (overlays.mainChannel && analysis.mainChannel) {
         const mainColor = channelColorFor(analysis.mainChannel.direction, 1);
         const innerColor = channelColorFor(analysis.mainChannel.direction, 0.55);
@@ -741,7 +754,7 @@ export function ChartEngine({
       );
     }
 
-    if (overlays.markers && analysis) {
+    if (!cleanMode && overlays.markers && analysis) {
       const rawMarkers: SeriesMarker<Time>[] = [];
       const milestoneSlots = new Set<string>();
       const vp = analysis.volumePool;
@@ -899,7 +912,7 @@ export function ChartEngine({
     } else {
       markersPlugin.setMarkers([]);
     }
-  }, [candles, analysis, overlays, manualChannel, testingMode]);
+  }, [candles, analysis, overlays, manualChannel, testingMode, cleanMode]);
 
   return (
     <div

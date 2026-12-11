@@ -1,0 +1,1144 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Express, NextFunction, Request, Response } from 'express';
+
+const HARDCODED_ADMIN_USERNAME_LOWER = 'bilawal';
+const HARDCODED_ADMIN_PHONE = '+923166695606';
+const HARDCODED_ADMIN_DIGITS = '923166695606';
+
+export interface PublicAuthUser {
+  id: string;
+  username: string;
+  phoneMasked: string;
+  premiumActive: boolean;
+  isAdmin: boolean;
+  twoFactorEnabled?: boolean;
+}
+
+interface StoredUser {
+  id: string;
+  username: string;
+  usernameLower: string;
+  phoneNormalized: string;
+  passwordHash: string;
+  premiumActive: boolean;
+  isAdmin?: boolean;
+  createdAt: number;
+  activatedAt: number | null;
+}
+
+export type AccessCodeStatus = 'UNUSED' | 'REDEEMED' | 'REVOKED';
+
+interface StoredAccessCode {
+  id: string;
+  codeHash: string;
+  maskedCode: string;
+  note: string;
+  status: AccessCodeStatus;
+  createdAt: number;
+  redeemedByUserId: string | null;
+  redeemedByUsername: string | null;
+  redeemedByPhone: string | null;
+  redeemedAt: number | null;
+  revokedAt: number | null;
+}
+
+interface AdminTwoFactorState {
+  enabled: boolean;
+  secretBase32: string | null;
+  pendingSecretBase32: string | null;
+  verifiedAt: number | null;
+  recoveryCodesHashes: string[];
+}
+
+interface AuthStoreData {
+  users: StoredUser[];
+  accessCodeHash: string | null;
+  accessCodes: StoredAccessCode[];
+  adminTwoFactor: AdminTwoFactorState;
+}
+
+interface SessionPayload {
+  uid: string;
+  exp: number;
+  scope?: 'USER' | 'ADMIN_2FA';
+}
+
+interface AuthenticatedRequest extends Request {
+  authUser?: StoredUser;
+}
+
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ADMIN_2FA_TTL_MS = 2 * 60 * 60 * 1000;
+const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,24}$/;
+const SIX_DIGIT_REGEX = /^\d{6}$/;
+const PHONE_REGEX = /^\+?[0-9]{7,15}$/;
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+// In-memory rate limiter & TOTP replay guard
+const authAttempts = new Map<string, { count: number; resetAt: number }>();
+const usedTotpSteps = new Map<string, number>();
+
+function checkAuthRateLimit(req: Request, res: Response, maxAttempts = 25): boolean {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const existing = authAttempts.get(ip);
+  if (!existing || now > existing.resetAt) {
+    if (authAttempts.size > 500) authAttempts.clear();
+    authAttempts.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    return true;
+  }
+  if (existing.count >= maxAttempts) {
+    res.status(429).json({
+      error: 'Too many authentication attempts. Please wait a few minutes and try again.',
+    });
+    return false;
+  }
+  existing.count += 1;
+  return true;
+}
+
+function normalizePhone(raw: string): string {
+  let cleaned = raw.replace(/[\s().-]/g, '').trim();
+  if (cleaned.startsWith('00')) {
+    cleaned = `+${cleaned.slice(2)}`;
+  }
+  if (/^03\d{9}$/.test(cleaned)) {
+    cleaned = `+92${cleaned.slice(1)}`;
+  } else if (/^92\d{10}$/.test(cleaned)) {
+    cleaned = `+${cleaned}`;
+  }
+  return cleaned;
+}
+
+function phoneCanonicalDigits(rawOrNormalized: string): string {
+  return normalizePhone(rawOrNormalized).replace(/\D/g, '');
+}
+
+function isHardcodedAdminIdentity(username: string, phone: string): boolean {
+  return (
+    username.trim().toLowerCase() === HARDCODED_ADMIN_USERNAME_LOWER &&
+    phoneCanonicalDigits(phone) === HARDCODED_ADMIN_DIGITS
+  );
+}
+
+function maskPhone(normalizedPhone: string): string {
+  const digits = normalizedPhone.replace(/\D/g, '');
+  const tail = digits.slice(-4);
+  return tail ? `•••• ${tail}` : '••••';
+}
+
+function hashSecret(secret: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifySecretHash(secret: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  const actualBuf = crypto.scryptSync(secret, salt, 64);
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function timingSafeTextEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function signToken(uid: string, ttlMs: number, scope: 'USER' | 'ADMIN_2FA'): string {
+  const payload: SessionPayload = { uid, exp: Date.now() + ttlMs, scope };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyToken(token: string, expectedScope: 'USER' | 'ADMIN_2FA'): SessionPayload | null {
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const encoded = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
+    if (!parsed || typeof parsed.uid !== 'string' || typeof parsed.exp !== 'number') return null;
+    if (Date.now() > parsed.exp) return null;
+    const scope = parsed.scope ?? 'USER';
+    if (scope !== expectedScope) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function generateReadableAccessCode(): { plaintext: string; masked: string } {
+  const bytes = crypto.randomBytes(8);
+  let chars = '';
+  for (const b of bytes) {
+    chars += CODE_ALPHABET[b % CODE_ALPHABET.length];
+  }
+  const part1 = chars.slice(0, 4);
+  const part2 = chars.slice(4, 8);
+  return {
+    plaintext: `BM-${part1}-${part2}`,
+    masked: `BM-${part1}-••••`,
+  };
+}
+
+function normalizeAccessCodeInput(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function generateBase32Secret(byteLen = 20): string {
+  const bytes = crypto.randomBytes(byteLen);
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const b of bytes) {
+    value = (value << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return out;
+}
+
+function decodeBase32(base32: string): Buffer {
+  const cleaned = base32.toUpperCase().replace(/[\s=-]/g, '');
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of cleaned) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function computeTotpAtStep(secretBase32: string, step: number): string {
+  const key = decodeBase32(secretBase32);
+  const counterBuf = Buffer.alloc(8);
+  counterBuf.writeBigUInt64BE(BigInt(step));
+  const hmac = crypto.createHmac('sha1', key).update(counterBuf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+function verifyTotpCode(
+  userId: string,
+  secretBase32: string,
+  rawCode: string,
+  enforceReplayGuard = true
+): boolean {
+  const code = rawCode.replace(/\s+/g, '');
+  if (!SIX_DIGIT_REGEX.test(code)) return false;
+
+  const currentStep = Math.floor(Date.now() / 1000 / 30);
+  for (const delta of [-1, 0, 1]) {
+    const step = currentStep + delta;
+    if (step < 0) continue;
+    const expected = computeTotpAtStep(secretBase32, step);
+    const a = Buffer.from(code, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      if (enforceReplayGuard) {
+        const prevStep = usedTotpSteps.get(userId);
+        if (prevStep !== undefined && step <= prevStep) {
+          return false;
+        }
+        usedTotpSteps.set(userId, step);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildOtpAuthUri(secretBase32: string, accountLabel: string): string {
+  const issuer = 'BLACKMONEY';
+  const label = `${issuer}:${accountLabel}`;
+  const params = new URLSearchParams({
+    secret: secretBase32,
+    issuer,
+    algorithm: 'SHA1',
+    digits: '6',
+    period: '30',
+  });
+  return `otpauth://totp/${encodeURIComponent(label)}?${params.toString()}`;
+}
+
+function generateRecoveryCodes(count = 6): { plaintext: string[]; hashes: string[] } {
+  const plaintext: string[] = [];
+  const hashes: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const bytes = crypto.randomBytes(8);
+    let chars = '';
+    for (const b of bytes) {
+      chars += CODE_ALPHABET[b % CODE_ALPHABET.length];
+    }
+    const code = `BM-${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+    plaintext.push(code);
+    hashes.push(hashSecret(code));
+  }
+  return { plaintext, hashes };
+}
+
+function toPublicUser(u: StoredUser, twoFactorEnabled = false): PublicAuthUser {
+  const admin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
+  return {
+    id: u.id,
+    username: u.username,
+    phoneMasked: maskPhone(u.phoneNormalized),
+    premiumActive: admin ? true : u.premiumActive,
+    isAdmin: admin,
+    ...(admin ? { twoFactorEnabled } : {}),
+  };
+}
+
+export function registerAuthRoutes(app: Express, rootDir: string): void {
+  const dataDir = path.resolve(rootDir, '.data');
+  const storePath = path.resolve(dataDir, 'auth-store.json');
+
+  function defaultTwoFactor(): AdminTwoFactorState {
+    return {
+      enabled: false,
+      secretBase32: null,
+      pendingSecretBase32: null,
+      verifiedAt: null,
+      recoveryCodesHashes: [],
+    };
+  }
+
+  function writeStore(data: AuthStoreData): void {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const tmpPath = `${storePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, storePath);
+  }
+
+  function readStore(): AuthStoreData {
+    try {
+      if (!fs.existsSync(storePath)) {
+        return {
+          users: [],
+          accessCodeHash: null,
+          accessCodes: [],
+          adminTwoFactor: defaultTwoFactor(),
+        };
+      }
+      const raw = fs.readFileSync(storePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<AuthStoreData>;
+      const users = Array.isArray(parsed.users) ? parsed.users : [];
+      const accessCodes = Array.isArray(parsed.accessCodes) ? parsed.accessCodes : [];
+      const tf = parsed.adminTwoFactor;
+      const adminTwoFactor: AdminTwoFactorState = {
+        enabled: Boolean(tf?.enabled && typeof tf?.secretBase32 === 'string' && tf.secretBase32),
+        secretBase32: typeof tf?.secretBase32 === 'string' ? tf.secretBase32 : null,
+        pendingSecretBase32:
+          typeof tf?.pendingSecretBase32 === 'string' ? tf.pendingSecretBase32 : null,
+        verifiedAt: typeof tf?.verifiedAt === 'number' ? tf.verifiedAt : null,
+        recoveryCodesHashes: Array.isArray(tf?.recoveryCodesHashes)
+          ? tf.recoveryCodesHashes.filter((x): x is string => typeof x === 'string')
+          : [],
+      };
+
+      let mutated = false;
+      const normalizedUsers = users.map((u) => {
+        const shouldBeAdmin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
+        const nextIsAdmin = shouldBeAdmin;
+        const nextPremium = shouldBeAdmin ? true : Boolean(u.premiumActive);
+        const nextActivatedAt = shouldBeAdmin ? u.activatedAt ?? Date.now() : u.activatedAt ?? null;
+        if (
+          u.isAdmin !== nextIsAdmin ||
+          u.premiumActive !== nextPremium ||
+          u.activatedAt !== nextActivatedAt
+        ) {
+          mutated = true;
+          return {
+            ...u,
+            isAdmin: nextIsAdmin,
+            premiumActive: nextPremium,
+            activatedAt: nextActivatedAt,
+          };
+        }
+        return u;
+      });
+
+      const store: AuthStoreData = {
+        users: normalizedUsers,
+        accessCodeHash: typeof parsed.accessCodeHash === 'string' ? parsed.accessCodeHash : null,
+        accessCodes,
+        adminTwoFactor,
+      };
+
+      if (mutated) {
+        writeStore(store);
+      }
+
+      return store;
+    } catch {
+      return {
+        users: [],
+        accessCodeHash: null,
+        accessCodes: [],
+        adminTwoFactor: defaultTwoFactor(),
+      };
+    }
+  }
+
+  function getEnvAccessCode(): string {
+    return (process.env.ADVANCE_ACCESS_CODE || '').trim();
+  }
+
+  function getAccessCodeStatus(store: AuthStoreData) {
+    const envCode = getEnvAccessCode();
+    const hasUnusedGenerated = store.accessCodes.some((c) => c.status === 'UNUSED');
+    const hasConfigured =
+      envCode.length > 0 || Boolean(store.accessCodeHash) || hasUnusedGenerated;
+    return {
+      accessCodeConfigured: hasConfigured,
+      canSetupInitialCode: false,
+    };
+  }
+
+  function extractBearerUser(req: Request, store: AuthStoreData): StoredUser | null {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.slice(7).trim();
+    if (!token) return null;
+    const payload = verifyToken(token, 'USER');
+    if (!payload) return null;
+    return store.users.find((u) => u.id === payload.uid) ?? null;
+  }
+
+  function extractValidAdminToken(req: Request, uid: string): boolean {
+    const rawHeader = req.headers['x-admin-token'];
+    const token = typeof rawHeader === 'string' ? rawHeader.trim() : '';
+    if (!token) return false;
+    const payload = verifyToken(token, 'ADMIN_2FA');
+    return Boolean(payload && payload.uid === uid);
+  }
+
+  function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    const store = readStore();
+    const user = extractBearerUser(req, store);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required. Please sign in first.' });
+      return;
+    }
+    req.authUser = user;
+    next();
+  }
+
+  function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    const store = readStore();
+    const user = extractBearerUser(req, store);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (!isHardcodedAdminIdentity(user.username, user.phoneNormalized)) {
+      res.status(403).json({ error: 'Restricted strictly to Bilawal (+923166695606).' });
+      return;
+    }
+    req.authUser = user;
+    next();
+  }
+
+  function requireAdmin2FA(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    const user = req.authUser;
+    if (!user || !isHardcodedAdminIdentity(user.username, user.phoneNormalized)) {
+      res.status(403).json({ error: 'Restricted strictly to Bilawal (+923166695606).' });
+      return;
+    }
+    const store = readStore();
+    if (!store.adminTwoFactor.enabled || !store.adminTwoFactor.secretBase32) {
+      res.status(403).json({ error: 'Admin 2FA setup is required before accessing the console.' });
+      return;
+    }
+    if (!extractValidAdminToken(req, user.id)) {
+      res.status(401).json({ error: 'Admin 2FA verification required or expired.' });
+      return;
+    }
+    next();
+  }
+
+  readStore();
+
+  app.get('/api/auth/session', (req, res) => {
+    const store = readStore();
+    const user = extractBearerUser(req, store);
+    res.json({
+      user: user ? toPublicUser(user, store.adminTwoFactor.enabled) : null,
+      ...getAccessCodeStatus(store),
+    });
+  });
+
+  app.post('/api/auth/signup', (req, res) => {
+    if (!checkAuthRateLimit(req, res)) return;
+    const body = req.body as {
+      username?: unknown;
+      phone?: unknown;
+      password?: unknown;
+    };
+
+    const username = typeof body?.username === 'string' ? body.username.trim() : '';
+    const phoneRaw = typeof body?.phone === 'string' ? body.phone : '';
+    const phoneNormalized = normalizePhone(phoneRaw);
+    const password = typeof body?.password === 'string' ? body.password.trim() : '';
+
+    if (!USERNAME_REGEX.test(username)) {
+      res.status(400).json({
+        error: 'Username must be 3–24 characters using letters, numbers, dots, hyphens, or underscores.',
+      });
+      return;
+    }
+    if (!PHONE_REGEX.test(phoneNormalized)) {
+      res.status(400).json({
+        error: 'Enter a valid phone number (7–15 digits, optional + prefix).',
+      });
+      return;
+    }
+    if (!SIX_DIGIT_REGEX.test(password)) {
+      res.status(400).json({
+        error: 'Password must be exactly 6 numeric digits.',
+      });
+      return;
+    }
+
+    const store = readStore();
+    const usernameLower = username.toLowerCase();
+    const incomingDigits = phoneCanonicalDigits(phoneNormalized);
+
+    const usernameExists = store.users.some((u) => u.usernameLower === usernameLower);
+    const phoneExists = store.users.some(
+      (u) => phoneCanonicalDigits(u.phoneNormalized) === incomingDigits
+    );
+
+    if (usernameExists && phoneExists) {
+      res.status(409).json({
+        error: 'An account with this username and phone number already exists. Please sign in instead.',
+        field: 'both',
+      });
+      return;
+    }
+    if (usernameExists) {
+      res.status(409).json({
+        error: 'This username already exists. Please choose another username or sign in.',
+        field: 'username',
+      });
+      return;
+    }
+    if (phoneExists) {
+      res.status(409).json({
+        error: 'This phone number is already registered. Duplicate accounts with the same number are not allowed.',
+        field: 'phone',
+      });
+      return;
+    }
+
+    // Reserve hardcoded admin identity pair strictly for Bilawal +923166695606
+    if (
+      (incomingDigits === HARDCODED_ADMIN_DIGITS && usernameLower !== HARDCODED_ADMIN_USERNAME_LOWER) ||
+      (usernameLower === HARDCODED_ADMIN_USERNAME_LOWER && incomingDigits !== HARDCODED_ADMIN_DIGITS)
+    ) {
+      res.status(403).json({
+        error: 'This username or phone number is reserved for the primary administrator.',
+      });
+      return;
+    }
+
+    const isAdmin = isHardcodedAdminIdentity(username, phoneNormalized);
+    const now = Date.now();
+
+    const newUser: StoredUser = {
+      id: crypto.randomUUID(),
+      username,
+      usernameLower,
+      phoneNormalized,
+      passwordHash: hashSecret(password),
+      premiumActive: isAdmin,
+      isAdmin,
+      createdAt: now,
+      activatedAt: isAdmin ? now : null,
+    };
+
+    store.users.push(newUser);
+    writeStore(store);
+
+    const token = signToken(newUser.id, SESSION_TTL_MS, 'USER');
+    res.status(201).json({
+      token,
+      user: toPublicUser(newUser, store.adminTwoFactor.enabled),
+      ...getAccessCodeStatus(store),
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    if (!checkAuthRateLimit(req, res)) return;
+    const body = req.body as {
+      identifier?: unknown;
+      password?: unknown;
+    };
+
+    const identifierRaw = typeof body?.identifier === 'string' ? body.identifier.trim() : '';
+    const password = typeof body?.password === 'string' ? body.password.trim() : '';
+
+    if (!identifierRaw) {
+      res.status(400).json({ error: 'Enter your username or phone number.' });
+      return;
+    }
+    if (!SIX_DIGIT_REGEX.test(password)) {
+      res.status(400).json({ error: 'Enter your 6-digit password.' });
+      return;
+    }
+
+    const store = readStore();
+    const idLower = identifierRaw.toLowerCase();
+    const idDigits = phoneCanonicalDigits(identifierRaw);
+
+    const user = store.users.find(
+      (u) =>
+        u.usernameLower === idLower ||
+        (idDigits.length >= 7 && phoneCanonicalDigits(u.phoneNormalized) === idDigits)
+    );
+
+    if (!user || !verifySecretHash(password, user.passwordHash)) {
+      res.status(401).json({ error: 'Invalid username/phone or 6-digit password.' });
+      return;
+    }
+
+    const token = signToken(user.id, SESSION_TTL_MS, 'USER');
+    res.json({
+      token,
+      user: toPublicUser(user, store.adminTwoFactor.enabled),
+      ...getAccessCodeStatus(store),
+    });
+  });
+
+  app.post('/api/auth/activate', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res)) return;
+    const authUser = req.authUser;
+    if (!authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+
+    const body = req.body as { accessCode?: unknown };
+    const rawCode = typeof body?.accessCode === 'string' ? body.accessCode.trim() : '';
+    const normalizedCode = normalizeAccessCodeInput(rawCode);
+
+    if (rawCode.length < 4 || rawCode.length > 64) {
+      res.status(400).json({ error: 'Access Code must be between 4 and 64 characters.' });
+      return;
+    }
+
+    const store = readStore();
+    const userIndex = store.users.findIndex((u) => u.id === authUser.id);
+    if (userIndex === -1) {
+      res.status(401).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    if (store.users[userIndex].premiumActive) {
+      const token = signToken(authUser.id, SESSION_TTL_MS, 'USER');
+      res.json({
+        token,
+        user: toPublicUser(store.users[userIndex], store.adminTwoFactor.enabled),
+        ...getAccessCodeStatus(store),
+      });
+      return;
+    }
+
+    const now = Date.now();
+    // 1. Check single-use generated Access Codes
+    const matchedCodeIndex = store.accessCodes.findIndex(
+      (c) =>
+        c.status === 'UNUSED' &&
+        (verifySecretHash(normalizedCode, c.codeHash) || verifySecretHash(rawCode, c.codeHash))
+    );
+
+    if (matchedCodeIndex !== -1) {
+      const targetUser = store.users[userIndex];
+      store.accessCodes[matchedCodeIndex] = {
+        ...store.accessCodes[matchedCodeIndex],
+        status: 'REDEEMED',
+        redeemedByUserId: targetUser.id,
+        redeemedByUsername: targetUser.username,
+        redeemedByPhone: targetUser.phoneNormalized,
+        redeemedAt: now,
+      };
+      store.users[userIndex] = {
+        ...targetUser,
+        premiumActive: true,
+        activatedAt: targetUser.activatedAt ?? now,
+      };
+      writeStore(store);
+
+      const token = signToken(targetUser.id, SESSION_TTL_MS, 'USER');
+      res.json({
+        token,
+        user: toPublicUser(store.users[userIndex], store.adminTwoFactor.enabled),
+        ...getAccessCodeStatus(store),
+      });
+      return;
+    }
+
+    // Give accurate error if the submitted code was already redeemed or revoked
+    const usedOrRevoked = store.accessCodes.find(
+      (c) =>
+        c.status !== 'UNUSED' &&
+        (verifySecretHash(normalizedCode, c.codeHash) || verifySecretHash(rawCode, c.codeHash))
+    );
+    if (usedOrRevoked) {
+      res.status(usedOrRevoked.status === 'REDEEMED' ? 409 : 403).json({
+        error:
+          usedOrRevoked.status === 'REDEEMED'
+            ? 'This Access Code has already been used by another member.'
+            : 'This Access Code has been revoked by the administrator.',
+      });
+      return;
+    }
+
+    // 2. Optional environment fallback if ADVANCE_ACCESS_CODE secret is explicitly set
+    const envCode = getEnvAccessCode();
+    if (envCode.length > 0 && timingSafeTextEqual(rawCode, envCode)) {
+      store.users[userIndex] = {
+        ...store.users[userIndex],
+        premiumActive: true,
+        activatedAt: store.users[userIndex].activatedAt ?? now,
+      };
+      writeStore(store);
+
+      const token = signToken(authUser.id, SESSION_TTL_MS, 'USER');
+      res.json({
+        token,
+        user: toPublicUser(store.users[userIndex], store.adminTwoFactor.enabled),
+        ...getAccessCodeStatus(store),
+      });
+      return;
+    }
+
+    res.status(403).json({
+      error: 'Invalid Access Code. Ask the administrator for a single-use Advance Access Code.',
+    });
+  });
+
+  // =========================================================================
+  // Secret Admin Console APIs (Strictly Bilawal +923166695606 + 2FA)
+  // =========================================================================
+
+  app.get('/api/admin/status', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    const store = readStore();
+    const uid = req.authUser!.id;
+    const adminSessionValid =
+      store.adminTwoFactor.enabled && extractValidAdminToken(req, uid);
+    res.json({
+      twoFactorEnabled: store.adminTwoFactor.enabled,
+      adminSessionValid,
+    });
+  });
+
+  app.post('/api/admin/2fa/setup/start', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 15)) return;
+    const store = readStore();
+    if (store.adminTwoFactor.enabled && store.adminTwoFactor.secretBase32) {
+      res.status(409).json({
+        error: '2FA is already enabled. Verify your authenticator code to unlock.',
+      });
+      return;
+    }
+
+    const secretBase32 = generateBase32Secret(20);
+    store.adminTwoFactor = {
+      ...store.adminTwoFactor,
+      enabled: false,
+      pendingSecretBase32: secretBase32,
+    };
+    writeStore(store);
+
+    const accountLabel = `${req.authUser!.username} (${HARDCODED_ADMIN_PHONE})`;
+    res.json({
+      secretBase32,
+      otpauthUri: buildOtpAuthUri(secretBase32, accountLabel),
+      accountLabel,
+    });
+  });
+
+  app.post('/api/admin/2fa/setup/confirm', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 15)) return;
+    const body = req.body as { code?: unknown };
+    const code = typeof body?.code === 'string' ? body.code.trim() : '';
+
+    const store = readStore();
+    if (store.adminTwoFactor.enabled) {
+      res.status(409).json({ error: '2FA is already active.' });
+      return;
+    }
+    const pendingSecret = store.adminTwoFactor.pendingSecretBase32;
+    if (!pendingSecret) {
+      res.status(400).json({ error: '2FA setup was not started. Generate a new setup key first.' });
+      return;
+    }
+
+    const userId = req.authUser!.id;
+    if (!verifyTotpCode(userId, pendingSecret, code, false)) {
+      res.status(400).json({ error: 'Invalid 6-digit authenticator code. Check your clock and try again.' });
+      return;
+    }
+
+    const { plaintext, hashes } = generateRecoveryCodes(6);
+    store.adminTwoFactor = {
+      enabled: true,
+      secretBase32: pendingSecret,
+      pendingSecretBase32: null,
+      verifiedAt: Date.now(),
+      recoveryCodesHashes: hashes,
+    };
+    writeStore(store);
+
+    const adminToken = signToken(userId, ADMIN_2FA_TTL_MS, 'ADMIN_2FA');
+    res.json({
+      adminToken,
+      recoveryCodes: plaintext,
+      twoFactorEnabled: true,
+    });
+  });
+
+  app.post('/api/admin/2fa/verify', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 15)) return;
+    const body = req.body as { code?: unknown };
+    const rawCode = typeof body?.code === 'string' ? body.code.trim() : '';
+
+    const store = readStore();
+    if (!store.adminTwoFactor.enabled || !store.adminTwoFactor.secretBase32) {
+      res.status(400).json({ error: '2FA has not been set up yet.' });
+      return;
+    }
+
+    const userId = req.authUser!.id;
+    const cleanedTotp = rawCode.replace(/\s+/g, '');
+    let verified = false;
+    let usedRecoveryCode = false;
+
+    if (SIX_DIGIT_REGEX.test(cleanedTotp)) {
+      verified = verifyTotpCode(userId, store.adminTwoFactor.secretBase32, cleanedTotp, true);
+    } else if (rawCode.length >= 8) {
+      const normalizedRecovery = rawCode.toUpperCase();
+      const matchIdx = store.adminTwoFactor.recoveryCodesHashes.findIndex((h) =>
+        verifySecretHash(normalizedRecovery, h)
+      );
+      if (matchIdx !== -1) {
+        store.adminTwoFactor.recoveryCodesHashes.splice(matchIdx, 1);
+        writeStore(store);
+        verified = true;
+        usedRecoveryCode = true;
+      }
+    }
+
+    if (!verified) {
+      res.status(401).json({ error: 'Invalid 2FA authenticator or recovery code.' });
+      return;
+    }
+
+    const adminToken = signToken(userId, ADMIN_2FA_TTL_MS, 'ADMIN_2FA');
+    res.json({
+      adminToken,
+      usedRecoveryCode,
+      remainingRecoveryCodes: store.adminTwoFactor.recoveryCodesHashes.length,
+    });
+  });
+
+  app.get('/api/admin/overview', requireAdminAuth, requireAdmin2FA, (_req, res) => {
+    const store = readStore();
+    const users = [...store.users]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((u) => {
+        const isAdmin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
+        return {
+          id: u.id,
+          username: u.username,
+          phone: u.phoneNormalized,
+          phoneMasked: maskPhone(u.phoneNormalized),
+          premiumActive: isAdmin ? true : u.premiumActive,
+          isAdmin,
+          createdAt: u.createdAt,
+          activatedAt: u.activatedAt,
+        };
+      });
+
+    const accessCodes = [...store.accessCodes]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((c) => ({
+        id: c.id,
+        maskedCode: c.maskedCode,
+        note: c.note,
+        status: c.status,
+        createdAt: c.createdAt,
+        redeemedByUsername: c.redeemedByUsername,
+        redeemedByPhone: c.redeemedByPhone,
+        redeemedAt: c.redeemedAt,
+        revokedAt: c.revokedAt,
+      }));
+
+    res.json({
+      stats: {
+        totalUsers: users.length,
+        premiumUsers: users.filter((u) => u.premiumActive).length,
+        pendingUsers: users.filter((u) => !u.premiumActive).length,
+        unusedCodes: accessCodes.filter((c) => c.status === 'UNUSED').length,
+        redeemedCodes: accessCodes.filter((c) => c.status === 'REDEEMED').length,
+        revokedCodes: accessCodes.filter((c) => c.status === 'REVOKED').length,
+        adminUsername: 'Bilawal',
+        adminPhone: HARDCODED_ADMIN_PHONE,
+        remainingRecoveryCodes: store.adminTwoFactor.recoveryCodesHashes.length,
+      },
+      accessCodeConfig: {
+        envOverrideActive: getEnvAccessCode().length > 0,
+      },
+      users,
+      accessCodes,
+    });
+  });
+
+  app.post('/api/admin/access-codes/generate', requireAdminAuth, requireAdmin2FA, (req, res) => {
+    const body = req.body as { count?: unknown; note?: unknown };
+    const rawCount = typeof body?.count === 'number' ? Math.floor(body.count) : 1;
+    const count = Math.min(Math.max(rawCount, 1), 10);
+    const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 60) : '';
+
+    const store = readStore();
+    const now = Date.now();
+    const generated: Array<{
+      id: string;
+      plaintextCode: string;
+      maskedCode: string;
+      note: string;
+      createdAt: number;
+    }> = [];
+
+    for (let i = 0; i < count; i++) {
+      const { plaintext, masked } = generateReadableAccessCode();
+      const id = crypto.randomUUID();
+      store.accessCodes.push({
+        id,
+        codeHash: hashSecret(plaintext),
+        maskedCode: masked,
+        note,
+        status: 'UNUSED',
+        createdAt: now + i,
+        redeemedByUserId: null,
+        redeemedByUsername: null,
+        redeemedByPhone: null,
+        redeemedAt: null,
+        revokedAt: null,
+      });
+      generated.push({
+        id,
+        plaintextCode: plaintext,
+        maskedCode: masked,
+        note,
+        createdAt: now + i,
+      });
+    }
+
+    writeStore(store);
+    res.status(201).json({ generated });
+  });
+
+  app.post(
+    '/api/admin/access-codes/:codeId/revoke',
+    requireAdminAuth,
+    requireAdmin2FA,
+    (req, res) => {
+      const { codeId } = req.params;
+      const store = readStore();
+      const idx = store.accessCodes.findIndex((c) => c.id === codeId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Access Code not found.' });
+        return;
+      }
+      if (store.accessCodes[idx].status !== 'UNUSED') {
+        res.status(400).json({ error: 'Only unused Access Codes can be revoked.' });
+        return;
+      }
+
+      const now = Date.now();
+      store.accessCodes[idx] = {
+        ...store.accessCodes[idx],
+        status: 'REVOKED',
+        revokedAt: now,
+      };
+      writeStore(store);
+
+      const updated = store.accessCodes[idx];
+      res.json({
+        code: {
+          id: updated.id,
+          maskedCode: updated.maskedCode,
+          note: updated.note,
+          status: updated.status,
+          createdAt: updated.createdAt,
+          redeemedByUsername: updated.redeemedByUsername,
+          redeemedByPhone: updated.redeemedByPhone,
+          redeemedAt: updated.redeemedAt,
+          revokedAt: updated.revokedAt,
+        },
+      });
+    }
+  );
+
+  app.post('/api/admin/users/:userId/access', requireAdminAuth, requireAdmin2FA, (req, res) => {
+    const { userId } = req.params;
+    const body = req.body as { premiumActive?: unknown };
+    if (typeof body?.premiumActive !== 'boolean') {
+      res.status(400).json({ error: 'Specify premiumActive boolean.' });
+      return;
+    }
+
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === userId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+    if (isHardcodedAdminIdentity(store.users[idx].username, store.users[idx].phoneNormalized)) {
+      res.status(400).json({ error: 'Primary administrator access cannot be revoked.' });
+      return;
+    }
+
+    const nextPremium = body.premiumActive;
+    store.users[idx] = {
+      ...store.users[idx],
+      premiumActive: nextPremium,
+      activatedAt: nextPremium ? store.users[idx].activatedAt ?? Date.now() : null,
+    };
+    writeStore(store);
+
+    const updated = store.users[idx];
+    res.json({
+      user: {
+        id: updated.id,
+        username: updated.username,
+        phone: updated.phoneNormalized,
+        phoneMasked: maskPhone(updated.phoneNormalized),
+        premiumActive: updated.premiumActive,
+        isAdmin: false,
+        createdAt: updated.createdAt,
+        activatedAt: updated.activatedAt,
+      },
+    });
+  });
+
+  app.delete('/api/admin/users/:userId', requireAdminAuth, requireAdmin2FA, (req, res) => {
+    const { userId } = req.params;
+    const store = readStore();
+    const target = store.users.find((u) => u.id === userId);
+    if (!target) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+    if (isHardcodedAdminIdentity(target.username, target.phoneNormalized)) {
+      res.status(400).json({ error: 'The hardcoded Bilawal admin account cannot be deleted.' });
+      return;
+    }
+
+    store.users = store.users.filter((u) => u.id !== userId);
+    writeStore(store);
+    res.json({ deletedId: userId });
+  });
+
+  app.post(
+    '/api/admin/2fa/recovery/regenerate',
+    requireAdminAuth,
+    requireAdmin2FA,
+    (req: AuthenticatedRequest, res) => {
+      const body = req.body as { code?: unknown };
+      const code = typeof body?.code === 'string' ? body.code.trim() : '';
+      const store = readStore();
+
+      if (!store.adminTwoFactor.enabled || !store.adminTwoFactor.secretBase32) {
+        res.status(400).json({ error: '2FA is not enabled.' });
+        return;
+      }
+      if (!verifyTotpCode(req.authUser!.id, store.adminTwoFactor.secretBase32, code, true)) {
+        res.status(401).json({ error: 'Enter a valid current 6-digit authenticator code.' });
+        return;
+      }
+
+      const { plaintext, hashes } = generateRecoveryCodes(6);
+      store.adminTwoFactor.recoveryCodesHashes = hashes;
+      writeStore(store);
+      res.json({ recoveryCodes: plaintext });
+    }
+  );
+
+  app.post('/api/admin/2fa/reset', requireAdminAuth, requireAdmin2FA, (req: AuthenticatedRequest, res) => {
+    const body = req.body as { code?: unknown };
+    const code = typeof body?.code === 'string' ? body.code.trim() : '';
+    const store = readStore();
+
+    if (!store.adminTwoFactor.enabled || !store.adminTwoFactor.secretBase32) {
+      res.status(400).json({ error: '2FA is not enabled.' });
+      return;
+    }
+    if (!verifyTotpCode(req.authUser!.id, store.adminTwoFactor.secretBase32, code, true)) {
+      res.status(401).json({ error: 'Enter your current 6-digit authenticator code to reset 2FA.' });
+      return;
+    }
+
+    const pendingSecret = generateBase32Secret(20);
+    store.adminTwoFactor = {
+      enabled: false,
+      secretBase32: null,
+      pendingSecretBase32: pendingSecret,
+      verifiedAt: null,
+      recoveryCodesHashes: [],
+    };
+    writeStore(store);
+
+    const accountLabel = `${req.authUser!.username} (${HARDCODED_ADMIN_PHONE})`;
+    res.json({
+      reset: true,
+      secretBase32: pendingSecret,
+      otpauthUri: buildOtpAuthUri(pendingSecret, accountLabel),
+      accountLabel,
+    });
+  });
+}

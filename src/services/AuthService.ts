@@ -1,0 +1,299 @@
+export interface PublicAuthUser {
+  id: string;
+  username: string;
+  phoneMasked: string;
+  premiumActive: boolean;
+  isAdmin: boolean;
+  twoFactorEnabled?: boolean;
+}
+
+export interface AuthSessionResponse {
+  user: PublicAuthUser | null;
+  token?: string;
+  accessCodeConfigured: boolean;
+  canSetupInitialCode: boolean;
+}
+
+export interface AdminStatusResponse {
+  twoFactorEnabled: boolean;
+  adminSessionValid: boolean;
+}
+
+export interface AdminTwoFactorSetupResponse {
+  secretBase32: string;
+  otpauthUri: string;
+  accountLabel: string;
+}
+
+export interface AdminTwoFactorConfirmResponse {
+  adminToken: string;
+  recoveryCodes: string[];
+  twoFactorEnabled: boolean;
+}
+
+export interface AdminTwoFactorVerifyResponse {
+  adminToken: string;
+  usedRecoveryCode: boolean;
+  remainingRecoveryCodes: number;
+}
+
+export interface AdminManagedUser {
+  id: string;
+  username: string;
+  phone: string;
+  phoneMasked: string;
+  premiumActive: boolean;
+  isAdmin: boolean;
+  createdAt: number;
+  activatedAt: number | null;
+}
+
+export type AccessCodeStatus = 'UNUSED' | 'REDEEMED' | 'REVOKED';
+
+export interface AdminManagedAccessCode {
+  id: string;
+  maskedCode: string;
+  note: string;
+  status: AccessCodeStatus;
+  createdAt: number;
+  redeemedByUsername: string | null;
+  redeemedByPhone: string | null;
+  redeemedAt: number | null;
+  revokedAt: number | null;
+}
+
+export interface GeneratedAccessCodeItem {
+  id: string;
+  plaintextCode: string;
+  maskedCode: string;
+  note: string;
+  createdAt: number;
+}
+
+export interface AdminOverviewResponse {
+  stats: {
+    totalUsers: number;
+    premiumUsers: number;
+    pendingUsers: number;
+    unusedCodes: number;
+    redeemedCodes: number;
+    revokedCodes: number;
+    adminUsername: string;
+    adminPhone: string;
+    remainingRecoveryCodes: number;
+  };
+  accessCodeConfig: {
+    envOverrideActive: boolean;
+  };
+  users: AdminManagedUser[];
+  accessCodes: AdminManagedAccessCode[];
+}
+
+export class AuthRequestError extends Error {
+  status: number;
+  field?: string;
+
+  constructor(message: string, status: number, field?: string) {
+    super(message);
+    this.name = 'AuthRequestError';
+    this.status = status;
+    this.field = field;
+  }
+}
+
+async function requestAuth<T>(url: string, init: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    let field: string | undefined;
+    try {
+      const data = (await res.json()) as { error?: unknown; field?: unknown };
+      if (typeof data?.error === 'string' && data.error.trim().length > 0) {
+        message = data.error;
+      }
+      if (typeof data?.field === 'string') {
+        field = data.field;
+      }
+    } catch {
+      // Ignore invalid JSON error bodies
+    }
+    throw new AuthRequestError(message, res.status, field);
+  }
+  return (await res.json()) as T;
+}
+
+function adminHeaders(token: string, adminToken?: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (adminToken) {
+    headers['X-Admin-Token'] = adminToken;
+  }
+  return headers;
+}
+
+export const AuthService = {
+  getSession(token?: string | null): Promise<AuthSessionResponse> {
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return requestAuth<AuthSessionResponse>('/api/auth/session', {
+      method: 'GET',
+      headers,
+    });
+  },
+
+  signup(params: {
+    username: string;
+    phone: string;
+    password: string;
+  }): Promise<AuthSessionResponse> {
+    return requestAuth<AuthSessionResponse>('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  },
+
+  login(params: {
+    identifier: string;
+    password: string;
+  }): Promise<AuthSessionResponse> {
+    return requestAuth<AuthSessionResponse>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  },
+
+  activate(params: {
+    token: string;
+    accessCode: string;
+  }): Promise<AuthSessionResponse> {
+    return requestAuth<AuthSessionResponse>('/api/auth/activate', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+      },
+      body: JSON.stringify({
+        accessCode: params.accessCode,
+      }),
+    });
+  },
+
+  getAdminStatus(token: string, adminToken?: string | null): Promise<AdminStatusResponse> {
+    return requestAuth<AdminStatusResponse>('/api/admin/status', {
+      method: 'GET',
+      headers: adminHeaders(token, adminToken),
+    });
+  },
+
+  startAdminTwoFactorSetup(token: string): Promise<AdminTwoFactorSetupResponse> {
+    return requestAuth<AdminTwoFactorSetupResponse>('/api/admin/2fa/setup/start', {
+      method: 'POST',
+      headers: adminHeaders(token),
+    });
+  },
+
+  confirmAdminTwoFactorSetup(
+    token: string,
+    code: string
+  ): Promise<AdminTwoFactorConfirmResponse> {
+    return requestAuth<AdminTwoFactorConfirmResponse>('/api/admin/2fa/setup/confirm', {
+      method: 'POST',
+      headers: adminHeaders(token),
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  verifyAdminTwoFactor(token: string, code: string): Promise<AdminTwoFactorVerifyResponse> {
+    return requestAuth<AdminTwoFactorVerifyResponse>('/api/admin/2fa/verify', {
+      method: 'POST',
+      headers: adminHeaders(token),
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  getAdminOverview(token: string, adminToken: string): Promise<AdminOverviewResponse> {
+    return requestAuth<AdminOverviewResponse>('/api/admin/overview', {
+      method: 'GET',
+      headers: adminHeaders(token, adminToken),
+    });
+  },
+
+  generateAccessCodes(
+    token: string,
+    adminToken: string,
+    params: { count: number; note?: string }
+  ): Promise<{ generated: GeneratedAccessCodeItem[] }> {
+    return requestAuth('/api/admin/access-codes/generate', {
+      method: 'POST',
+      headers: adminHeaders(token, adminToken),
+      body: JSON.stringify(params),
+    });
+  },
+
+  revokeAccessCode(
+    token: string,
+    adminToken: string,
+    codeId: string
+  ): Promise<{ code: AdminManagedAccessCode }> {
+    return requestAuth(`/api/admin/access-codes/${encodeURIComponent(codeId)}/revoke`, {
+      method: 'POST',
+      headers: adminHeaders(token, adminToken),
+    });
+  },
+
+  setUserPremiumAccess(
+    token: string,
+    adminToken: string,
+    userId: string,
+    premiumActive: boolean
+  ): Promise<{ user: AdminManagedUser }> {
+    return requestAuth(`/api/admin/users/${encodeURIComponent(userId)}/access`, {
+      method: 'POST',
+      headers: adminHeaders(token, adminToken),
+      body: JSON.stringify({ premiumActive }),
+    });
+  },
+
+  deleteUserAccount(
+    token: string,
+    adminToken: string,
+    userId: string
+  ): Promise<{ deletedId: string }> {
+    return requestAuth(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+      headers: adminHeaders(token, adminToken),
+    });
+  },
+
+  regenerateAdminRecoveryCodes(
+    token: string,
+    adminToken: string,
+    code: string
+  ): Promise<{ recoveryCodes: string[] }> {
+    return requestAuth('/api/admin/2fa/recovery/regenerate', {
+      method: 'POST',
+      headers: adminHeaders(token, adminToken),
+      body: JSON.stringify({ code }),
+    });
+  },
+
+  resetAdminTwoFactor(
+    token: string,
+    adminToken: string,
+    code: string
+  ): Promise<{ reset: boolean } & AdminTwoFactorSetupResponse> {
+    return requestAuth('/api/admin/2fa/reset', {
+      method: 'POST',
+      headers: adminHeaders(token, adminToken),
+      body: JSON.stringify({ code }),
+    });
+  },
+};
