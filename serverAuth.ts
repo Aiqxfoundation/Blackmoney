@@ -72,7 +72,14 @@ interface AuthenticatedRequest extends Request {
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ADMIN_2FA_TTL_MS = 2 * 60 * 60 * 1000;
-const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET =
+  process.env.SESSION_SECRET?.trim() ||
+  (process.env.DATABASE_URL
+    ? crypto
+        .createHmac('sha256', process.env.DATABASE_URL)
+        .update('BLACKMONEY_SESSION_SECRET_V1')
+        .digest('hex')
+    : crypto.randomBytes(32).toString('hex'));
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,24}$/;
 const SIX_DIGIT_REGEX = /^\d{6}$/;
