@@ -958,6 +958,13 @@ async function fetchScannerBaseSymbols(): Promise<MarketSymbol[]> {
       fetchJsonWithTimeout('https://data-api.binance.vision/api/v3/exchangeInfo', 8000),
       fetchJsonWithTimeout('https://data-api.binance.vision/api/v3/ticker/24hr', 8000),
     ]);
+    if ([infoRes.status, tickerRes.status].some((status) => status === 429 || status === 418)) {
+      const retryAfter = Number(
+        infoRes.headers.get('Retry-After') || tickerRes.headers.get('Retry-After') || '30'
+      );
+      binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
+      return [];
+    }
     if (!infoRes.ok || !tickerRes.ok) return [];
     const infoData = await safeParseJson<{
       symbols: Array<{ symbol: string; status: string; baseAsset: string; quoteAsset: string }>;
@@ -998,6 +1005,11 @@ async function fetchScannerBaseSymbols(): Promise<MarketSymbol[]> {
         verified: true,
       });
     }
+    setCached(
+      'market_symbols_v1',
+      { provider: 'Binance', symbols: list, updatedAt: Date.now() },
+      20_000
+    );
     return list;
   } catch {
     return [];
@@ -1089,67 +1101,71 @@ app.get('/api/market/scanner/15m-pool', authGuards.requireAdvanceAuth, async (re
       const chunk = liquidTargets.slice(i, i + batchSize);
       const results = await Promise.all(
         chunk.map(async (symMeta) => {
-          const kl = await fetch15mCandlesQuick(symMeta.symbol);
-          if (!kl || kl.candles.length < 40) return null;
+          try {
+            const kl = await fetch15mCandlesQuick(symMeta.symbol);
+            if (!kl || kl.candles.length < 40) return null;
 
-          const analysis = StrategyValidationEngine.analyzeSingleTimeframe(
-            kl.candles,
-            '15m',
-            kl.hasOrderSideVolume
-          );
-          const pool = analysis.volumePool;
-          if (!pool.meets70PctThreshold || !pool.mainPool || !pool.formingPool) {
+            const analysis = StrategyValidationEngine.analyzeSingleTimeframe(
+              kl.candles,
+              '15m',
+              kl.hasOrderSideVolume
+            );
+            const pool = analysis.volumePool;
+            if (!pool.meets70PctThreshold || !pool.mainPool || !pool.formingPool) {
+              return null;
+            }
+
+            const isBearishMain = pool.mainPool.channelDirection === 'BEARISH';
+            const poolMetAt = computePoolMetTimestampMs(
+              kl.candles,
+              pool.mainPool.endIndex,
+              pool.formingPool.startIndex,
+              pool.formingPool.endIndex,
+              isBearishMain,
+              pool.targetBaseVolume
+            );
+
+            const targetAlreadyHit = checkTargetReachedInForming(
+              kl.candles,
+              pool.formingPool.startIndex,
+              analysis.setupDirection,
+              analysis.fibonacci?.fib2361 ?? null,
+              analysis.primaryTarget
+            );
+
+            const gBuy =
+              (pool.mainPool?.goldenBuyCount ?? 0) + (pool.formingPool?.goldenBuyCount ?? 0);
+            const gSell =
+              (pool.mainPool?.goldenSellCount ?? 0) + (pool.formingPool?.goldenSellCount ?? 0);
+
+            const item: PoolScannerItem = {
+              symbol: symMeta.symbol,
+              baseAsset: symMeta.baseAsset,
+              name: symMeta.name,
+              price: analysis.currentPrice || symMeta.price,
+              priceChangePercent24h: symMeta.priceChangePercent24h,
+              volume24hQuote: symMeta.volume24hQuote,
+              timeframe: '15m',
+              trend: analysis.trend,
+              formingTrend: analysis.formingTrend,
+              setupDirection: analysis.setupDirection,
+              setupType: analysis.setupType,
+              signalStatus: analysis.signalStatus,
+              absorptionPct: pool.absorptionPct,
+              healthLabel: pool.healthLabel,
+              poolMetAt,
+              fib2361: analysis.fibonacci?.fib2361 ?? null,
+              entryPrice: analysis.potentialEntry,
+              targetPrice: analysis.primaryTarget,
+              stopLoss: analysis.suggestedStopLoss,
+              goldenBuyCount: gBuy,
+              goldenSellCount: gSell,
+              targetAlreadyHit,
+            };
+            return item;
+          } catch {
             return null;
           }
-
-          const isBearishMain = pool.mainPool.channelDirection === 'BEARISH';
-          const poolMetAt = computePoolMetTimestampMs(
-            kl.candles,
-            pool.mainPool.endIndex,
-            pool.formingPool.startIndex,
-            pool.formingPool.endIndex,
-            isBearishMain,
-            pool.targetBaseVolume
-          );
-
-          const targetAlreadyHit = checkTargetReachedInForming(
-            kl.candles,
-            pool.formingPool.startIndex,
-            analysis.setupDirection,
-            analysis.fibonacci?.fib2361 ?? null,
-            analysis.primaryTarget
-          );
-
-          const gBuy =
-            (pool.mainPool?.goldenBuyCount ?? 0) + (pool.formingPool?.goldenBuyCount ?? 0);
-          const gSell =
-            (pool.mainPool?.goldenSellCount ?? 0) + (pool.formingPool?.goldenSellCount ?? 0);
-
-          const item: PoolScannerItem = {
-            symbol: symMeta.symbol,
-            baseAsset: symMeta.baseAsset,
-            name: symMeta.name,
-            price: analysis.currentPrice || symMeta.price,
-            priceChangePercent24h: symMeta.priceChangePercent24h,
-            volume24hQuote: symMeta.volume24hQuote,
-            timeframe: '15m',
-            trend: analysis.trend,
-            formingTrend: analysis.formingTrend,
-            setupDirection: analysis.setupDirection,
-            setupType: analysis.setupType,
-            signalStatus: analysis.signalStatus,
-            absorptionPct: pool.absorptionPct,
-            healthLabel: pool.healthLabel,
-            poolMetAt,
-            fib2361: analysis.fibonacci?.fib2361 ?? null,
-            entryPrice: analysis.potentialEntry,
-            targetPrice: analysis.primaryTarget,
-            stopLoss: analysis.suggestedStopLoss,
-            goldenBuyCount: gBuy,
-            goldenSellCount: gSell,
-            targetAlreadyHit,
-          };
-          return item;
         })
       );
 
