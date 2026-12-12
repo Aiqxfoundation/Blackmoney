@@ -115,8 +115,12 @@ function normalizePhone(raw: string): string {
   if (cleaned.startsWith('00')) {
     cleaned = `+${cleaned.slice(2)}`;
   }
-  if (/^03\d{9}$/.test(cleaned)) {
+  if (/^\+03\d{9}$/.test(cleaned)) {
+    cleaned = `+92${cleaned.slice(2)}`;
+  } else if (/^03\d{9}$/.test(cleaned)) {
     cleaned = `+92${cleaned.slice(1)}`;
+  } else if (/^3\d{9}$/.test(cleaned)) {
+    cleaned = `+92${cleaned}`;
   } else if (/^92\d{10}$/.test(cleaned)) {
     cleaned = `+${cleaned}`;
   }
@@ -268,14 +272,16 @@ function computeTotpAtStep(secretBase32: string, step: number): string {
   return String(binary % 1_000_000).padStart(6, '0');
 }
 
-function verifyTotpCode(
+type TotpVerifyStatus = 'VALID' | 'INVALID' | 'REUSED';
+
+function verifyTotpDetailed(
   userId: string,
   secretBase32: string,
   rawCode: string,
   enforceReplayGuard = true
-): boolean {
+): TotpVerifyStatus {
   const code = rawCode.replace(/\s+/g, '');
-  if (!SIX_DIGIT_REGEX.test(code)) return false;
+  if (!SIX_DIGIT_REGEX.test(code)) return 'INVALID';
 
   const currentStep = Math.floor(Date.now() / 1000 / 30);
   for (const delta of [-1, 0, 1]) {
@@ -288,14 +294,14 @@ function verifyTotpCode(
       if (enforceReplayGuard) {
         const prevStep = usedTotpSteps.get(userId);
         if (prevStep !== undefined && step <= prevStep) {
-          return false;
+          return 'REUSED';
         }
         usedTotpSteps.set(userId, step);
       }
-      return true;
+      return 'VALID';
     }
   }
-  return false;
+  return 'INVALID';
 }
 
 function buildOtpAuthUri(secretBase32: string, accountLabel: string): string {
@@ -692,6 +698,26 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     });
   });
 
+  app.get('/api/auth/username-available', (req, res) => {
+    if (!checkAuthRateLimit(req, res, 60)) return;
+    const raw = typeof req.query.username === 'string' ? req.query.username : '';
+    if (/\s/.test(raw)) {
+      res.json({ valid: false, available: false, reason: 'Spaces are not allowed in username.' });
+      return;
+    }
+    if (!USERNAME_REGEX.test(raw)) {
+      res.json({
+        valid: false,
+        available: false,
+        reason: 'Username must be 3–24 characters (letters, numbers, dots, hyphens, underscores).',
+      });
+      return;
+    }
+    const store = readStore();
+    const taken = store.users.some((u) => u.usernameLower === raw.toLowerCase());
+    res.json({ valid: true, available: !taken });
+  });
+
   app.post('/api/auth/signup', (req, res) => {
     if (!checkAuthRateLimit(req, res)) return;
     const body = req.body as {
@@ -700,14 +726,25 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       password?: unknown;
     };
 
-    const username = typeof body?.username === 'string' ? body.username.trim() : '';
+    const usernameRaw = typeof body?.username === 'string' ? body.username : '';
     const phoneRaw = typeof body?.phone === 'string' ? body.phone : '';
     const phoneNormalized = normalizePhone(phoneRaw);
     const password = typeof body?.password === 'string' ? body.password.trim() : '';
 
+    if (/\s/.test(usernameRaw)) {
+      res.status(400).json({
+        error: 'Username cannot contain spaces.',
+        field: 'username',
+      });
+      return;
+    }
+    const username = usernameRaw;
+
     if (!USERNAME_REGEX.test(username)) {
       res.status(400).json({
-        error: 'Username must be 3–24 characters using letters, numbers, dots, hyphens, or underscores.',
+        error:
+          'Username must be 3–24 characters using letters, numbers, dots, hyphens, or underscores (no spaces).',
+        field: 'username',
       });
       return;
     }
@@ -967,13 +1004,19 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       return;
     }
 
-    const secretBase32 = generateBase32Secret(20);
-    store.adminTwoFactor = {
-      ...store.adminTwoFactor,
-      enabled: false,
-      pendingSecretBase32: secretBase32,
-    };
-    writeStore(store);
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as { regenerate?: unknown };
+    const regenerate = body.regenerate === true;
+
+    const existingPending = store.adminTwoFactor.pendingSecretBase32;
+    const secretBase32 = !regenerate && existingPending ? existingPending : generateBase32Secret(20);
+    if (secretBase32 !== existingPending) {
+      store.adminTwoFactor = {
+        ...store.adminTwoFactor,
+        enabled: false,
+        pendingSecretBase32: secretBase32,
+      };
+      writeStore(store);
+    }
 
     const accountLabel = `${req.authUser!.username} (${HARDCODED_ADMIN_PHONE})`;
     res.json({
@@ -1000,7 +1043,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     const userId = req.authUser!.id;
-    if (!verifyTotpCode(userId, pendingSecret, code, false)) {
+    if (verifyTotpDetailed(userId, pendingSecret, code, false) !== 'VALID') {
       res.status(400).json({ error: 'Invalid 6-digit authenticator code. Check your clock and try again.' });
       return;
     }
@@ -1037,10 +1080,12 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     const userId = req.authUser!.id;
     const cleanedTotp = rawCode.replace(/\s+/g, '');
     let verified = false;
+    let totpStatus: TotpVerifyStatus = 'INVALID';
     let usedRecoveryCode = false;
 
     if (SIX_DIGIT_REGEX.test(cleanedTotp)) {
-      verified = verifyTotpCode(userId, store.adminTwoFactor.secretBase32, cleanedTotp, true);
+      totpStatus = verifyTotpDetailed(userId, store.adminTwoFactor.secretBase32, cleanedTotp, true);
+      verified = totpStatus === 'VALID';
     } else if (rawCode.length >= 8) {
       const normalizedRecovery = rawCode.toUpperCase();
       const matchIdx = store.adminTwoFactor.recoveryCodesHashes.findIndex((h) =>
@@ -1055,7 +1100,12 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     if (!verified) {
-      res.status(401).json({ error: 'Invalid 2FA authenticator or recovery code.' });
+      res.status(401).json({
+        error:
+          totpStatus === 'REUSED'
+            ? 'This 6-digit code was already used. Wait for the next 30-second code in your authenticator app.'
+            : 'Invalid 2FA authenticator or recovery code.',
+      });
       return;
     }
 
@@ -1120,6 +1170,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
   });
 
   app.post('/api/admin/access-codes/generate', requireAdminAuth, requireAdmin2FA, (req, res) => {
+    if (!checkAuthRateLimit(req, res, 30)) return;
     const body = req.body as { count?: unknown; note?: unknown };
     const rawCount = typeof body?.count === 'number' ? Math.floor(body.count) : 1;
     const count = Math.min(Math.max(rawCount, 1), 10);
@@ -1170,6 +1221,10 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     requireAdmin2FA,
     (req, res) => {
       const { codeId } = req.params;
+      if (!SAFE_USER_ID_REGEX.test(codeId)) {
+        res.status(400).json({ error: 'Invalid Access Code identifier.' });
+        return;
+      }
       const store = readStore();
       const idx = store.accessCodes.findIndex((c) => c.id === codeId);
       if (idx === -1) {
@@ -1208,6 +1263,10 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
 
   app.post('/api/admin/users/:userId/access', requireAdminAuth, requireAdmin2FA, (req, res) => {
     const { userId } = req.params;
+    if (!SAFE_USER_ID_REGEX.test(userId)) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
     const body = req.body as { premiumActive?: unknown };
     if (typeof body?.premiumActive !== 'boolean') {
       res.status(400).json({ error: 'Specify premiumActive boolean.' });
@@ -1250,6 +1309,10 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
 
   app.delete('/api/admin/users/:userId', requireAdminAuth, requireAdmin2FA, (req, res) => {
     const { userId } = req.params;
+    if (!SAFE_USER_ID_REGEX.test(userId)) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
     const store = readStore();
     const target = store.users.find((u) => u.id === userId);
     if (!target) {
@@ -1263,6 +1326,16 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
 
     store.users = store.users.filter((u) => u.id !== userId);
     writeStore(store);
+
+    const historyFile = resolveUserHistoryPath(userId);
+    if (historyFile && fs.existsSync(historyFile)) {
+      try {
+        fs.unlinkSync(historyFile);
+      } catch {
+        // Ignore history cleanup errors
+      }
+    }
+
     res.json({ deletedId: userId });
   });
 
@@ -1271,6 +1344,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     requireAdminAuth,
     requireAdmin2FA,
     (req: AuthenticatedRequest, res) => {
+      if (!checkAuthRateLimit(req, res, 15)) return;
       const body = req.body as { code?: unknown };
       const code = typeof body?.code === 'string' ? body.code.trim() : '';
       const store = readStore();
@@ -1279,8 +1353,14 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         res.status(400).json({ error: '2FA is not enabled.' });
         return;
       }
-      if (!verifyTotpCode(req.authUser!.id, store.adminTwoFactor.secretBase32, code, true)) {
-        res.status(401).json({ error: 'Enter a valid current 6-digit authenticator code.' });
+      const status = verifyTotpDetailed(req.authUser!.id, store.adminTwoFactor.secretBase32, code, true);
+      if (status !== 'VALID') {
+        res.status(401).json({
+          error:
+            status === 'REUSED'
+              ? 'This 6-digit code was already used. Wait for the next 30-second code in your authenticator app.'
+              : 'Enter a valid current 6-digit authenticator code.',
+        });
         return;
       }
 
@@ -1292,6 +1372,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
   );
 
   app.post('/api/admin/2fa/reset', requireAdminAuth, requireAdmin2FA, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 10)) return;
     const body = req.body as { code?: unknown };
     const code = typeof body?.code === 'string' ? body.code.trim() : '';
     const store = readStore();
@@ -1300,8 +1381,14 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       res.status(400).json({ error: '2FA is not enabled.' });
       return;
     }
-    if (!verifyTotpCode(req.authUser!.id, store.adminTwoFactor.secretBase32, code, true)) {
-      res.status(401).json({ error: 'Enter your current 6-digit authenticator code to reset 2FA.' });
+    const status = verifyTotpDetailed(req.authUser!.id, store.adminTwoFactor.secretBase32, code, true);
+    if (status !== 'VALID') {
+      res.status(401).json({
+        error:
+          status === 'REUSED'
+            ? 'This 6-digit code was already used. Wait for the next 30-second code in your authenticator app.'
+            : 'Enter your current 6-digit authenticator code to reset 2FA.',
+      });
       return;
     }
 

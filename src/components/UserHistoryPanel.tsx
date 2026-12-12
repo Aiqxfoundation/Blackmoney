@@ -131,22 +131,109 @@ export function UserHistoryPanel({
         </div>
       </div>
 
-      {/* Streamlined Table (5 cols Advance / 4 cols Public) */}
-      <div className="overflow-x-auto">
+      {/* Mobile Compact History List */}
+      <div className="md:hidden divide-y divide-slate-200/70">
+        {loading && records.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-500 font-mono">Loading history...</div>
+        ) : filtered.length === 0 ? (
+          <div className="py-8 px-4 text-center text-xs text-slate-500">
+            No saved analyses yet. Open any pair and click Analyze.
+          </div>
+        ) : (
+          filtered.map((rec) => {
+            const st = formatRecordStatus(rec.status);
+            const baseAsset = rec.symbol.replace(/(USDT|USD|BUSD|USDC)$/i, '') || rec.symbol;
+            return (
+              <div
+                key={rec.id}
+                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-xs whitespace-nowrap">
+                    <span className="font-semibold text-slate-900">{baseAsset}/USDT</span>
+                    <span className="font-mono text-sky-700 font-semibold">
+                      {rec.timeframe.toUpperCase()}
+                    </span>
+                    <span className={st.tone}>{st.label}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                    <span
+                      className={`font-semibold ${
+                        rec.setupDirection === 'LONG'
+                          ? 'text-emerald-700'
+                          : rec.setupDirection === 'SHORT'
+                          ? 'text-rose-700'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {rec.setupDirection === 'NONE' ? 'WAIT' : rec.setupDirection}
+                    </span>
+                    {effectiveAdvanceMode && (
+                      <>
+                        <span className="text-slate-300">·</span>
+                        <span className="font-mono tabular-nums text-slate-600">
+                          Pool {rec.poolHealthPct.toFixed(1)}%
+                        </span>
+                      </>
+                    )}
+                    {rec.lockedGainPct !== null && (
+                      <>
+                        <span className="text-slate-300">·</span>
+                        <span
+                          className={`font-mono tabular-nums ${
+                            rec.status === 'TARGET_REACHED'
+                              ? 'font-bold text-emerald-700'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {rec.lockedGainPct >= 0 ? '+' : ''}
+                          {rec.lockedGainPct.toFixed(2)}%
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onOpenRecord(rec.symbol, rec.timeframe)}
+                    className="tactile-key px-2.5 py-1.5 rounded-md text-[11px] font-semibold text-sky-700 hover:text-sky-900 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Open</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteRecord(rec.id)}
+                    aria-label={`Delete ${rec.symbol} ${rec.timeframe} record`}
+                    className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Streamlined Table (5 cols Advance / 4 cols Public) */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-slate-200/80 bg-slate-50/40 text-[11px] text-slate-500">
-              <th className="py-2 px-4 font-medium">Market</th>
-              <th className="py-2 px-4 font-medium">Setup</th>
+              <th className="py-2.5 px-4 font-medium">Market</th>
+              <th className="py-2.5 px-4 font-medium">Setup</th>
               {effectiveAdvanceMode ? (
                 <>
-                  <th className="py-2 px-4 font-medium">Entry → Target</th>
-                  <th className="py-2 px-4 font-medium">Pool · Gain</th>
+                  <th className="py-2.5 px-4 font-medium">Entry → Target</th>
+                  <th className="py-2.5 px-4 font-medium">Pool · Gain</th>
                 </>
               ) : (
-                <th className="py-2 px-4 font-medium">Status</th>
+                <th className="py-2.5 px-4 font-medium">Status</th>
               )}
-              <th className="py-2 px-4 font-medium text-right">Action</th>
+              <th className="py-2.5 px-4 font-medium text-right">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200/70">
@@ -161,7 +248,7 @@ export function UserHistoryPanel({
               </tr>
             ) : filtered.length === 0 ? (
               <tr>
-                <td colSpan={effectiveAdvanceMode ? 5 : 4} className="py-6 text-center text-slate-500">
+                <td colSpan={effectiveAdvanceMode ? 5 : 4} className="py-8 text-center text-slate-500">
                   No saved analyses yet. Open any pair and click Analyze.
                 </td>
               </tr>
@@ -188,7 +275,7 @@ export function UserHistoryPanel({
                             : 'text-slate-600'
                         }`}
                       >
-                        {rec.setupDirection}
+                        {rec.setupDirection === 'NONE' ? 'WAIT' : rec.setupDirection}
                       </span>
                       {effectiveAdvanceMode && rec.setupType !== 'NONE' && (
                         <span className="text-slate-500"> · {rec.setupType}</span>

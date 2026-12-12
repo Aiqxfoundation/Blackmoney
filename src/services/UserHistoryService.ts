@@ -1,4 +1,5 @@
 import type { TrackedAnalysisRecord, TrackedAnalysisStatus } from '../types/market';
+import { AuthRequestError } from './AuthService';
 
 async function requestJson<T>(url: string, token: string, init: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -10,20 +11,31 @@ async function requestJson<T>(url: string, token: string, init: RequestInit): Pr
     },
   });
 
-  if (!res.ok) {
-    let message = `History request failed (${res.status})`;
+  const text = await res.text();
+  const trimmed = text.trim();
+  let parsed: unknown = null;
+  if (trimmed && !trimmed.startsWith('<')) {
     try {
-      const body = (await res.json()) as { error?: unknown };
-      if (typeof body?.error === 'string' && body.error.trim().length > 0) {
-        message = body.error;
-      }
+      parsed = JSON.parse(trimmed);
     } catch {
-      // Ignore invalid error JSON
+      parsed = null;
     }
-    throw new Error(message);
   }
 
-  return (await res.json()) as T;
+  if (!res.ok) {
+    const body = parsed as { error?: unknown } | null;
+    const message =
+      typeof body?.error === 'string' && body.error.trim().length > 0
+        ? body.error
+        : `History request failed (${res.status})`;
+    throw new AuthRequestError(message, res.status);
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new AuthRequestError('History endpoint returned an unexpected response.', 502);
+  }
+
+  return parsed as T;
 }
 
 export const UserHistoryService = {

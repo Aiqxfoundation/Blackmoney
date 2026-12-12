@@ -102,7 +102,7 @@ export class MarketDataService {
       ])
     );
 
-    const stableExclude = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'AEUR', 'EUR']);
+    const stableExclude = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'AEUR', 'EUR', 'USD1', 'USDE']);
     const symbols: MarketSymbol[] = [];
     for (const s of infoData.symbols) {
       if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT' || stableExclude.has(s.baseAsset)) continue;
@@ -144,9 +144,13 @@ export class MarketDataService {
     if (clean.length < 2 || clean.length > 20) return null;
 
     try {
-      const res = await fetch(`/api/market/symbol/lookup?q=${encodeURIComponent(clean)}`);
+      const res = await fetch(`/api/market/symbol/lookup?q=${encodeURIComponent(clean)}&optional=1`);
       if (res.ok) {
-        return await safeReadJson<MarketSymbol>(res);
+        const data = await safeReadJson<MarketSymbol | { found: false; symbol: null }>(res);
+        if ('found' in data && data.found === false) {
+          return null;
+        }
+        return data as MarketSymbol;
       }
     } catch {
       // Fall through to direct Binance Vision ticker check
@@ -196,13 +200,26 @@ export class MarketDataService {
     try {
       const res = await fetch(`/api/market/tradeflow?symbol=${encodeURIComponent(symbol)}`);
       if (res.ok) {
-        return await safeReadJson<{
+        const data = await safeReadJson<
+          | { supported: false }
+          | {
+              takerBuyRatio: number;
+              sampleTradeCount: number;
+              takerBuyQuote: number;
+              takerSellQuote: number;
+              provider: string;
+            }
+        >(res);
+        if ('supported' in data && data.supported === false) {
+          return null;
+        }
+        return data as {
           takerBuyRatio: number;
           sampleTradeCount: number;
           takerBuyQuote: number;
           takerSellQuote: number;
           provider: string;
-        }>(res);
+        };
       }
     } catch {
       // Fallback to direct Binance CORS aggTrades below

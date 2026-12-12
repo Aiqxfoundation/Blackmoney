@@ -312,6 +312,9 @@ export function MarketSummaryBox({
             <span className="text-[11px] font-mono text-slate-500">
               {analysis.setupDirection !== 'NONE'
                 ? `${analysis.setupDirection} · ${analysis.setupType}`
+                : alertState.code === 'RISKY_SHORT_BULL_POOL_HOLDS' ||
+                  alertState.code === 'RISKY_LONG_BEAR_POOL_HOLDS'
+                ? '2 SCENARIOS'
                 : 'NEUTRAL'}
             </span>
           </div>
@@ -348,12 +351,21 @@ export function MarketSummaryBox({
             {alertState.invalidationLabel}
           </div>
           <div className="text-[11px] font-mono tabular-nums text-rose-700">
-            Stop-Loss: {alertState.stopLabel}
+            {alertState.code === 'RISKY_SHORT_BULL_POOL_HOLDS'
+              ? `Short Target (≤30%): ${alertState.stopLabel}`
+              : alertState.code === 'RISKY_LONG_BEAR_POOL_HOLDS'
+              ? `Long Target (≤30%): ${alertState.stopLabel}`
+              : `Stop-Loss: ${alertState.stopLabel}`}
           </div>
         </div>
 
         <div className="px-4 sm:px-5 py-3 space-y-1">
-          <div className="text-[11px] text-slate-500">Target (100%)</div>
+          <div className="text-[11px] text-slate-500">
+            {alertState.code === 'RISKY_SHORT_BULL_POOL_HOLDS' ||
+            alertState.code === 'RISKY_LONG_BEAR_POOL_HOLDS'
+              ? 'Scenarios Target (Bull / Bear)'
+              : 'Target (100%)'}
+          </div>
           <div className="text-sm font-mono font-bold tabular-nums text-emerald-700">
             {alertState.targetLabel}
           </div>

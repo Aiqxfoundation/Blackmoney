@@ -45,73 +45,157 @@ export function detectTargetAlreadyHitOnCandles(
     currentPrice,
   } = analysis;
 
-  if (setupDirection === 'NONE' || primaryTarget === null || !fibonacci || candles.length === 0) {
+  // Target Reached MUST strictly depend on a PREVIOUS Main Channel (Top or Bottom) — never a Forming channel or Fib intermediate level.
+  if (
+    setupDirection === 'NONE' ||
+    !mainChannel ||
+    mainChannel.tier !== 'PREVIOUS' ||
+    !fibonacci ||
+    fibonacci.sourceChannelTier !== 'PREVIOUS' ||
+    candles.length === 0
+  ) {
     return { hit: false, hitPrice: null, hitTimeMs: null, peakPrice: currentPrice || null };
   }
 
-  const anchorEndSec =
-    mainChannel?.endTime ?? secondaryChannel?.endTime ?? candles[Math.max(0, candles.length - 20)].time;
+  const mainTarget =
+    setupDirection === 'LONG'
+      ? Math.max(mainChannel.channelSwingHigh, fibonacci.topPrice)
+      : Math.min(mainChannel.channelSwingLow, fibonacci.bottomPrice);
 
-  const postCandles = candles.filter((c) => c.time >= anchorEndSec);
-  const scanSlice = postCandles.length > 0 ? postCandles : candles.slice(-25);
+  if (!Number.isFinite(mainTarget) || mainTarget <= 0) {
+    return { hit: false, hitPrice: null, hitTimeMs: null, peakPrice: currentPrice || null };
+  }
+
+  if (
+    primaryTarget !== null &&
+    Math.abs(primaryTarget - mainTarget) > Math.max(mainTarget * 0.01, 1e-12)
+  ) {
+    return { hit: false, hitPrice: null, hitTimeMs: null, peakPrice: currentPrice || null };
+  }
+
+  // When a Forming Channel + Pool is currently active on the chart, any pre-forming touch at the start of that wave
+  // must NOT block live strategy analysis; only check candles strictly after the latest active Forming extreme.
+  const hasActiveFormingChannel = Boolean(
+    secondaryChannel &&
+      secondaryChannel.tier === 'FORMING' &&
+      secondaryChannel.endTime > mainChannel.endTime
+  );
+  const scanStartTime = hasActiveFormingChannel
+    ? Math.max(mainChannel.endTime, secondaryChannel!.endTime)
+    : mainChannel.endTime;
+
+  const postCandles = candles.filter((c) => c.time > scanStartTime);
+  if (postCandles.length < 2) {
+    return { hit: false, hitPrice: null, hitTimeMs: null, peakPrice: currentPrice || null };
+  }
 
   if (setupDirection === 'LONG') {
-    let triggered = false;
+    let phase1Idx = -1;
+    let heldAbove2361 = false;
     let peakPrice = currentPrice;
-    for (const c of scanSlice) {
+
+    for (let i = 0; i < postCandles.length; i++) {
+      const c = postCandles[i];
       if (c.high > peakPrice) peakPrice = c.high;
-      const crossedZone =
-        setupType === 'REVERSAL'
-          ? c.high >= fibonacci.fib2361
-          : c.low <= fibonacci.fib2361ZoneHigh || c.high >= fibonacci.fib2361;
-      if (crossedZone) triggered = true;
-      if (triggered && c.high >= primaryTarget) {
-        return {
-          hit: true,
-          hitPrice: primaryTarget,
-          hitTimeMs: c.time * 1000,
-          peakPrice: Math.max(peakPrice, c.high, currentPrice),
-        };
+
+      if (setupType === 'REVERSAL') {
+        // Reversal from Bottom -> Top: must close above Main 23.61% before/on reaching Main Top.
+        if (phase1Idx === -1 && c.close >= fibonacci.fib2361) {
+          phase1Idx = i;
+        }
+        if (phase1Idx !== -1 && c.high >= mainTarget) {
+          return {
+            hit: true,
+            hitPrice: mainTarget,
+            hitTimeMs: c.time * 1000,
+            peakPrice: Math.max(peakPrice, c.high, currentPrice),
+          };
+        }
+      } else {
+        // Continuation toward Main Peak: must pull back to 23.61% zone first, hold/reclaim 23.61%, then reach Main Peak without crashing back below zone.
+        if (phase1Idx === -1) {
+          if (c.low <= fibonacci.fib2361ZoneHigh) {
+            phase1Idx = i;
+            if (c.close >= fibonacci.fib2361ZoneLow) {
+              heldAbove2361 = true;
+            }
+          }
+          continue;
+        }
+        if (c.close >= fibonacci.fib2361ZoneLow) {
+          heldAbove2361 = true;
+        }
+        if (
+          i > phase1Idx &&
+          heldAbove2361 &&
+          c.high >= mainTarget &&
+          c.close >= fibonacci.fib2361ZoneLow
+        ) {
+          return {
+            hit: true,
+            hitPrice: mainTarget,
+            hitTimeMs: c.time * 1000,
+            peakPrice: Math.max(peakPrice, c.high, currentPrice),
+          };
+        }
       }
     }
-    if (currentPrice >= primaryTarget * 1.015) {
-      return {
-        hit: true,
-        hitPrice: primaryTarget,
-        hitTimeMs: scanSlice[scanSlice.length - 1].time * 1000,
-        peakPrice: Math.max(peakPrice, currentPrice),
-      };
-    }
+
     return { hit: false, hitPrice: null, hitTimeMs: null, peakPrice };
   }
 
-  // SHORT setup
-  let triggered = false;
+  // SHORT setup: target MUST be Main Channel Bottom (mainTarget)
+  let phase1Idx = -1;
+  let heldBelow2361 = false;
   let troughPrice = currentPrice;
-  for (const c of scanSlice) {
+
+  for (let i = 0; i < postCandles.length; i++) {
+    const c = postCandles[i];
     if (c.low < troughPrice) troughPrice = c.low;
-    const crossedZone =
-      setupType === 'REVERSAL'
-        ? c.low <= fibonacci.fib2361
-        : c.high >= fibonacci.fib2361ZoneLow || c.low <= fibonacci.fib2361;
-    if (crossedZone) triggered = true;
-    if (triggered && c.low <= primaryTarget) {
-      return {
-        hit: true,
-        hitPrice: primaryTarget,
-        hitTimeMs: c.time * 1000,
-        peakPrice: Math.min(troughPrice, c.low, currentPrice),
-      };
+
+    if (setupType === 'REVERSAL') {
+      // Reversal from Peak -> Bottom: must close below Main 23.61% before/on reaching Main Bottom.
+      if (phase1Idx === -1 && c.close <= fibonacci.fib2361) {
+        phase1Idx = i;
+      }
+      if (phase1Idx !== -1 && c.low <= mainTarget) {
+        return {
+          hit: true,
+          hitPrice: mainTarget,
+          hitTimeMs: c.time * 1000,
+          peakPrice: Math.min(troughPrice, c.low, currentPrice),
+        };
+      }
+    } else {
+      // Continuation toward Main Bottom: must bounce to 23.61% zone first, hold/reject below 23.61%, then reach Main Bottom.
+      if (phase1Idx === -1) {
+        if (c.high >= fibonacci.fib2361ZoneLow) {
+          phase1Idx = i;
+          if (c.close <= fibonacci.fib2361ZoneHigh) {
+            heldBelow2361 = true;
+          }
+        }
+        continue;
+      }
+      if (c.close <= fibonacci.fib2361ZoneHigh) {
+        heldBelow2361 = true;
+      }
+      if (
+        i > phase1Idx &&
+        heldBelow2361 &&
+        c.low <= mainTarget &&
+        c.close <= fibonacci.fib2361ZoneHigh
+      ) {
+        return {
+          hit: true,
+          hitPrice: mainTarget,
+          hitTimeMs: c.time * 1000,
+          peakPrice: Math.min(troughPrice, c.low, currentPrice),
+        };
+      }
     }
   }
-  if (currentPrice <= primaryTarget * 0.985) {
-    return {
-      hit: true,
-      hitPrice: primaryTarget,
-      hitTimeMs: scanSlice[scanSlice.length - 1].time * 1000,
-      peakPrice: Math.min(troughPrice, currentPrice),
-    };
-  }
+
   return { hit: false, hitPrice: null, hitTimeMs: null, peakPrice: troughPrice };
 }
 
@@ -127,8 +211,29 @@ export function buildLockedRecordFromAnalysis(params: {
   note?: string;
 }): TrackedAnalysisRecord {
   const { id, symbol, timeframe, mode, analysis, pool, candles, nowMs = Date.now(), note } = params;
-  const entry = analysis.potentialEntry ?? analysis.fibonacci?.fib2361 ?? analysis.currentPrice;
-  const target = analysis.primaryTarget;
+  const hasMainChannel = Boolean(analysis.mainChannel && analysis.mainChannel.tier === 'PREVIOUS');
+  const mainPeak = hasMainChannel
+    ? analysis.fibonacci?.sourceChannelTier === 'PREVIOUS'
+      ? Math.max(analysis.mainChannel!.channelSwingHigh, analysis.fibonacci.topPrice)
+      : analysis.mainChannel!.channelSwingHigh
+    : null;
+  const mainBottom = hasMainChannel
+    ? analysis.fibonacci?.sourceChannelTier === 'PREVIOUS'
+      ? Math.min(analysis.mainChannel!.channelSwingLow, analysis.fibonacci.bottomPrice)
+      : analysis.mainChannel!.channelSwingLow
+    : null;
+
+  const target =
+    hasMainChannel && analysis.setupDirection === 'LONG'
+      ? mainPeak
+      : hasMainChannel && analysis.setupDirection === 'SHORT'
+      ? mainBottom
+      : null;
+
+  const entry =
+    analysis.potentialEntry ??
+    (analysis.fibonacci?.sourceChannelTier === 'PREVIOUS' ? analysis.fibonacci.fib2361 : null) ??
+    analysis.currentPrice;
   const expectedGainPct = computeDirectionalGainPct(analysis.setupDirection, entry, target);
 
   const already = detectTargetAlreadyHitOnCandles(candles, analysis);
@@ -146,14 +251,16 @@ export function buildLockedRecordFromAnalysis(params: {
     signalStatusAtLock: analysis.signalStatus,
     trend: analysis.trend,
     formingTrend: analysis.formingTrend,
-    mainChannelId: analysis.mainChannel?.id ?? null,
-    channelPeak: analysis.fibonacci?.topPrice ?? analysis.mainChannel?.channelSwingHigh ?? null,
-    channelBottom:
-      analysis.fibonacci?.bottomPrice ?? analysis.mainChannel?.channelSwingLow ?? null,
-    fib2361: analysis.fibonacci?.fib2361 ?? null,
+    mainChannelId: hasMainChannel ? analysis.mainChannel!.id : null,
+    channelPeak: mainPeak,
+    channelBottom: mainBottom,
+    fib2361:
+      hasMainChannel && analysis.fibonacci?.sourceChannelTier === 'PREVIOUS'
+        ? analysis.fibonacci.fib2361
+        : null,
     entryPrice: entry ?? null,
-    targetPrice: target ?? null,
-    stopLoss: analysis.suggestedStopLoss ?? null,
+    targetPrice: target,
+    stopLoss: hasMainChannel ? analysis.suggestedStopLoss ?? null : null,
     poolHealthPct: pool.absorptionPct,
     poolMeets70Pct: pool.meets70PctThreshold,
     xxxStatus: analysis.xxx.status,
@@ -175,29 +282,95 @@ export function evaluateLiveTrackingUpdate(
   pool: VolumePoolComparison | null
 ): TrackedAnalysisRecord | null {
   if (record.status !== 'TRACKING' || candles.length === 0) return null;
+  if (record.setupDirection !== 'LONG' && record.setupDirection !== 'SHORT') return null;
+
+  // Reject any record without a locked PREVIOUS Main Channel target (prevents Forming or legacy invalid hits)
+  if (!record.mainChannelId || !record.mainChannelId.startsWith('PREVIOUS-')) {
+    return null;
+  }
+
+  const mainTarget =
+    record.setupDirection === 'LONG' ? record.channelPeak : record.channelBottom;
+  if (mainTarget === null || !Number.isFinite(mainTarget) || mainTarget <= 0) {
+    return null;
+  }
+  if (
+    record.targetPrice === null ||
+    Math.abs(record.targetPrice - mainTarget) > Math.max(mainTarget * 0.01, 1e-12)
+  ) {
+    return null;
+  }
+
   const latest = candles[candles.length - 1];
   const currentPrice = latest.close;
   const entry = record.entryPrice ?? record.fib2361 ?? record.lockedPrice;
-  const target = record.targetPrice;
+
+  // Ignore wicks from candles that opened at/before record.lockedAt unless current live price reaches target.
+  const postLockCandles = candles.filter((c) => c.time * 1000 > record.lockedAt);
+
+  const postLockHigh =
+    postLockCandles.length > 0
+      ? Math.max(currentPrice, ...postLockCandles.map((c) => c.high))
+      : currentPrice;
+  const postLockLow =
+    postLockCandles.length > 0
+      ? Math.min(currentPrice, ...postLockCandles.map((c) => c.low))
+      : currentPrice;
 
   const candidateExtreme =
     record.setupDirection === 'LONG'
-      ? Math.max(record.peakPriceReached ?? currentPrice, latest.high, currentPrice)
-      : record.setupDirection === 'SHORT'
-      ? Math.min(record.peakPriceReached ?? currentPrice, latest.low, currentPrice)
-      : currentPrice;
+      ? Math.max(record.peakPriceReached ?? currentPrice, postLockHigh)
+      : Math.min(record.peakPriceReached ?? currentPrice, postLockLow);
 
   const nextPeakGain = computeDirectionalGainPct(record.setupDirection, entry, candidateExtreme);
   const nextPoolPct = pool?.absorptionPct ?? record.poolHealthPct;
   const nextPoolMet = pool?.meets70PctThreshold ?? record.poolMeets70Pct;
 
-  const hitTargetNow =
-    target !== null &&
-    ((record.setupDirection === 'LONG' && (latest.high >= target || currentPrice >= target)) ||
-      (record.setupDirection === 'SHORT' && (latest.low <= target || currentPrice <= target)));
+  let hitTargetNow = false;
+  if (record.setupDirection === 'LONG') {
+    const rawTargetHit = postLockHigh >= mainTarget || currentPrice >= mainTarget;
+    if (rawTargetHit) {
+      if (record.setupType === 'CONTINUATION' && record.fib2361 !== null) {
+        const engagedAtLock =
+          record.signalStatusAtLock === 'CONFIRMED' ||
+          record.lockedPrice <= record.fib2361 * 1.02;
+        if (engagedAtLock) {
+          hitTargetNow = true;
+        } else {
+          const pullIdx = postLockCandles.findIndex((c) => c.low <= record.fib2361! * 1.01);
+          hitTargetNow =
+            pullIdx !== -1 &&
+            (postLockCandles.slice(pullIdx + 1).some((c) => c.high >= mainTarget) ||
+              (pullIdx < postLockCandles.length - 1 && currentPrice >= mainTarget));
+        }
+      } else {
+        hitTargetNow = true;
+      }
+    }
+  } else {
+    const rawTargetHit = postLockLow <= mainTarget || currentPrice <= mainTarget;
+    if (rawTargetHit) {
+      if (record.setupType === 'CONTINUATION' && record.fib2361 !== null) {
+        const engagedAtLock =
+          record.signalStatusAtLock === 'CONFIRMED' ||
+          record.lockedPrice >= record.fib2361 * 0.98;
+        if (engagedAtLock) {
+          hitTargetNow = true;
+        } else {
+          const bounceIdx = postLockCandles.findIndex((c) => c.high >= record.fib2361! * 0.99);
+          hitTargetNow =
+            bounceIdx !== -1 &&
+            (postLockCandles.slice(bounceIdx + 1).some((c) => c.low <= mainTarget) ||
+              (bounceIdx < postLockCandles.length - 1 && currentPrice <= mainTarget));
+        }
+      } else {
+        hitTargetNow = true;
+      }
+    }
+  }
 
   if (hitTargetNow) {
-    const lockedFinalGain = computeDirectionalGainPct(record.setupDirection, entry, target);
+    const lockedFinalGain = computeDirectionalGainPct(record.setupDirection, entry, mainTarget);
     return {
       ...record,
       status: 'TARGET_REACHED',
@@ -206,7 +379,7 @@ export function evaluateLiveTrackingUpdate(
       lockedGainPct: lockedFinalGain ?? record.lockedGainPct,
       peakPriceReached: candidateExtreme,
       peakGainPct: nextPeakGain,
-      hitPrice: target,
+      hitPrice: mainTarget,
       targetHitAt: Date.now(),
       updatedAt: Date.now(),
     };

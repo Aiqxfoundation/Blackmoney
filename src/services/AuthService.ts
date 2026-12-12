@@ -101,6 +101,15 @@ export class AuthRequestError extends Error {
   }
 }
 
+async function safeReadJson<T>(res: Response): Promise<T | null> {
+  const text = await res.text();
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.startsWith('<')) {
+    return null;
+  }
+  return JSON.parse(trimmed) as T;
+}
+
 async function requestAuth<T>(url: string, init: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -113,7 +122,7 @@ async function requestAuth<T>(url: string, init: RequestInit): Promise<T> {
     let message = `Request failed (${res.status})`;
     let field: string | undefined;
     try {
-      const data = (await res.json()) as { error?: unknown; field?: unknown };
+      const data = await safeReadJson<{ error?: unknown; field?: unknown }>(res);
       if (typeof data?.error === 'string' && data.error.trim().length > 0) {
         message = data.error;
       }
@@ -125,7 +134,11 @@ async function requestAuth<T>(url: string, init: RequestInit): Promise<T> {
     }
     throw new AuthRequestError(message, res.status, field);
   }
-  return (await res.json()) as T;
+  const parsed = await safeReadJson<T>(res);
+  if (parsed === null) {
+    throw new AuthRequestError('Server returned an unexpected empty or HTML response.', 502);
+  }
+  return parsed;
 }
 
 function adminHeaders(token: string, adminToken?: string | null): Record<string, string> {
@@ -148,6 +161,17 @@ export const AuthService = {
       method: 'GET',
       headers,
     });
+  },
+
+  checkUsernameAvailability(username: string): Promise<{
+    valid: boolean;
+    available: boolean;
+    reason?: string;
+  }> {
+    return requestAuth<{ valid: boolean; available: boolean; reason?: string }>(
+      `/api/auth/username-available?username=${encodeURIComponent(username)}`,
+      { method: 'GET' }
+    );
   },
 
   signup(params: {

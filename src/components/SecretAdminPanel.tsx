@@ -39,6 +39,7 @@ interface SecretAdminPanelProps {
   adminToken: string | null;
   onAdminTokenChange: (nextAdminToken: string | null) => void;
   onTwoFactorStatusChange: (enabled: boolean) => void;
+  onSessionExpired?: () => void;
 }
 
 type AdminPage = 'OVERVIEW' | 'CODES' | 'USERS' | 'SECURITY';
@@ -64,6 +65,7 @@ export function SecretAdminPanel({
   adminToken,
   onAdminTokenChange,
   onTwoFactorStatusChange,
+  onSessionExpired,
 }: SecretAdminPanelProps) {
   const [activePage, setActivePage] = useState<AdminPage>('OVERVIEW');
   const [statusLoading, setStatusLoading] = useState(false);
@@ -72,6 +74,7 @@ export function SecretAdminPanel({
   );
   const [setupData, setSetupData] = useState<AdminTwoFactorSetupResponse | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrError, setQrError] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [setupCode, setSetupCode] = useState('');
   const [recoveryCodesToSave, setRecoveryCodesToSave] = useState<string[] | null>(null);
@@ -113,6 +116,8 @@ export function SecretAdminPanel({
   onAdminTokenChangeRef.current = onAdminTokenChange;
   const onTwoFactorStatusChangeRef = useRef(onTwoFactorStatusChange);
   onTwoFactorStatusChangeRef.current = onTwoFactorStatusChange;
+  const onSessionExpiredRef = useRef(onSessionExpired);
+  onSessionExpiredRef.current = onSessionExpired;
   const initRunIdRef = useRef<number>(0);
 
   const loadOverview = useCallback(async (activeToken: string, activeAdminToken: string) => {
@@ -125,6 +130,10 @@ export function SecretAdminPanel({
       if (err instanceof AuthRequestError && err.status === 401) {
         onAdminTokenChangeRef.current(null);
         setOverview(null);
+        if (err.message.toLowerCase().includes('authentication required')) {
+          onSessionExpiredRef.current?.();
+          return;
+        }
       }
       setErrorMsg(err instanceof Error ? err.message : 'Unable to load admin overview.');
     } finally {
@@ -157,6 +166,11 @@ export function SecretAdminPanel({
       }
     } catch (err) {
       if (initRunIdRef.current !== runId) return;
+      if (err instanceof AuthRequestError && err.status === 401) {
+        onAdminTokenChangeRef.current(null);
+        onSessionExpiredRef.current?.();
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Unable to check admin status.');
     } finally {
       if (initRunIdRef.current === runId) {
@@ -169,6 +183,12 @@ export function SecretAdminPanel({
     if (!open || !token || !user?.isAdmin) {
       initRunIdRef.current += 1;
       setStatusLoading(false);
+      setSetupCode('');
+      setVerifyCode('');
+      setSecurityCodeInput('');
+      setConfirmDeleteId(null);
+      setConfirmReset2FA(false);
+      setErrorMsg(null);
       return;
     }
     void initializePanel();
@@ -180,19 +200,27 @@ export function SecretAdminPanel({
   useEffect(() => {
     if (!setupData?.otpauthUri) {
       setQrDataUrl(null);
+      setQrError(false);
       return;
     }
     let active = true;
+    setQrError(false);
     void QRCode.toDataURL(setupData.otpauthUri, {
       width: 200,
       margin: 2,
       color: { dark: '#0F172A', light: '#FFFFFF' },
     })
       .then((url) => {
-        if (active) setQrDataUrl(url);
+        if (active) {
+          setQrDataUrl(url);
+          setQrError(false);
+        }
       })
       .catch(() => {
-        if (active) setQrDataUrl(null);
+        if (active) {
+          setQrDataUrl(null);
+          setQrError(true);
+        }
       });
     return () => {
       active = false;
@@ -464,6 +492,9 @@ export function SecretAdminPanel({
                   onAdminTokenChangeRef.current(null);
                   setOverview(null);
                   setFreshCodes([]);
+                  setSecurityCodeInput('');
+                  setConfirmDeleteId(null);
+                  setConfirmReset2FA(false);
                 }}
                 className="tactile-key px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:text-slate-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
@@ -590,7 +621,11 @@ export function SecretAdminPanel({
                 ) : (
                   <div className="w-44 h-44 flex flex-col items-center justify-center gap-2 bg-slate-100 rounded-lg p-3 text-center">
                     <span className="text-xs text-slate-500">
-                      {setupData ? 'Generating QR...' : 'Setup key unavailable'}
+                      {!setupData
+                        ? 'Setup key unavailable'
+                        : qrError
+                        ? 'QR unavailable — use key below'
+                        : 'Generating QR...'}
                     </span>
                     {!setupData && (
                       <button

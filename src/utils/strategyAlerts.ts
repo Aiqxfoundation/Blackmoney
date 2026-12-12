@@ -15,6 +15,8 @@ export type StrategyAlertCode =
   | 'SELLERS_CONTROL_BELOW_FORMING'
   | 'BUYERS_CONTROL_ABOVE_FORMING'
   | 'FORMING_FIB_REVERSAL'
+  | 'RISKY_SHORT_BULL_POOL_HOLDS'
+  | 'RISKY_LONG_BEAR_POOL_HOLDS'
   | 'TRAP_INSIDE_FORMING'
   | 'WAIT_POOL_70'
   | 'WAIT_2361_CLOSE'
@@ -121,10 +123,32 @@ export function evaluateLiveStrategyAlert(params: {
   const gSell = (pool.mainPool?.goldenSellCount ?? 0) + (pool.formingPool?.goldenSellCount ?? 0);
   const hasGoldenBoost = gBuy + gSell > 0;
 
-  const poolMet70 = pool.meets70PctThreshold;
-  const poolPctStr = `${pool.absorptionPct.toFixed(1)}%`;
-
   const dir = analysis.setupDirection;
+  const poolMet70ForLong =
+    pool.meets70PctThreshold && pool.targetDirection === 'BULLISH_ABSORPTION';
+  const poolMet70ForShort =
+    pool.meets70PctThreshold && pool.targetDirection === 'BEARISH_DISTRIBUTION';
+  const drainedBearPoolForLong = Boolean(
+    analysis.trend === 'BULLISH' &&
+      dir === 'LONG' &&
+      analysis.signalStatus === 'CONFIRMED' &&
+      formFib?.channelDirection === 'BEARISH' &&
+      !(pool.targetDirection === 'BEARISH_DISTRIBUTION' && pool.absorptionPct > 30)
+  );
+  const drainedBullPoolForShort = Boolean(
+    analysis.trend === 'BEARISH' &&
+      dir === 'SHORT' &&
+      analysis.signalStatus === 'CONFIRMED' &&
+      formFib?.channelDirection === 'BULLISH' &&
+      !(pool.targetDirection === 'BULLISH_ABSORPTION' && pool.absorptionPct > 30)
+  );
+  const poolMet70 =
+    dir === 'LONG'
+      ? poolMet70ForLong
+      : dir === 'SHORT'
+      ? poolMet70ForShort
+      : pool.meets70PctThreshold;
+  const poolPctStr = `${pool.absorptionPct.toFixed(1)}%`;
   const main2361 = fib?.fib2361 ?? analysis.potentialEntry;
   const zoneLow = fib?.fib2361ZoneLow ?? null;
   const zoneHigh = fib?.fib2361ZoneHigh ?? null;
@@ -132,7 +156,7 @@ export function evaluateLiveStrategyAlert(params: {
   const targetPriceStr =
     analysis.primaryTarget !== null
       ? `$${formatPrice(analysis.primaryTarget)}`
-      : fib
+      : fib && fib.sourceChannelTier === 'PREVIOUS'
       ? `$${formatPrice(fib.fib100)}`
       : '—';
   const stopPriceStr =
@@ -151,13 +175,6 @@ export function evaluateLiveStrategyAlert(params: {
       ? 'Short Below'
       : 'Entry Trigger';
 
-  const entryPriceLabel =
-    dir === 'LONG' && main2361 !== null
-      ? `Long > ${triggerStr}`
-      : dir === 'SHORT' && main2361 !== null
-      ? `Short < ${triggerStr}`
-      : 'Avoid Entry';
-
   const invalidationLabel =
     dir === 'LONG'
       ? zoneLow !== null
@@ -175,15 +192,29 @@ export function evaluateLiveStrategyAlert(params: {
       ? `Main 0% $${formatPrice(fib.fib0)}`
       : '—';
 
-  // Closed candle status against Main 23.61%
+  // Closed candle status against Main 23.61% & Forming 23.61%
   const closedAboveMain2361 = Boolean(
     fib && (lastClosed ? lastClosed.close >= fib.fib2361 : analysis.currentPrice >= fib.fib2361)
   );
   const closedBelowMain2361 = Boolean(
     fib && (lastClosed ? lastClosed.close <= fib.fib2361 : analysis.currentPrice <= fib.fib2361)
   );
+  const closedAboveForming2361 = Boolean(
+    formFib &&
+      (lastClosed ? lastClosed.close >= formFib.fib2361 : analysis.currentPrice >= formFib.fib2361)
+  );
+  const closedBelowForming2361 = Boolean(
+    formFib &&
+      (lastClosed ? lastClosed.close <= formFib.fib2361 : analysis.currentPrice <= formFib.fib2361)
+  );
   const closedBeyond2361 =
-    dir === 'LONG' ? closedAboveMain2361 : dir === 'SHORT' ? closedBelowMain2361 : false;
+    dir === 'LONG'
+      ? closedAboveMain2361 ||
+        Boolean(poolMet70ForLong && formFib?.channelDirection === 'BULLISH' && closedAboveForming2361)
+      : dir === 'SHORT'
+      ? closedBelowMain2361 ||
+        Boolean(poolMet70ForShort && formFib?.channelDirection === 'BEARISH' && closedBelowForming2361)
+      : false;
 
   // Did a recent candle wick across Main 23.61% and close back inside (false break / trap)?
   const wickRejectedMainLong = Boolean(
@@ -267,56 +298,185 @@ export function evaluateLiveStrategyAlert(params: {
     };
   }
 
-  // 2. CONFIRMED BREAKOUT — Pure 23.61% candle close + 70% Pool Health (without Golden gate)
-  if (dir === 'LONG' && closedAboveMain2361 && poolMet70 && main2361 !== null) {
+  // 1B. RISKY SHORT BLOCKED WHILE BULLISH FORMING POOL HOLDS > 30% (e.g. 97.2% not sold off)
+  if (
+    analysis.trend === 'BEARISH' &&
+    fib &&
+    formFib &&
+    formFib.channelDirection === 'BULLISH' &&
+    pool.targetDirection === 'BULLISH_ABSORPTION' &&
+    pool.absorptionPct > 30 &&
+    analysis.currentPrice < formFib.fib2361
+  ) {
+    const f2361Str = `$${formatPrice(formFib.fib2361)}`;
+    const fPeakStr = `$${formatPrice(formFib.fib0)}`;
+    const fExtremeStr = `$${formatPrice(formFib.fib100)}`;
+    const mainBrokenNote = closedBelowMain2361
+      ? `Dipped below Main ${triggerStr}, but `
+      : `Below F 23.61% (${f2361Str}), while `;
+
     return {
-      code: 'CONFIRMED_LONG',
-      severity: 'CONFIRMED',
-      stateKey: `CONFIRMED_LONG:${triggerStr}`,
-      decisionLabel: 'LONG',
-      publicDecisionLabel: 'LONG',
-      advanceHeadline: `Confirmed Breakout · Long Above ${triggerStr}`,
-      publicHeadline: 'Confirmed Long · Structure & Pool Aligned',
-      advanceBrief: `Closed above Main 23.61% (${triggerStr}) with ${poolPctStr} pool${
-        hasGoldenBoost ? ' + Golden Vol' : ''
-      } — targets ${targetPriceStr}; invalidates ${invalidationLabel}.`,
-      publicBrief: `Bullish close and pool health aligned on ${tfLabel} — favor Long while structure holds.`,
-      entryActionTitle: 'Long Above',
-      entryPriceLabel: `Long > ${triggerStr}`,
-      invalidationLabel,
-      targetLabel: targetPriceStr,
-      stopLabel: stopPriceStr,
-      closedBeyond2361: true,
-      poolMet70: true,
+      code: 'RISKY_SHORT_BULL_POOL_HOLDS',
+      severity: 'TRAP',
+      stateKey: `RISKY_SHORT_BULL_POOL:${f2361Str}:${pool.meets70PctThreshold ? 'STRONG' : 'MID'}`,
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      advanceHeadline: poolMet70ForLong
+        ? `Waiting Mode · Avoid Risky Short (Pool Holds ${poolPctStr})`
+        : `Waiting Mode · Avoid Short Until Pool ≤ 30% (${poolPctStr})`,
+      publicHeadline: `Waiting Mode · Risky Short Blocked (Pool Holds ${poolPctStr})`,
+      advanceBrief: `${mainBrokenNote}Forming Pool still holds ${poolPctStr} (>30%) — 1) Long > ${f2361Str} continues bullish · 2) Short only if Pool drops ≤ 30% -> ${fExtremeStr}.`,
+      publicBrief: `Price broke below support, but Forming buying pool still holds ${poolPctStr}. Avoid Short; wait for Long above ${f2361Str} or pool drain below 30%.`,
+      entryActionTitle: '2 Scenarios',
+      entryPriceLabel: `Long > ${f2361Str} · Short ≤30%`,
+      invalidationLabel: `Risky Short · Holds ${poolPctStr}`,
+      targetLabel: `${fPeakStr} / ${fExtremeStr}`,
+      stopLabel: `F Low ${fExtremeStr}`,
+      closedBeyond2361: false,
+      poolMet70: poolMet70ForLong,
       hasGoldenBoost,
-      toastTitle: `Confirmed Long · ${tfLabel}`,
-      toastMessage: `Closed above ${triggerStr} with ${poolPctStr} pool health. Target ${targetPriceStr}.`,
+      toastTitle: `Avoid Risky Short · ${tfLabel}`,
+      toastMessage: `Pool still holds ${poolPctStr}. Long > ${f2361Str}, or wait until pool ≤ 30% before Short.`,
     };
   }
 
-  if (dir === 'SHORT' && closedBelowMain2361 && poolMet70 && main2361 !== null) {
+  // 1C. MIRROR: RISKY LONG BLOCKED WHILE BEARISH FORMING POOL HOLDS > 30%
+  if (
+    analysis.trend === 'BULLISH' &&
+    fib &&
+    formFib &&
+    formFib.channelDirection === 'BEARISH' &&
+    pool.targetDirection === 'BEARISH_DISTRIBUTION' &&
+    pool.absorptionPct > 30 &&
+    analysis.currentPrice > formFib.fib2361
+  ) {
+    const f2361Str = `$${formatPrice(formFib.fib2361)}`;
+    const fLowStr = `$${formatPrice(formFib.fib0)}`;
+    const fExtremeStr = `$${formatPrice(formFib.fib100)}`;
+    const mainBrokenNote = closedAboveMain2361
+      ? `Bounced above Main ${triggerStr}, but `
+      : `Above F 23.61% (${f2361Str}), while `;
+
     return {
-      code: 'CONFIRMED_SHORT',
+      code: 'RISKY_LONG_BEAR_POOL_HOLDS',
+      severity: 'TRAP',
+      stateKey: `RISKY_LONG_BEAR_POOL:${f2361Str}:${pool.meets70PctThreshold ? 'STRONG' : 'MID'}`,
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      advanceHeadline: poolMet70ForShort
+        ? `Waiting Mode · Avoid Risky Long (Sell Pool Holds ${poolPctStr})`
+        : `Waiting Mode · Avoid Long Until Pool ≤ 30% (${poolPctStr})`,
+      publicHeadline: `Waiting Mode · Risky Long Blocked (Sell Pool Holds ${poolPctStr})`,
+      advanceBrief: `${mainBrokenNote}Bearish Forming Pool holds ${poolPctStr} (>30%) — 1) Short < ${f2361Str} continues bearish · 2) Long only if Pool drops ≤ 30% -> ${fExtremeStr}.`,
+      publicBrief: `Price bounced above resistance, but selling pool still holds ${poolPctStr}. Avoid Long until pool drops below 30%.`,
+      entryActionTitle: '2 Scenarios',
+      entryPriceLabel: `Short < ${f2361Str} · Long ≤30%`,
+      invalidationLabel: `Risky Long · Holds ${poolPctStr}`,
+      targetLabel: `${fLowStr} / ${fExtremeStr}`,
+      stopLabel: `F Peak ${fExtremeStr}`,
+      closedBeyond2361: false,
+      poolMet70: poolMet70ForShort,
+      hasGoldenBoost,
+      toastTitle: `Avoid Risky Long · ${tfLabel}`,
+      toastMessage: `Sell pool still holds ${poolPctStr}. Short < ${f2361Str}, or wait until pool ≤ 30% before Long.`,
+    };
+  }
+
+  // 2. CONFIRMED BREAKOUT — Pure 23.61% candle close + directional 70% Pool Health (or Forming Pool drained <= 30%)
+  if (
+    dir === 'LONG' &&
+    closedBeyond2361 &&
+    (poolMet70ForLong || (drainedBearPoolForLong && closedAboveMain2361 && closedAboveForming2361)) &&
+    main2361 !== null
+  ) {
+    const triggeredOnForming = Boolean(
+      formFib &&
+        formFib.channelDirection === 'BULLISH' &&
+        closedAboveForming2361 &&
+        !closedAboveMain2361
+    );
+    const activeLongTrigger = triggeredOnForming && formFib ? `$${formatPrice(formFib.fib2361)}` : triggerStr;
+    const activeLongInvalidation =
+      triggeredOnForming && formFib
+        ? `Close < $${formatPrice(formFib.fib2361ZoneLow)}`
+        : invalidationLabel;
+    const confirmedPoolNote = poolMet70ForLong
+      ? `${poolPctStr} bullish pool`
+      : `sell pool drained ≤30% (${poolPctStr})`;
+    return {
+      code: 'CONFIRMED_LONG',
       severity: 'CONFIRMED',
-      stateKey: `CONFIRMED_SHORT:${triggerStr}`,
-      decisionLabel: 'SHORT',
-      publicDecisionLabel: 'SHORT',
-      advanceHeadline: `Confirmed Breakdown · Short Below ${triggerStr}`,
-      publicHeadline: 'Confirmed Short · Structure & Pool Aligned',
-      advanceBrief: `Closed below Main 23.61% (${triggerStr}) with ${poolPctStr} pool${
+      stateKey: `CONFIRMED_LONG:${activeLongTrigger}:${poolMet70ForLong ? '70' : 'DRAIN30'}`,
+      decisionLabel: 'LONG',
+      publicDecisionLabel: 'LONG',
+      advanceHeadline: poolMet70ForLong
+        ? `Confirmed Breakout · Long Above ${activeLongTrigger}`
+        : `Confirmed Breakout · Sell Pool ≤ 30% (${poolPctStr})`,
+      publicHeadline: 'Confirmed Long · Structure & Pool Aligned',
+      advanceBrief: `Closed above ${activeLongTrigger} with ${confirmedPoolNote}${
         hasGoldenBoost ? ' + Golden Vol' : ''
-      } — targets ${targetPriceStr}; invalidates ${invalidationLabel}.`,
-      publicBrief: `Bearish close and pool health aligned on ${tfLabel} — favor Short while pressure holds.`,
-      entryActionTitle: 'Short Below',
-      entryPriceLabel: `Short < ${triggerStr}`,
-      invalidationLabel,
+      } — targets ${targetPriceStr}; invalidates ${activeLongInvalidation}.`,
+      publicBrief: `Bullish close and pool confirmation aligned on ${tfLabel} — favor Long while structure holds.`,
+      entryActionTitle: 'Long Above',
+      entryPriceLabel: `Long > ${activeLongTrigger}`,
+      invalidationLabel: activeLongInvalidation,
       targetLabel: targetPriceStr,
       stopLabel: stopPriceStr,
       closedBeyond2361: true,
-      poolMet70: true,
+      poolMet70: poolMet70ForLong,
+      hasGoldenBoost,
+      toastTitle: `Confirmed Long · ${tfLabel}`,
+      toastMessage: `Closed above ${activeLongTrigger} (${confirmedPoolNote}). Target ${targetPriceStr}.`,
+    };
+  }
+
+  if (
+    dir === 'SHORT' &&
+    closedBeyond2361 &&
+    (poolMet70ForShort || (drainedBullPoolForShort && closedBelowMain2361 && closedBelowForming2361)) &&
+    main2361 !== null
+  ) {
+    const triggeredOnForming = Boolean(
+      formFib &&
+        formFib.channelDirection === 'BEARISH' &&
+        closedBelowForming2361 &&
+        !closedBelowMain2361
+    );
+    const activeShortTrigger =
+      triggeredOnForming && formFib ? `$${formatPrice(formFib.fib2361)}` : triggerStr;
+    const activeShortInvalidation =
+      triggeredOnForming && formFib
+        ? `Close > $${formatPrice(formFib.fib2361ZoneHigh)}`
+        : invalidationLabel;
+    const confirmedPoolNote = poolMet70ForShort
+      ? `${poolPctStr} bearish pool`
+      : `forming pool drained ≤30% (${poolPctStr})`;
+    const drainedTargetStr =
+      !poolMet70ForShort && formFib ? `$${formatPrice(formFib.fib100)}` : targetPriceStr;
+    return {
+      code: 'CONFIRMED_SHORT',
+      severity: 'CONFIRMED',
+      stateKey: `CONFIRMED_SHORT:${activeShortTrigger}:${poolMet70ForShort ? '70' : 'DRAIN30'}`,
+      decisionLabel: 'SHORT',
+      publicDecisionLabel: 'SHORT',
+      advanceHeadline: poolMet70ForShort
+        ? `Confirmed Breakdown · Short Below ${activeShortTrigger}`
+        : `Confirmed Breakdown · Pool ≤ 30% (${poolPctStr}) -> ${drainedTargetStr}`,
+      publicHeadline: 'Confirmed Short · Structure & Pool Aligned',
+      advanceBrief: `Closed below ${activeShortTrigger} with ${confirmedPoolNote}${
+        hasGoldenBoost ? ' + Golden Vol' : ''
+      } — targets ${drainedTargetStr}; invalidates ${activeShortInvalidation}.`,
+      publicBrief: `Bearish close and pool confirmation aligned on ${tfLabel} — favor Short while pressure holds.`,
+      entryActionTitle: 'Short Below',
+      entryPriceLabel: `Short < ${activeShortTrigger}`,
+      invalidationLabel: activeShortInvalidation,
+      targetLabel: drainedTargetStr,
+      stopLabel: stopPriceStr,
+      closedBeyond2361: true,
+      poolMet70: poolMet70ForShort,
       hasGoldenBoost,
       toastTitle: `Confirmed Short · ${tfLabel}`,
-      toastMessage: `Closed below ${triggerStr} with ${poolPctStr} pool health. Target ${targetPriceStr}.`,
+      toastMessage: `Closed below ${activeShortTrigger} (${confirmedPoolNote}). Target ${drainedTargetStr}.`,
     };
   }
 
@@ -550,7 +710,43 @@ export function evaluateLiveStrategyAlert(params: {
     };
   }
 
-  // 9. NEUTRAL WAIT
+  // 9. BEARISH FORMING VS BUYERS LEAD POOL CONFLICT (Bullish Main + Bearish Forming <= F 23.61% + Buyers Lead Pool)
+  if (
+    dir === 'NONE' &&
+    analysis.trend === 'BULLISH' &&
+    analysis.formingTrend === 'BEARISH' &&
+    fib &&
+    formFib &&
+    !poolMet70
+  ) {
+    const f2361Str = `$${formatPrice(formFib.fib2361)}`;
+    const isBalancedZero = pool.healthStatus === 'NO_DATA';
+    return {
+      code: 'WAIT_NEUTRAL',
+      severity: 'TRAP',
+      stateKey: `WAIT_CONFLICT_BULL_MAIN:${f2361Str}`,
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      advanceHeadline: isBalancedZero
+        ? 'Waiting Mode · Balanced Pool (0%) — Avoid Entry'
+        : `Waiting Mode · Bearish Forming vs Buyers Lead Pool (${poolPctStr})`,
+      publicHeadline: 'Waiting Mode · Mixed Structure — Avoid Entry',
+      advanceBrief: `Below F 23.61% (${f2361Str}) in Bearish Forming, while Buyers lead pool (${pool.healthLabel.toLowerCase()}) — avoid Long & Short until > ${f2361Str} or 70%+ bearish distribution.`,
+      publicBrief: `Structure and volume pool conflict on ${tfLabel}. Avoid entry until a clear breakout or check higher timeframes.`,
+      entryActionTitle: 'Key Hurdles',
+      entryPriceLabel: `F > ${f2361Str} · M > ${triggerStr}`,
+      invalidationLabel: `F Low $${formatPrice(formFib.fib0)}`,
+      targetLabel: targetPriceStr,
+      stopLabel: `F Low $${formatPrice(formFib.fib0)}`,
+      closedBeyond2361: false,
+      poolMet70: false,
+      hasGoldenBoost,
+      toastTitle: `Waiting Mode · ${tfLabel}`,
+      toastMessage: `Bearish Forming below ${f2361Str} conflicts with Buyers Lead pool. Wait for confirmation.`,
+    };
+  }
+
+  // 10. NEUTRAL WAIT
   return {
     code: 'WAIT_NEUTRAL',
     severity: 'WAIT',

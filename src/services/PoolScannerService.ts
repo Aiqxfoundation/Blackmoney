@@ -1,4 +1,5 @@
 import type { PoolScannerResponse } from '../types/market';
+import { AuthRequestError } from './AuthService';
 
 export const PoolScannerService = {
   async fetch15mPoolTop20(token: string, fresh = false): Promise<PoolScannerResponse> {
@@ -10,19 +11,29 @@ export const PoolScannerService = {
       },
     });
 
-    if (!res.ok) {
-      let message = `Unable to run 15M Pool scanner (${res.status})`;
+    const text = await res.text();
+    const trimmed = text.trim();
+    let parsed: unknown = null;
+    if (trimmed && !trimmed.startsWith('<')) {
       try {
-        const body = (await res.json()) as { error?: unknown };
-        if (typeof body?.error === 'string' && body.error.trim().length > 0) {
-          message = body.error;
-        }
+        parsed = JSON.parse(trimmed);
       } catch {
-        // Ignore parse failures
+        parsed = null;
       }
-      throw new Error(message);
     }
 
-    return (await res.json()) as PoolScannerResponse;
+    if (!res.ok) {
+      const errObj = parsed as { error?: unknown } | null;
+      const message =
+        typeof errObj?.error === 'string' && errObj.error.trim().length > 0
+          ? errObj.error
+          : `Unable to run 15M Pool scanner (${res.status})`;
+      throw new AuthRequestError(message, res.status);
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      throw new AuthRequestError('Scanner endpoint returned an unexpected response.', 502);
+    }
+    return parsed as PoolScannerResponse;
   },
 };

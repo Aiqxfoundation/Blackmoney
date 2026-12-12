@@ -8,6 +8,8 @@ import {
   Clock,
   Eye,
   EyeOff,
+  Flame,
+  History,
   KeyRound,
   Layers,
   LogOut,
@@ -62,8 +64,8 @@ import { UserHistoryPanel } from './components/UserHistoryPanel';
 import { LiveAlertToasts, type LiveAlertToastItem } from './components/LiveAlertToasts';
 import { AdvanceAccessModal } from './components/AdvanceAccessModal';
 import { SecretAdminPanel } from './components/SecretAdminPanel';
-import { StrategyBookModal } from './components/StrategyBookModal';
 import {
+  AuthRequestError,
   AuthService,
   type AuthSessionResponse,
   type PublicAuthUser,
@@ -109,6 +111,7 @@ export default function App() {
 
   // Candle & Live Connection State
   const [candles, setCandles] = useState<Candle[]>([]);
+  const [candlesScope, setCandlesScope] = useState<{ symbol: string; timeframe: Timeframe } | null>(null);
   const [provider, setProvider] = useState<MarketProvider>('Binance');
   const [hasOrderSideVolume, setHasOrderSideVolume] = useState<boolean>(true);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('RECONNECTING');
@@ -129,14 +132,12 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const lastMtfSymbolRef = useRef<string>('BTCUSDT');
   const [isFullChart, setIsFullChart] = useState<boolean>(false);
-  const [bookOpen, setBookOpen] = useState<boolean>(false);
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState<boolean>(false);
   const overlaysMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Public + Advance Auth & View Mode State (in-memory Bearer session only)
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<PublicAuthUser | null>(null);
-  const [canSetupInitialCode, setCanSetupInitialCode] = useState<boolean>(false);
   const [accessModalOpen, setAccessModalOpen] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'PUBLIC' | 'ADVANCE'>('PUBLIC');
 
@@ -152,7 +153,7 @@ export default function App() {
   const [scannerData, setScannerData] = useState<PoolScannerResponse | null>(null);
   const [scannerLoading, setScannerLoading] = useState<boolean>(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<'SCANNER' | 'HISTORY'>('HISTORY');
+  const [workspaceView, setWorkspaceView] = useState<'CHART' | 'OPPORTUNITIES' | 'HISTORY'>('CHART');
   const pendingAutoAnalyzeRef = useRef<{ symbol: string; timeframe: Timeframe } | null>(null);
   const lastLiveHistorySyncRef = useRef<number>(0);
   const [liveAlertToasts, setLiveAlertToasts] = useState<LiveAlertToastItem[]>([]);
@@ -165,12 +166,10 @@ export default function App() {
     void AuthService.getSession()
       .then((res) => {
         if (!active) return;
-        setCanSetupInitialCode(res.canSetupInitialCode);
         if (res.user) {
           setAuthUser(res.user);
           if (res.user.premiumActive) {
             setViewMode('ADVANCE');
-            setWorkspaceTab('SCANNER');
           }
         }
       })
@@ -188,35 +187,14 @@ export default function App() {
     };
   }, []);
 
-  const loadUserHistory = useCallback(async (token: string) => {
-    setHistoryLoading(true);
-    try {
-      const res = await UserHistoryService.fetchHistory(token);
-      setTrackedHistory(res.records);
-    } catch {
-      // Ignore history fetch errors gracefully
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!authToken) {
-      return;
-    }
-    void loadUserHistory(authToken);
-  }, [authToken, loadUserHistory]);
-
   const handleSessionUpdated = useCallback((res: AuthSessionResponse) => {
     if (res.token) setAuthToken(res.token);
     setAuthUser(res.user);
-    setCanSetupInitialCode(res.canSetupInitialCode);
     if (res.user?.premiumActive) {
       setViewMode('ADVANCE');
-      setWorkspaceTab('SCANNER');
     } else {
       setViewMode('PUBLIC');
-      setWorkspaceTab('HISTORY');
+      setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
     }
     if (!res.user?.isAdmin) {
       setAdminToken(null);
@@ -231,7 +209,7 @@ export default function App() {
     setAdminPanelOpen(false);
     brandTapCountRef.current = 0;
     setViewMode('PUBLIC');
-    setWorkspaceTab('HISTORY');
+    setWorkspaceView('CHART');
     setTrackedHistory([]);
     setScannerData(null);
     setScannerError(null);
@@ -327,6 +305,7 @@ export default function App() {
 
   const wsServiceRef = useRef<LiveWebSocketService | null>(null);
   const activeRunIdRef = useRef<number>(0);
+  const repairedStaleTargetsRef = useRef<Set<string>>(new Set());
   const liveTickBufferRef = useRef<{
     candle: Candle;
     provider: MarketProvider;
@@ -367,16 +346,23 @@ export default function App() {
     return () => clearInterval(timer);
   }, [loadSymbols, mergeVerifiedSymbols]);
 
-  // Deterministic Single-Timeframe Analysis derived directly from live candles
+  const candlesMatchActiveScope =
+    !isLoadingChart &&
+    candles.length > 0 &&
+    candlesScope !== null &&
+    candlesScope.symbol === selectedSymbol &&
+    candlesScope.timeframe === timeframe;
+
+  // Deterministic Single-Timeframe Analysis derived strictly from live candles matching the active symbol/timeframe
   const singleAnalysis = useMemo<SingleTimeframeAnalysis | null>(() => {
-    if (candles.length < 15) return null;
+    if (!candlesMatchActiveScope || candles.length < 15) return null;
     return StrategyValidationEngine.analyzeSingleTimeframe(
       candles,
       timeframe,
       hasOrderSideVolume,
       fibOrientation
     );
-  }, [candles, timeframe, hasOrderSideVolume, fibOrientation]);
+  }, [candlesMatchActiveScope, candles, timeframe, hasOrderSideVolume, fibOrientation]);
 
   // Locked Main Channel Pool + Click-to-Count Live Forming Pool Snapshot
   const [countedPoolState, setCountedPoolState] = useState<{
@@ -408,7 +394,12 @@ export default function App() {
   const displayedVolumePool = useMemo<VolumePoolComparison | null>(() => {
     if (!singleAnalysis) return null;
     const key = `${selectedSymbol}:${timeframe}`;
-    if (countedPoolState && countedPoolState.key === key) {
+    const mainId = singleAnalysis.mainChannel?.id ?? null;
+    if (
+      countedPoolState &&
+      countedPoolState.key === key &&
+      countedPoolState.mainChannelId === mainId
+    ) {
       return countedPoolState.pool;
     }
     return singleAnalysis.volumePool;
@@ -424,14 +415,18 @@ export default function App() {
   }, [singleAnalysis, displayedVolumePool]);
 
   const handleCountLiveVolume = useCallback(async () => {
-    if (isCountingLive) return;
+    if (isCountingLive || !candlesMatchActiveScope) return;
     setIsCountingLive(true);
-    const key = `${selectedSymbol}:${timeframe}`;
+    const runSnapshot = activeRunIdRef.current;
+    const reqSymbol = selectedSymbol;
+    const reqTimeframe = timeframe;
+    const key = `${reqSymbol}:${reqTimeframe}`;
     try {
       const [freshRes, tfData] = await Promise.all([
-        HistoricalCandleService.fetchKlines(selectedSymbol, timeframe, 1000, undefined, true),
-        MarketDataService.fetchTradeFlow(selectedSymbol).catch(() => null),
+        HistoricalCandleService.fetchKlines(reqSymbol, reqTimeframe, 1000, undefined, true),
+        MarketDataService.fetchTradeFlow(reqSymbol).catch(() => null),
       ]);
+      if (activeRunIdRef.current !== runSnapshot) return;
       if (tfData) setTradeFlow(tfData);
 
       const merged =
@@ -443,6 +438,7 @@ export default function App() {
           : freshRes.candles;
 
       setCandles(merged);
+      setCandlesScope({ symbol: reqSymbol, timeframe: reqTimeframe });
       setProvider(freshRes.provider);
       setHasOrderSideVolume(freshRes.hasOrderSideVolume);
       setLastUpdateMs(freshRes.fetchedAt);
@@ -450,7 +446,7 @@ export default function App() {
       if (merged.length >= 15) {
         const freshAnalysis = StrategyValidationEngine.analyzeSingleTimeframe(
           merged,
-          timeframe,
+          reqTimeframe,
           freshRes.hasOrderSideVolume,
           fibOrientation
         );
@@ -462,7 +458,7 @@ export default function App() {
         });
       }
     } catch {
-      if (singleAnalysis) {
+      if (activeRunIdRef.current === runSnapshot && singleAnalysis) {
         setCountedPoolState({
           key,
           mainChannelId: singleAnalysis.mainChannel?.id ?? null,
@@ -473,7 +469,7 @@ export default function App() {
     } finally {
       setIsCountingLive(false);
     }
-  }, [isCountingLive, selectedSymbol, timeframe, candles, fibOrientation, singleAnalysis]);
+  }, [isCountingLive, candlesMatchActiveScope, selectedSymbol, timeframe, candles, fibOrientation, singleAnalysis]);
 
   const activeMtf = mode === 'LONG_TERM' ? longTermMtf : shortTermMtf;
 
@@ -510,6 +506,41 @@ export default function App() {
     },
     []
   );
+
+  const handleSessionExpired = useCallback(() => {
+    handleSignOut();
+    pushAlertToast({
+      symbol: selectedSymbol,
+      timeframe,
+      severity: 'WAIT',
+      title: 'Session Expired',
+      message: 'Please sign in again to sync saved setups and scanner.',
+    });
+  }, [handleSignOut, pushAlertToast, selectedSymbol, timeframe]);
+
+  const loadUserHistory = useCallback(
+    async (token: string) => {
+      setHistoryLoading(true);
+      try {
+        const res = await UserHistoryService.fetchHistory(token);
+        setTrackedHistory(res.records);
+      } catch (err) {
+        if (err instanceof AuthRequestError && err.status === 401) {
+          handleSessionExpired();
+        }
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [handleSessionExpired]
+  );
+
+  useEffect(() => {
+    if (!authToken) {
+      return;
+    }
+    void loadUserHistory(authToken);
+  }, [authToken, loadUserHistory]);
 
   // Full BLACKMONEY Analysis workflow (MTF)
   const handleAnalyze = useCallback(
@@ -571,6 +602,7 @@ export default function App() {
     async (sym: string, tf: Timeframe, triggerFullAnalyze = true) => {
       const runId = ++activeRunIdRef.current;
       setIsLoadingChart(true);
+      setCandlesScope(null);
       setCandles([]);
       setTradeFlow(null);
       setChartError(null);
@@ -595,18 +627,23 @@ export default function App() {
         if (activeRunIdRef.current !== runId) return;
 
         setCandles(res.candles);
+        setCandlesScope({ symbol: sym, timeframe: tf });
         setProvider(res.provider);
         setHasOrderSideVolume(res.hasOrderSideVolume);
         setLastUpdateMs(res.fetchedAt);
-        setFallbackNotice(res.fallbackReason ? `Using ${res.provider}: ${res.fallbackReason}` : null);
+        setFallbackNotice(res.fallbackReason ?? null);
         setIsLoadingChart(false);
 
-        // Fetch live order-side tradeflow from Binance
-        void MarketDataService.fetchTradeFlow(sym).then((tfData) => {
-          if (activeRunIdRef.current === runId) {
-            setTradeFlow(tfData);
-          }
-        });
+        // Fetch live order-side tradeflow from Binance only when pair is served by Binance
+        if (res.provider === 'Binance') {
+          void MarketDataService.fetchTradeFlow(sym).then((tfData) => {
+            if (activeRunIdRef.current === runId) {
+              setTradeFlow(tfData);
+            }
+          });
+        } else {
+          setTradeFlow(null);
+        }
 
         const applyLiveCandle = (liveCandle: Candle, liveProv: MarketProvider, expectedRunId: number) => {
           if (activeRunIdRef.current !== expectedRunId) return;
@@ -677,7 +714,7 @@ export default function App() {
             setConnectionStatus(status);
             setConnectionDetail(detail);
           },
-        });
+        }, res.provider);
 
         if (triggerFullAnalyze) {
           const targetMode: AnalysisMode = LONG_TERM_TIMEFRAMES.includes(tf)
@@ -776,17 +813,20 @@ export default function App() {
             archivePreviousForPair
           );
           setTrackedHistory(res.records);
-        } catch {
+        } catch (err) {
+          if (err instanceof AuthRequestError && err.status === 401) {
+            handleSessionExpired();
+          }
           // Keep optimistic in-memory record if request fails transiently
         }
       }
     },
-    [authToken]
+    [authToken, handleSessionExpired]
   );
 
   const handleRunAnalyze = useCallback(
     async (archivePrevious = true) => {
-      if (candles.length < 15) return;
+      if (!candlesMatchActiveScope || candles.length < 15) return;
       const computed =
         singleAnalysis ??
         StrategyValidationEngine.analyzeSingleTimeframe(
@@ -817,6 +857,7 @@ export default function App() {
       }
     },
     [
+      candlesMatchActiveScope,
       candles,
       singleAnalysis,
       timeframe,
@@ -857,17 +898,19 @@ export default function App() {
         try {
           const res = await UserHistoryService.deleteRecord(authToken, recordId);
           setTrackedHistory(res.records);
-        } catch {
-          // Ignore delete error
+        } catch (err) {
+          if (err instanceof AuthRequestError && err.status === 401) {
+            handleSessionExpired();
+          }
         }
       }
     },
-    [authToken]
+    [authToken, handleSessionExpired]
   );
 
   // Auto-run MTF refresh only when user returns to an already TRACKING timeframe or clicked Open 15M from Scanner
   useEffect(() => {
-    if (isLoadingChart || candles.length < 15) return;
+    if (!candlesMatchActiveScope || candles.length < 15) return;
 
     const pending = pendingAutoAnalyzeRef.current;
     if (pending && pending.symbol === selectedSymbol && pending.timeframe === timeframe) {
@@ -880,7 +923,7 @@ export default function App() {
       void handleAnalyze(selectedSymbol, mode, timeframe, candles, hasOrderSideVolume);
     }
   }, [
-    isLoadingChart,
+    candlesMatchActiveScope,
     candles,
     selectedSymbol,
     timeframe,
@@ -894,7 +937,14 @@ export default function App() {
 
   // Monitor live candles against TRACKING record to lock TARGET_REACHED automatically
   useEffect(() => {
-    if (!activeTrackedRecord || activeTrackedRecord.status !== 'TRACKING' || candles.length === 0) {
+    if (
+      !candlesMatchActiveScope ||
+      !activeTrackedRecord ||
+      activeTrackedRecord.status !== 'TRACKING' ||
+      activeTrackedRecord.symbol !== selectedSymbol ||
+      activeTrackedRecord.timeframe !== timeframe ||
+      candles.length === 0
+    ) {
       return;
     }
     const updated = evaluateLiveTrackingUpdate(activeTrackedRecord, candles, displayedVolumePool);
@@ -923,12 +973,69 @@ export default function App() {
     }
     void persistTrackedRecord(updated, false);
   }, [
+    candlesMatchActiveScope,
     activeTrackedRecord,
+    selectedSymbol,
+    timeframe,
     candles,
     displayedVolumePool,
     persistTrackedRecord,
     pushAlertToast,
     effectiveAdvanceMode,
+  ]);
+
+  // Auto-reconcile legacy false pre-lock TARGET_REACHED records where an active Forming Channel & Pool developed later
+  useEffect(() => {
+    if (
+      !candlesMatchActiveScope ||
+      !activeTrackedRecord ||
+      activeTrackedRecord.status !== 'TARGET_REACHED' ||
+      activeTrackedRecord.symbol !== selectedSymbol ||
+      activeTrackedRecord.timeframe !== timeframe ||
+      !singleAnalysis ||
+      candles.length < 15
+    ) {
+      return;
+    }
+    const forming = singleAnalysis.secondaryChannel;
+    const hitTs = activeTrackedRecord.targetHitAt;
+    if (
+      hitTs === null ||
+      hitTs >= activeTrackedRecord.lockedAt ||
+      !forming ||
+      forming.tier !== 'FORMING' ||
+      forming.endTime * 1000 <= hitTs
+    ) {
+      return;
+    }
+    if (repairedStaleTargetsRef.current.has(activeTrackedRecord.id)) {
+      return;
+    }
+    repairedStaleTargetsRef.current.add(activeTrackedRecord.id);
+
+    const pool = displayedVolumePool ?? singleAnalysis.volumePool;
+    const repaired = buildLockedRecordFromAnalysis({
+      id: activeTrackedRecord.id,
+      symbol: selectedSymbol,
+      timeframe,
+      mode,
+      analysis: singleAnalysis,
+      pool,
+      candles,
+      nowMs: Date.now(),
+      note: activeTrackedRecord.note,
+    });
+    void persistTrackedRecord(repaired, false);
+  }, [
+    candlesMatchActiveScope,
+    activeTrackedRecord,
+    selectedSymbol,
+    timeframe,
+    singleAnalysis,
+    candles,
+    displayedVolumePool,
+    mode,
+    persistTrackedRecord,
   ]);
 
   // Emit brief live alert toasts only on state transitions for the active analyzed timeframe
@@ -972,6 +1079,10 @@ export default function App() {
         const res = await PoolScannerService.fetch15mPoolTop20(authToken, fresh);
         setScannerData(res);
       } catch (err) {
+        if (err instanceof AuthRequestError && err.status === 401) {
+          handleSessionExpired();
+          return;
+        }
         setScannerError(
           err instanceof Error ? err.message : 'Unable to scan 15M Pool Health opportunities.'
         );
@@ -979,18 +1090,18 @@ export default function App() {
         setScannerLoading(false);
       }
     },
-    [authToken, effectiveAdvanceMode]
+    [authToken, effectiveAdvanceMode, handleSessionExpired]
   );
 
   useEffect(() => {
-    if (effectiveAdvanceMode && workspaceTab === 'SCANNER' && !scannerData && !scannerLoading) {
+    if (authToken && effectiveAdvanceMode && !scannerData && !scannerLoading && !scannerError) {
       void load15mScanner(false);
     }
-  }, [effectiveAdvanceMode, workspaceTab, scannerData, scannerLoading, load15mScanner]);
+  }, [authToken, effectiveAdvanceMode, scannerData, scannerLoading, scannerError, load15mScanner]);
 
   // Historical pagination when user scrolls left or clicks Load Earlier
   const handleLoadMoreHistory = useCallback(async () => {
-    if (isLoadingHistory || candles.length === 0) return;
+    if (isLoadingHistory || !candlesMatchActiveScope || candles.length === 0) return;
     setIsLoadingHistory(true);
     try {
       const oldestSec = candles[0].time;
@@ -1012,7 +1123,7 @@ export default function App() {
     } finally {
       setIsLoadingHistory(false);
     }
-  }, [isLoadingHistory, candles, selectedSymbol, timeframe]);
+  }, [isLoadingHistory, candlesMatchActiveScope, candles, selectedSymbol, timeframe]);
 
   // Automatic background analysis for favorite coins
   useEffect(() => {
@@ -1053,20 +1164,33 @@ export default function App() {
   }, [favorites, selectedSymbol, timeframe, fibOrientation]);
 
   const handleSelectSymbol = (sym: string) => {
+    if (sym !== selectedSymbol) {
+      setCandlesScope(null);
+      setCandles([]);
+    }
     setSelectedSymbol(sym);
     setRecentSymbols(MarketDataService.recordViewed(sym));
+    setWorkspaceView('CHART');
   };
 
-  const handleResolveAndSelectSymbol = useCallback(async (query: string): Promise<boolean> => {
-    const resolved = await MarketDataService.resolveSymbol(query);
-    if (!resolved) return false;
-    setSymbols((prev) =>
-      prev.some((s) => s.symbol === resolved.symbol) ? prev : [resolved, ...prev]
-    );
-    setSelectedSymbol(resolved.symbol);
-    setRecentSymbols(MarketDataService.recordViewed(resolved.symbol));
-    return true;
-  }, []);
+  const handleResolveAndSelectSymbol = useCallback(
+    async (query: string): Promise<boolean> => {
+      const resolved = await MarketDataService.resolveSymbol(query);
+      if (!resolved) return false;
+      setSymbols((prev) =>
+        prev.some((s) => s.symbol === resolved.symbol) ? prev : [resolved, ...prev]
+      );
+      if (resolved.symbol !== selectedSymbol) {
+        setCandlesScope(null);
+        setCandles([]);
+      }
+      setSelectedSymbol(resolved.symbol);
+      setRecentSymbols(MarketDataService.recordViewed(resolved.symbol));
+      setWorkspaceView('CHART');
+      return true;
+    },
+    [selectedSymbol]
+  );
 
   const handleToggleFavorite = (sym: string) => {
     setFavorites(MarketDataService.toggleFavorite(sym));
@@ -1074,9 +1198,15 @@ export default function App() {
 
   const handleSwitchMode = (nextMode: AnalysisMode) => {
     setMode(nextMode);
+    setWorkspaceView('CHART');
     const allowed = getModeTimeframes(nextMode);
     if (!allowed.includes(timeframe)) {
-      setTimeframe(nextMode === 'LONG_TERM' ? '4h' : '15m');
+      const nextTf = nextMode === 'LONG_TERM' ? '4h' : '15m';
+      if (nextTf !== timeframe) {
+        setCandlesScope(null);
+        setCandles([]);
+      }
+      setTimeframe(nextTf);
     } else {
       void handleAnalyze(selectedSymbol, nextMode, timeframe);
     }
@@ -1084,9 +1214,47 @@ export default function App() {
 
   const handleSelectTimeframe = (tf: Timeframe) => {
     const nextMode: AnalysisMode = LONG_TERM_TIMEFRAMES.includes(tf) ? 'LONG_TERM' : 'SHORT_TERM';
+    if (tf !== timeframe) {
+      setCandlesScope(null);
+      setCandles([]);
+    }
     setMode(nextMode);
     setTimeframe(tf);
+    setWorkspaceView('CHART');
   };
+
+  const handleOpenOpportunity15m = useCallback(
+    (sym: string) => {
+      pendingAutoAnalyzeRef.current = { symbol: sym, timeframe: '15m' };
+      if (sym !== selectedSymbol || timeframe !== '15m') {
+        setCandlesScope(null);
+        setCandles([]);
+      }
+      setSelectedSymbol(sym);
+      setMode('SHORT_TERM');
+      setTimeframe('15m');
+      setRecentSymbols(MarketDataService.recordViewed(sym));
+      setWorkspaceView('CHART');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [selectedSymbol, timeframe]
+  );
+
+  const handleOpenHistoryRecord = useCallback(
+    (sym: string, tf: Timeframe) => {
+      if (sym !== selectedSymbol || tf !== timeframe) {
+        setCandlesScope(null);
+        setCandles([]);
+      }
+      setSelectedSymbol(sym);
+      setMode(LONG_TERM_TIMEFRAMES.includes(tf) ? 'LONG_TERM' : 'SHORT_TERM');
+      setTimeframe(tf);
+      setRecentSymbols(MarketDataService.recordViewed(sym));
+      setWorkspaceView('CHART');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [selectedSymbol, timeframe]
+  );
 
   const activeCoinMeta = useMemo(
     () => symbols.find((s) => s.symbol === selectedSymbol) ?? null,
@@ -1114,7 +1282,7 @@ export default function App() {
 
   return (
     <>
-    <div className={`min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900 p-2 sm:p-2.5 gap-2.5 ${bookOpen ? 'app-shell-print-hide' : ''}`}>
+    <div className="min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900 p-2 sm:p-2.5 gap-2.5">
       {/* Top Bar */}
       <header className="h-14 px-4 slab-surface rounded-xl flex items-center justify-between gap-6 shrink-0">
         {/* Zone 1: Wordmark */}
@@ -1190,6 +1358,7 @@ export default function App() {
                   onClick={() => {
                     setViewMode('PUBLIC');
                     setOverlaysMenuOpen(false);
+                    setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
                   }}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
                     viewMode === 'PUBLIC'
@@ -1290,6 +1459,134 @@ export default function App() {
         />
 
         <div className="flex-1 flex flex-col gap-2.5 min-w-0">
+          {/* Top Workspace Navigation Strip (Replaces buried bottom section) */}
+          {!isFullChart && authUser && (
+            <nav
+              aria-label="Workspace Views"
+              className="slab-surface rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-center recessed-well p-1 rounded-lg overflow-x-auto max-w-full">
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('CHART')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                    workspaceView === 'CHART'
+                      ? 'tactile-key text-slate-900 font-semibold'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <BarChart2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span>Chart &amp; Desk</span>
+                </button>
+
+                {effectiveAdvanceMode && (
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceView('OPPORTUNITIES')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                      workspaceView === 'OPPORTUNITIES'
+                        ? 'tactile-key text-slate-900 font-semibold'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <Flame className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Recent Opportunities</span>
+                    {scannerData ? (
+                      <span className="font-mono tabular-nums text-[11px] font-semibold text-emerald-700">
+                        ({scannerData.items.length})
+                      </span>
+                    ) : scannerLoading ? (
+                      <span className="font-mono text-[11px] text-slate-400">(…)</span>
+                    ) : null}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('HISTORY')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                    workspaceView === 'HISTORY'
+                      ? 'tactile-key text-slate-900 font-semibold'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span>Saved History</span>
+                  <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                    ({trackedHistory.length})
+                  </span>
+                </button>
+              </div>
+
+              {effectiveAdvanceMode &&
+                workspaceView === 'CHART' &&
+                scannerData &&
+                scannerData.items.length > 0 && (
+                  <div className="hidden xl:flex items-center gap-2 text-[11px] pr-1 min-w-0">
+                    <span className="text-slate-400 font-medium whitespace-nowrap">
+                      Latest 15M:
+                    </span>
+                    {scannerData.items.slice(0, 3).map((opp, idx) => (
+                      <span key={opp.symbol} className="inline-flex items-center gap-2">
+                        {idx > 0 && (
+                          <span className="text-slate-300" aria-hidden="true">
+                            ·
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleOpenOpportunity15m(opp.symbol)}
+                          className="font-mono tabular-nums text-slate-700 hover:text-sky-700 transition-colors cursor-pointer whitespace-nowrap"
+                          title={`Open ${opp.baseAsset}/USDT 15M (${opp.absorptionPct.toFixed(1)}% pool)`}
+                        >
+                          <span className="font-semibold text-slate-900">{opp.baseAsset}</span>{' '}
+                          <span
+                            className={
+                              opp.setupDirection === 'LONG'
+                                ? 'text-emerald-700 font-semibold'
+                                : opp.setupDirection === 'SHORT'
+                                ? 'text-rose-700 font-semibold'
+                                : 'text-amber-700 font-semibold'
+                            }
+                          >
+                            {opp.absorptionPct.toFixed(0)}%
+                          </span>
+                        </button>
+                      </span>
+                    ))}
+                    <span className="text-slate-300" aria-hidden="true">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceView('OPPORTUNITIES')}
+                      className="text-sky-700 hover:text-sky-900 font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      View all
+                    </button>
+                  </div>
+                )}
+            </nav>
+          )}
+
+          {!isFullChart && authUser && workspaceView === 'OPPORTUNITIES' && effectiveAdvanceMode ? (
+            <PoolScanner15mPanel
+              data={scannerData}
+              loading={scannerLoading}
+              error={scannerError}
+              onRefresh={(fresh) => void load15mScanner(Boolean(fresh))}
+              onSelectAndAnalyze15m={handleOpenOpportunity15m}
+            />
+          ) : !isFullChart && authUser && workspaceView === 'HISTORY' ? (
+            <UserHistoryPanel
+              records={trackedHistory}
+              effectiveAdvanceMode={effectiveAdvanceMode}
+              loading={historyLoading}
+              onOpenRecord={handleOpenHistoryRecord}
+              onDeleteRecord={(recordId) => void handleDeleteHistoryRecord(recordId)}
+            />
+          ) : (
+            <>
           {/* Chart & Inspector Primary Slab */}
           <div
             className={
@@ -1628,7 +1925,8 @@ export default function App() {
                 onCountLive={() => void handleCountLiveVolume()}
                 isCountingLive={isCountingLive}
                 lastCountedAt={
-                  countedPoolState?.key === `${selectedSymbol}:${timeframe}`
+                  countedPoolState?.key === `${selectedSymbol}:${timeframe}` &&
+                  countedPoolState?.mainChannelId === (singleAnalysis?.mainChannel?.id ?? null)
                     ? countedPoolState.countedAt
                     : null
                 }
@@ -1647,108 +1945,7 @@ export default function App() {
                 onPauseTracking={() => void handleResetTimeframeToIdle()}
               />
             ))}
-
-          {!isFullChart && !authUser && (
-            <section
-              aria-label="Sign In"
-              className="slab-surface rounded-xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <div className="space-y-0.5 min-w-0">
-                <h2 className="text-xs sm:text-sm font-display font-semibold text-slate-900">
-                  Sign in to track live setups &amp; history
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Save multi-timeframe results to your account or activate Advance access.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAccessModalOpen(true)}
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                <span>Sign In</span>
-              </button>
-            </section>
-          )}
-
-          {!isFullChart && authUser && !effectiveAdvanceMode && (
-            <UserHistoryPanel
-              records={trackedHistory}
-              effectiveAdvanceMode={false}
-              loading={historyLoading}
-              onOpenRecord={(sym, tf) => {
-                setSelectedSymbol(sym);
-                setMode(LONG_TERM_TIMEFRAMES.includes(tf) ? 'LONG_TERM' : 'SHORT_TERM');
-                setTimeframe(tf);
-                setRecentSymbols(MarketDataService.recordViewed(sym));
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              onDeleteRecord={(recordId) => void handleDeleteHistoryRecord(recordId)}
-            />
-          )}
-
-          {!isFullChart && authUser && effectiveAdvanceMode && (
-            <div className="space-y-2.5">
-              <div className="flex items-center">
-                <div className="flex items-center recessed-well p-1 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceTab('SCANNER')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                      workspaceTab === 'SCANNER'
-                        ? 'tactile-key text-slate-900 font-semibold'
-                        : 'text-slate-500 hover:text-slate-900'
-                    }`}
-                  >
-                    Top 20 · 15M Pool (≥ 70%)
-                    {scannerData ? ` (${scannerData.items.length})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceTab('HISTORY')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                      workspaceTab === 'HISTORY'
-                        ? 'tactile-key text-slate-900 font-semibold'
-                        : 'text-slate-500 hover:text-slate-900'
-                    }`}
-                  >
-                    Saved History ({trackedHistory.length})
-                  </button>
-                </div>
-              </div>
-
-              {workspaceTab === 'SCANNER' ? (
-                <PoolScanner15mPanel
-                  data={scannerData}
-                  loading={scannerLoading}
-                  error={scannerError}
-                  onRefresh={(fresh) => void load15mScanner(Boolean(fresh))}
-                  onSelectAndAnalyze15m={(sym) => {
-                    pendingAutoAnalyzeRef.current = { symbol: sym, timeframe: '15m' };
-                    setSelectedSymbol(sym);
-                    setMode('SHORT_TERM');
-                    setTimeframe('15m');
-                    setRecentSymbols(MarketDataService.recordViewed(sym));
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                />
-              ) : (
-                <UserHistoryPanel
-                  records={trackedHistory}
-                  effectiveAdvanceMode={true}
-                  loading={historyLoading}
-                  onOpenRecord={(sym, tf) => {
-                    setSelectedSymbol(sym);
-                    setMode(LONG_TERM_TIMEFRAMES.includes(tf) ? 'LONG_TERM' : 'SHORT_TERM');
-                    setTimeframe(tf);
-                    setRecentSymbols(MarketDataService.recordViewed(sym));
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  onDeleteRecord={(recordId) => void handleDeleteHistoryRecord(recordId)}
-                />
-              )}
-            </div>
+            </>
           )}
         </div>
       </div>
@@ -1759,13 +1956,11 @@ export default function App() {
         <span>Analysis Only · No Execution</span>
       </footer>
     </div>
-    <StrategyBookModal open={bookOpen} onClose={() => setBookOpen(false)} />
     <AdvanceAccessModal
       open={accessModalOpen}
       onClose={() => setAccessModalOpen(false)}
       user={authUser}
       token={authToken}
-      canSetupInitialCode={canSetupInitialCode}
       onSessionUpdated={handleSessionUpdated}
       onSignOut={handleSignOut}
     />
@@ -1777,6 +1972,7 @@ export default function App() {
       adminToken={adminToken}
       onAdminTokenChange={setAdminToken}
       onTwoFactorStatusChange={handleTwoFactorStatusChange}
+      onSessionExpired={handleSessionExpired}
     />
     <LiveAlertToasts
       toasts={liveAlertToasts}

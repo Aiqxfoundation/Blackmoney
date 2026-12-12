@@ -17,19 +17,36 @@ export class LiveWebSocketService {
   private lastMessageAt = 0;
   private activeSymbol = '';
   private activeInterval: Timeframe = '1h';
+  private lastStatus: ConnectionStatus = 'RECONNECTING';
   private callbacks: LiveUpdateCallbacks | null = null;
 
-  connect(symbol: string, interval: Timeframe, callbacks: LiveUpdateCallbacks): void {
+  private emitStatus(status: ConnectionStatus, detail: string): void {
+    if (this.destroyed) return;
+    this.lastStatus = status;
+    this.callbacks?.onStatusChange(status, detail);
+  }
+
+  connect(
+    symbol: string,
+    interval: Timeframe,
+    callbacks: LiveUpdateCallbacks,
+    initialProvider: MarketProvider = 'Binance'
+  ): void {
     this.disconnect();
     this.destroyed = false;
     this.hasOpenedOnce = false;
     this.activeSymbol = symbol.toUpperCase();
     this.activeInterval = interval;
+    this.lastStatus = 'RECONNECTING';
     this.callbacks = callbacks;
     this.reconnectAttempt = 0;
     this.lastMessageAt = Date.now();
 
-    this.openWebSocket();
+    if (initialProvider !== 'Binance') {
+      this.startPollingFallback();
+    } else {
+      this.openWebSocket();
+    }
     this.startStaleMonitor();
   }
 
@@ -48,7 +65,7 @@ export class LiveWebSocketService {
         this.reconnectAttempt = 0;
         this.lastMessageAt = Date.now();
         this.stopPollingFallback();
-        this.callbacks?.onStatusChange('LIVE_WS', 'Binance live stream connected');
+        this.emitStatus('LIVE_WS', 'Binance live stream connected');
       };
 
       this.ws.onmessage = (event) => {
@@ -72,17 +89,35 @@ export class LiveWebSocketService {
           };
           if (msg.e === 'kline' && msg.k) {
             const k = msg.k;
+            const time = Math.floor(Number(k.t) / 1000);
+            const open = Number(k.o);
+            const high = Number(k.h);
+            const low = Number(k.l);
+            const close = Number(k.c);
+            const volume = Number(k.v);
+            const quoteVolume = Number(k.q);
+            const takerBuy = Number(k.V);
+            if (
+              !Number.isFinite(time) ||
+              !Number.isFinite(open) ||
+              !Number.isFinite(high) ||
+              !Number.isFinite(low) ||
+              !Number.isFinite(close) ||
+              close <= 0
+            ) {
+              return;
+            }
             const candle: Candle = {
-              time: Math.floor(k.t / 1000),
-              open: Number(k.o),
-              high: Number(k.h),
-              low: Number(k.l),
-              close: Number(k.c),
-              volume: Number(k.v),
-              closeTime: k.T,
+              time,
+              open,
+              high,
+              low,
+              close,
+              volume: Number.isFinite(volume) && volume >= 0 ? volume : 0,
+              closeTime: Number.isFinite(k.T) ? k.T : (time + 60) * 1000 - 1,
               isClosed: Boolean(k.x),
-              quoteVolume: Number(k.q),
-              takerBuyBaseVolume: Number.isFinite(Number(k.V)) ? Number(k.V) : null,
+              quoteVolume: Number.isFinite(quoteVolume) && quoteVolume >= 0 ? quoteVolume : 0,
+              takerBuyBaseVolume: Number.isFinite(takerBuy) && takerBuy >= 0 ? takerBuy : null,
             };
             this.callbacks?.onCandleUpdate(candle, 'Binance');
           }
@@ -112,7 +147,7 @@ export class LiveWebSocketService {
     this.startPollingFallback();
 
     if (this.hasOpenedOnce) {
-      this.callbacks?.onStatusChange(
+      this.emitStatus(
         'RECONNECTING',
         `Reconnecting live feed (attempt ${this.reconnectAttempt})`
       );
@@ -151,11 +186,11 @@ export class LiveWebSocketService {
           for (const bar of recent) {
             this.callbacks?.onCandleUpdate(bar, res.provider);
           }
-          this.callbacks?.onStatusChange('LIVE_POLL', `${res.provider} REST live sync`);
+          this.emitStatus('LIVE_POLL', `${res.provider} REST live sync`);
         }
       } catch (err) {
         if (!this.destroyed) {
-          this.callbacks?.onStatusChange(
+          this.emitStatus(
             'ERROR',
             err instanceof Error ? err.message : 'Live market feed interrupted'
           );
@@ -176,10 +211,10 @@ export class LiveWebSocketService {
 
   private startStaleMonitor(): void {
     this.staleTimer = window.setInterval(() => {
-      if (this.destroyed) return;
+      if (this.destroyed || this.lastStatus === 'ERROR') return;
       const ageMs = Date.now() - this.lastMessageAt;
       if (ageMs > 30_000) {
-        this.callbacks?.onStatusChange('STALE', `No market tick received in ${Math.floor(ageMs / 1000)}s`);
+        this.emitStatus('STALE', `No market tick received in ${Math.floor(ageMs / 1000)}s`);
       }
     }, 6000);
   }

@@ -172,7 +172,45 @@ export class StrategyValidationEngine {
           !volumePool.meets70PctThreshold &&
           (formingFibonacci ? currentPrice < formingFibonacci.fib2361 : currentPrice < fib2361);
 
-        if (xxx.status === 'XXX_BULLISH_REVERSAL') {
+        const bullishPoolHoldsOver30 =
+          volumePool.targetDirection === 'BULLISH_ABSORPTION' && volumePool.absorptionPct > 30;
+        const bullishPoolStrong =
+          volumePool.targetDirection === 'BULLISH_ABSORPTION' && volumePool.meets70PctThreshold;
+        const belowForming2361 = Boolean(
+          formingFibonacci && currentPrice < formingFibonacci.fib2361
+        );
+
+        if (
+          counterBullishForming &&
+          bullishPoolHoldsOver30 &&
+          formingFibonacci &&
+          belowForming2361
+        ) {
+          // 2-Scenario Guard: Forming Bullish Pool still holds > 30% (e.g. 97% not sold off).
+          // Do NOT call Short even if below Main 23.61% — Long resumes > F 23.61%, Short only if pool drains <= 30%.
+          setupDirection = 'NONE';
+          setupType = 'NONE';
+          potentialEntry = formingFibonacci.fib2361;
+          primaryTarget = null;
+          targetLabel = '2 Scenarios: Long > F 23.61% · Short only if Pool ≤ 30% -> F 100%';
+          suggestedStopLoss = formingFibonacci.fib100;
+          signalStatus = 'NO SETUP';
+        } else if (
+          counterBullishForming &&
+          bullishPoolStrong &&
+          formingFibonacci &&
+          !belowForming2361
+        ) {
+          // Crossed back above Forming 23.61% while Bullish Forming Pool >= 70% -> Bullish continuation revives
+          setupDirection = 'LONG';
+          setupType = 'REVERSAL';
+          potentialEntry = formingFibonacci.fib2361;
+          primaryTarget = fib100;
+          targetLabel = 'Above F 23.61% (Pool Strong) -> Fib 100% Peak';
+          suggestedStopLoss = Math.max(formingFibonacci.fib100, fib0 - buffer * 0.5);
+          signalStatus =
+            lastClosed && lastClosed.close >= formingFibonacci.fib2361 ? 'CONFIRMED' : 'FORMING';
+        } else if (xxx.status === 'XXX_BULLISH_REVERSAL') {
           setupDirection = 'LONG';
           setupType = 'REVERSAL';
           potentialEntry = fibonacci.in2361Zone || currentPrice < fib2361 ? fib2361 : currentPrice;
@@ -190,8 +228,15 @@ export class StrategyValidationEngine {
           setupDirection = 'SHORT';
           setupType = 'CONTINUATION';
           potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
-          primaryTarget = fib0;
-          targetLabel = 'Fib 0% (Previous Channel Bottom)';
+          const drainedFormingTarget =
+            counterBullishForming && formingFibonacci && !bullishPoolHoldsOver30
+              ? formingFibonacci.fib100
+              : fib0;
+          primaryTarget = drainedFormingTarget;
+          targetLabel =
+            drainedFormingTarget !== fib0
+              ? 'Pool ≤ 30% · Short -> Forming Fib 100% Extreme'
+              : 'Fib 0% (Previous Channel Bottom)';
           suggestedStopLoss = zoneHigh + buffer;
           signalStatus =
             xxx.has2361Confirmation && xxx.hasVolumeConfirmation && candleCloseConfirmed
@@ -245,13 +290,14 @@ export class StrategyValidationEngine {
           signalStatus = 'NO SETUP';
         } else if (
           fibonacci.in2361Zone ||
-          counterBullishForming ||
+          (counterBullishForming &&
+            (!formingFibonacci || !belowForming2361 || bullishPoolHoldsOver30 || fibonacci.crossed2361Upward)) ||
           (currentPrice >= fib0 &&
             currentPrice < fib2361 &&
             movingUp &&
             (!formingFibonacci || currentPrice >= formingFibonacci.fib2361 || volumePool.meets70PctThreshold))
         ) {
-          // Price is bouncing from Previous Channel Bottom with Forming reclaim or counter-bullish channel
+          // Price is bouncing from Previous Channel Bottom with Forming reclaim or active bullish structure
           setupDirection = 'LONG';
           setupType = 'REVERSAL';
           potentialEntry = fib2361;
@@ -260,12 +306,21 @@ export class StrategyValidationEngine {
           suggestedStopLoss = fib0 - buffer * 0.5;
           signalStatus = 'FORMING';
         } else {
-          // Price remains weak below 23.61% without bullish structure -> Bearish Continuation watch
+          // Price remains weak below 23.61% or Bullish Forming Pool drained <= 30% -> Short toward Forming 100% Extreme / Main Bottom
+          const drainedFormingPoolTarget =
+            counterBullishForming &&
+            formingFibonacci &&
+            !bullishPoolHoldsOver30
+              ? formingFibonacci.fib100
+              : fib0;
           setupDirection = 'SHORT';
           setupType = 'CONTINUATION';
           potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
-          primaryTarget = fib0;
-          targetLabel = '23.61% Rejection -> Fib 0% (Bottom)';
+          primaryTarget = drainedFormingPoolTarget;
+          targetLabel =
+            drainedFormingPoolTarget !== fib0
+              ? 'Pool ≤ 30% · Short -> Forming Fib 100% Extreme'
+              : '23.61% Rejection -> Fib 0% (Bottom)';
           suggestedStopLoss = zoneHigh + buffer;
           signalStatus =
             fibonacci.crossed2361Downward && volume.sellingConfirmed && movingDown
@@ -284,7 +339,43 @@ export class StrategyValidationEngine {
           !volumePool.meets70PctThreshold &&
           (formingFibonacci ? currentPrice > formingFibonacci.fib2361 : currentPrice > fib2361);
 
-        if (xxx.status === 'XXX_BEARISH_REVERSAL') {
+        const bearishPoolHoldsOver30 =
+          volumePool.targetDirection === 'BEARISH_DISTRIBUTION' && volumePool.absorptionPct > 30;
+        const bearishPoolStrong =
+          volumePool.targetDirection === 'BEARISH_DISTRIBUTION' && volumePool.meets70PctThreshold;
+        const aboveForming2361 = Boolean(
+          formingFibonacci && currentPrice > formingFibonacci.fib2361
+        );
+
+        if (
+          counterBearishForming &&
+          bearishPoolHoldsOver30 &&
+          formingFibonacci &&
+          aboveForming2361
+        ) {
+          // Mirror 2-Scenario Guard: Bearish Forming Pool still holds > 30% -> Avoid Risky Long
+          setupDirection = 'NONE';
+          setupType = 'NONE';
+          potentialEntry = formingFibonacci.fib2361;
+          primaryTarget = null;
+          targetLabel = '2 Scenarios: Short < F 23.61% · Long only if Pool ≤ 30% -> F 100%';
+          suggestedStopLoss = formingFibonacci.fib100;
+          signalStatus = 'NO SETUP';
+        } else if (
+          counterBearishForming &&
+          bearishPoolStrong &&
+          formingFibonacci &&
+          !aboveForming2361
+        ) {
+          setupDirection = 'SHORT';
+          setupType = 'REVERSAL';
+          potentialEntry = formingFibonacci.fib2361;
+          primaryTarget = fib100;
+          targetLabel = 'Below F 23.61% (Pool Strong) -> Fib 100% Bottom';
+          suggestedStopLoss = Math.min(formingFibonacci.fib100, fib0 + buffer * 0.5);
+          signalStatus =
+            lastClosed && lastClosed.close <= formingFibonacci.fib2361 ? 'CONFIRMED' : 'FORMING';
+        } else if (xxx.status === 'XXX_BEARISH_REVERSAL') {
           setupDirection = 'SHORT';
           setupType = 'REVERSAL';
           potentialEntry = fibonacci.in2361Zone || currentPrice > fib2361 ? fib2361 : currentPrice;
@@ -296,11 +387,18 @@ export class StrategyValidationEngine {
               ? 'CONFIRMED'
               : 'FORMING';
         } else if (xxx.status === 'XXX_BULLISH_REVERSAL') {
+          const drainedBearFormingTarget =
+            counterBearishForming && formingFibonacci && !bearishPoolHoldsOver30
+              ? formingFibonacci.fib100
+              : fib0;
           setupDirection = 'LONG';
           setupType = 'CONTINUATION';
           potentialEntry = fibonacci.in2361Zone ? currentPrice : fib2361;
-          primaryTarget = fib0;
-          targetLabel = 'Fib 0% (Previous Channel Peak)';
+          primaryTarget = drainedBearFormingTarget;
+          targetLabel =
+            drainedBearFormingTarget !== fib0
+              ? 'Pool ≤ 30% · Long -> Forming Fib 100% Extreme'
+              : 'Fib 0% (Previous Channel Peak)';
           suggestedStopLoss = zoneLow - buffer;
           signalStatus =
             xxx.has2361Confirmation && xxx.hasVolumeConfirmation && candleCloseConfirmed
@@ -347,12 +445,19 @@ export class StrategyValidationEngine {
           fibonacci.crossed2361Upward ||
           (currentPrice <= fib0 && currentPrice >= fib2361)
         ) {
-          // Bullish Continuation at/above 23.61% pullback zone -> Target 0% (Peak)
+          // Bullish Continuation at/above 23.61% pullback zone -> Target 0% (Peak) or Forming 100% Extreme if Sell Pool drained <= 30%
+          const drainedBearFormingTarget =
+            counterBearishForming && formingFibonacci && aboveForming2361 && !bearishPoolHoldsOver30
+              ? formingFibonacci.fib100
+              : fib0;
           setupDirection = 'LONG';
           setupType = 'CONTINUATION';
           potentialEntry = fibonacci.in2361Zone || currentPrice > fib2361 ? fib2361 : currentPrice;
-          primaryTarget = fib0;
-          targetLabel = '23.61% Zone Support -> Fib 0% (Peak)';
+          primaryTarget = drainedBearFormingTarget;
+          targetLabel =
+            drainedBearFormingTarget !== fib0
+              ? 'Pool ≤ 30% · Long -> Forming Fib 100% Extreme'
+              : '23.61% Zone Support -> Fib 0% (Peak)';
           suggestedStopLoss = zoneLow - buffer;
 
           if (
@@ -376,8 +481,54 @@ export class StrategyValidationEngine {
             : 'Wait · Above 23.61% (Buyers Lead)';
           suggestedStopLoss = fib0 + buffer * 0.5;
           signalStatus = 'NO SETUP';
+        } else if (
+          counterBearishForming &&
+          currentPrice < zoneLow &&
+          (!formingFibonacci || currentPrice <= formingFibonacci.fib2361)
+        ) {
+          // Price is below Main 23.61% inside a Bearish Forming wave below Forming 23.61%
+          const formingBuyersStillLead =
+            !volumePool.meets70PctThreshold &&
+            (volumePool.formingPool ? volumePool.formingPool.netSignedVolume >= 0 : false);
+
+          if (formingBuyersStillLead) {
+            // Conflict: Bearish Forming structure below F 23.61%, while Buyers still lead Forming Pool (0% distribution)
+            setupDirection = 'NONE';
+            setupType = 'NONE';
+            potentialEntry = formingFibonacci ? formingFibonacci.fib2361 : fib2361;
+            primaryTarget = null;
+            targetLabel = formingFibonacci
+              ? 'Wait · Conflict: Below F 23.61% vs Buyers Lead Pool'
+              : 'Wait · Conflict: Bearish Wave vs Buyers Lead Pool';
+            suggestedStopLoss = formingFibonacci ? formingFibonacci.fib0 : fib100;
+            signalStatus = 'NO SETUP';
+          } else {
+            setupDirection = 'SHORT';
+            setupType = 'REVERSAL';
+            potentialEntry = fib2361;
+            primaryTarget = fib100;
+            targetLabel = 'Below 23.61% Zone -> Fib 100% (Bottom)';
+            suggestedStopLoss = zoneHigh + buffer;
+            signalStatus =
+              volumePool.meets70PctThreshold && volume.sellingConfirmed && movingDown
+                ? 'CONFIRMED'
+                : 'FORMING';
+          }
+        } else if (
+          currentPrice < zoneLow &&
+          formingFibonacci &&
+          currentPrice > formingFibonacci.fib2361
+        ) {
+          // Reclaimed Forming 23.61% while still below Main 23.61% -> Watch Main 23.61% reclaim
+          setupDirection = 'LONG';
+          setupType = 'REVERSAL';
+          potentialEntry = fib2361;
+          primaryTarget = fib0;
+          targetLabel = 'Above F 23.61% -> Reclaim Main 23.61%';
+          suggestedStopLoss = formingFibonacci.fib0 - buffer * 0.5;
+          signalStatus = 'FORMING';
         } else {
-          // Pulled deeper below 23.61% -> Watch 23.61% reclaim vs reversal down
+          // Pulled deeper below 23.61% without Forming conflict -> Watch 23.61% reclaim vs reversal down
           setupDirection = movingDown ? 'SHORT' : 'LONG';
           setupType = movingDown ? 'REVERSAL' : 'CONTINUATION';
           potentialEntry = fib2361;
@@ -389,6 +540,12 @@ export class StrategyValidationEngine {
           signalStatus = 'FORMING';
         }
       }
+    }
+
+    // Target Reached alerts & targets strictly depend on a PREVIOUS Main Channel Top/Bottom — never a Forming channel.
+    const hasMainChannel = Boolean(mainChannel && mainChannel.tier === 'PREVIOUS');
+    if (!hasMainChannel || setupDirection === 'NONE') {
+      primaryTarget = null;
     }
 
     return {
