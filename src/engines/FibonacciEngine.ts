@@ -5,7 +5,7 @@ import type {
   FibonacciResult,
   FibOrientationMode,
 } from '../types/market';
-import { formatPrice } from '../utils/formatters';
+import { formatPrice } from '../utils/formatters.ts';
 
 export const HARDCODED_STRATEGY_FIB_MODE: FibOrientationMode = 'USER_SPEC_6C';
 

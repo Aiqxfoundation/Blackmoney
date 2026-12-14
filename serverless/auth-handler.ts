@@ -8,6 +8,7 @@ import { jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 import { Pool } from 'pg';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { registerAuthRoutes } from '../serverAuth.ts';
+import { markAdvanceAuthVerified } from './verified-advance-auth.ts';
 
 interface AuthStoreRecord {
   users: unknown[];
@@ -171,5 +172,67 @@ export async function handleAuthRequest(
     }
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+export async function handleAdvanceScannerRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runScanner: () => void
+): Promise<void> {
+  if (!process.env.DATABASE_URL) {
+    sendJson(res, 503, { error: 'Authentication storage is not configured.' });
+    return;
+  }
+
+  let workDir = '';
+  try {
+    const [authState] = await db
+      .select({ store: authStateTable.store })
+      .from(authStateTable)
+      .where(eq(authStateTable.id, 'primary'));
+
+    if (!authState) {
+      sendJson(res, 401, { error: 'Authentication required. Please sign in with Advance access.' });
+      return;
+    }
+
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blackmoney-scanner-'));
+    const dataDir = path.join(workDir, '.data');
+    const storePath = path.join(dataDir, 'auth-store.json');
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(storePath, JSON.stringify(authState.store), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+
+    const authApp = express();
+    authApp.use(express.json({ limit: '1mb' }));
+    const authGuards = registerAuthRoutes(authApp, workDir);
+    authApp.get(
+      '/api/market/scanner/15m-pool',
+      authGuards.requireAdvanceAuth,
+      (authorizedReq) => {
+        markAdvanceAuthVerified(authorizedReq);
+        runScanner();
+      }
+    );
+    authApp.use('/api', (_request, response) => {
+      response.status(404).json({ error: 'API endpoint not found.' });
+    });
+
+    const responseComplete = new Promise<void>((resolve) => {
+      res.once('finish', resolve);
+      res.once('close', resolve);
+    });
+    authApp(req as Request, res as Response);
+    await responseComplete;
+  } catch (error) {
+    console.error('[scanner-api] Request failed:', error instanceof Error ? error.message : 'Unknown error');
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'Scanner service is temporarily unavailable.' });
+    }
+  } finally {
+    if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
