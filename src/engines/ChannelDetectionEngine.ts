@@ -141,15 +141,21 @@ export class ChannelDetectionEngine {
     endIdx: number,
     tier: ChannelTier,
     forcedDirection?: ChannelDirection,
-    fibBounds?: { startIdx: number; endIdx: number }
+    fibBounds?: { startIdx: number; endIdx: number; strictStart?: boolean; strictEnd?: boolean }
   ): DetectedChannel | null {
     const clampedStart = Math.max(0, startIdx);
     const clampedEnd = Math.min(source.length - 1, endIdx);
     if (clampedEnd - clampedStart < 8) return null;
 
-    // True Peak and Bottom for Fibonacci fitting (with ±3 candle margin around leg ends for extreme wicks)
-    const fibStart = Math.max(0, (fibBounds?.startIdx ?? clampedStart) - 3);
-    const fibEnd = Math.min(source.length - 1, (fibBounds?.endIdx ?? clampedEnd) + 3);
+    // True Peak and Bottom for Fibonacci fitting (with ±6 candle margin around leg ends unless strict)
+    const fibStart = Math.max(
+      0,
+      (fibBounds?.startIdx ?? clampedStart) - (fibBounds?.strictStart ? 0 : 6)
+    );
+    const fibEnd = Math.min(
+      source.length - 1,
+      (fibBounds?.endIdx ?? clampedEnd) + (fibBounds?.strictEnd ? 0 : 6)
+    );
     const fibSlice = source.slice(fibStart, fibEnd + 1);
     const channelSwingHigh = Math.max(...fibSlice.map((c) => c.high));
     const channelSwingLow = Math.min(...fibSlice.map((c) => c.low));
@@ -384,12 +390,16 @@ export class ChannelDetectionEngine {
     const maxC = Math.max(...closes);
     const rangePct = minC > 0 ? (maxC - minC) / minC : 0.02;
 
-    // Locate global Peak and Bottom on candle closes
+    // Locate global Peak and Bottom on candle closes + true high/low extremes
     let globalMaxIdx = 0;
     let globalMinIdx = 0;
+    let globalMaxHighIdx = 0;
+    let globalMinLowIdx = 0;
     for (let i = 1; i < count; i++) {
       if (closes[i] > closes[globalMaxIdx]) globalMaxIdx = i;
       if (closes[i] < closes[globalMinIdx]) globalMinIdx = i;
+      if (source[i].high >= source[globalMaxHighIdx].high) globalMaxHighIdx = i;
+      if (source[i].low <= source[globalMinLowIdx].low) globalMinLowIdx = i;
     }
 
     // Find structural pivots favoring major Peak-to-Bottom directional legs
@@ -460,12 +470,42 @@ export class ChannelDetectionEngine {
         // Also check if the full global [Bottom -> Peak] or [Peak -> Bottom] span forms a clean unified
         // macro channel (e.g. 15m Bottom->Peak across intermediate pauses) larger than a single sub-leg.
         const macroStart = Math.min(globalMaxIdx, globalMinIdx);
-        const macroEnd = Math.max(globalMaxIdx, globalMinIdx);
-        const macroMove = Math.abs(closes[macroEnd] - closes[macroStart]);
+        let macroEnd = Math.max(globalMaxIdx, globalMinIdx);
+        let macroMove = Math.abs(closes[macroEnd] - closes[macroStart]);
         const macroDir: ChannelDirection = globalMaxIdx < globalMinIdx ? 'BEARISH' : 'BULLISH';
+
+        // For Bullish Main channels, prevent post-peak sideways chop from dragging macroEnd past the true peak high
+        if (
+          macroDir === 'BULLISH' &&
+          globalMaxHighIdx >= macroStart + 20 &&
+          ((globalMaxHighIdx < macroEnd - 15 &&
+            source[globalMaxHighIdx].high > source[macroEnd].high * 1.02) ||
+            (globalMaxHighIdx > macroEnd &&
+              source[globalMaxHighIdx].high > source[macroEnd].high * 1.01))
+        ) {
+          const climaxFit = this.fitChannelOnRange(
+            source,
+            candles,
+            macroStart,
+            globalMaxHighIdx,
+            'PREVIOUS',
+            'BULLISH'
+          );
+          if (
+            climaxFit &&
+            climaxFit.quality !== 'REJECTED' &&
+            climaxFit.widthPrice <= macroMove * 0.85 &&
+            climaxFit.containmentRatio >= 0.72
+          ) {
+            macroEnd = globalMaxHighIdx;
+            macroMove = Math.abs(closes[macroEnd] - closes[macroStart]);
+          }
+        }
+
         if (
           macroEnd - macroStart >= 24 &&
-          macroMove >= chosen.move * 1.25 &&
+          (macroMove >= chosen.move * 1.05 ||
+            (macroEnd > chosen.endIdx && macroMove >= chosen.move * 0.92)) &&
           (chosen.startIdx !== macroStart || chosen.endIdx !== macroEnd)
         ) {
           const macroFit = this.fitChannelOnRange(
@@ -479,8 +519,8 @@ export class ChannelDetectionEngine {
           if (
             macroFit &&
             macroFit.quality !== 'REJECTED' &&
-            macroFit.widthPct <= 18 &&
-            macroFit.containmentRatio >= 0.82
+            macroFit.widthPrice <= macroMove * 0.85 &&
+            macroFit.containmentRatio >= 0.76
           ) {
             chosen = {
               startIdx: macroStart,
@@ -488,6 +528,36 @@ export class ChannelDetectionEngine {
               move: macroMove,
               bars: macroEnd - macroStart,
               dir: macroDir,
+            };
+          }
+        }
+
+        if (
+          chosen.dir === 'BULLISH' &&
+          globalMaxHighIdx >= chosen.startIdx + 20 &&
+          globalMaxHighIdx < chosen.endIdx - 15 &&
+          source[globalMaxHighIdx].high > source[chosen.endIdx].high * 1.02
+        ) {
+          const trimFit = this.fitChannelOnRange(
+            source,
+            candles,
+            chosen.startIdx,
+            globalMaxHighIdx,
+            'PREVIOUS',
+            'BULLISH'
+          );
+          if (
+            trimFit &&
+            trimFit.quality !== 'REJECTED' &&
+            trimFit.widthPrice <= chosen.move * 0.85 &&
+            trimFit.containmentRatio >= 0.72
+          ) {
+            chosen = {
+              startIdx: chosen.startIdx,
+              endIdx: globalMaxHighIdx,
+              move: Math.abs(closes[globalMaxHighIdx] - closes[chosen.startIdx]),
+              bars: globalMaxHighIdx - chosen.startIdx,
+              dir: 'BULLISH',
             };
           }
         }
@@ -531,9 +601,103 @@ export class ChannelDetectionEngine {
       { startIdx: prevStart, endIdx: prevEnd }
     );
 
+    // If price ranged/chopped after Main climax and then suddenly broke past Main 23.61% in a steep impulse,
+    // lock Forming Fib to the pre-break choppy consolidation box (including the climax/golden origin)
+    // so sudden vertical drops/spikes never drag Forming 23.61% away from the true entry trigger.
+    let formingEnd = count - 1;
+    let formingFibBounds:
+      | { startIdx: number; endIdx: number; strictStart?: boolean; strictEnd?: boolean }
+      | undefined;
+
+    if (previousChannel && count - 1 - formingStart >= 15) {
+      const prevSpan = previousChannel.channelSwingHigh - previousChannel.channelSwingLow;
+      if (prevSpan > 0) {
+        const isBullPrev = previousChannel.direction === 'BULLISH';
+        const isBearPrev = previousChannel.direction === 'BEARISH';
+        if (isBullPrev || isBearPrev) {
+          const main2361 = isBullPrev
+            ? previousChannel.channelSwingHigh - 0.2361 * prevSpan
+            : previousChannel.channelSwingLow + 0.2361 * prevSpan;
+
+          const brokeBeyondMain =
+            (isBullPrev && closes[count - 1] < main2361) ||
+            (isBearPrev && closes[count - 1] > main2361);
+
+          if (brokeBeyondMain) {
+            let breakStart = count - 1;
+            while (
+              breakStart > formingStart &&
+              (isBullPrev ? closes[breakStart - 1] < main2361 : closes[breakStart - 1] > main2361)
+            ) {
+              breakStart--;
+            }
+
+            const preBreakEnd = breakStart - 1;
+            const preBreakBars = preBreakEnd - formingStart + 1;
+            const postBreakBars = count - breakStart;
+
+            if (
+              preBreakBars >= 18 &&
+              postBreakBars >= 1 &&
+              postBreakBars <= Math.min(48, Math.floor(preBreakBars * 0.4))
+            ) {
+              const lookbackStart = Math.max(prevStart + 5, formingStart - 6);
+              let preHigh = -Infinity;
+              let preLow = Infinity;
+              for (let i = lookbackStart; i <= preBreakEnd; i++) {
+                if (source[i].high > preHigh) preHigh = source[i].high;
+                if (source[i].low < preLow) preLow = source[i].low;
+              }
+              const preSpan = preHigh - preLow;
+
+              let postExtreme = isBullPrev ? Infinity : -Infinity;
+              for (let i = breakStart; i < count; i++) {
+                if (isBullPrev && source[i].low < postExtreme) postExtreme = source[i].low;
+                if (isBearPrev && source[i].high > postExtreme) postExtreme = source[i].high;
+              }
+
+              const preBreakFit = this.fitChannelOnRange(
+                source,
+                candles,
+                formingStart,
+                preBreakEnd,
+                'FORMING',
+                undefined,
+                { startIdx: formingStart, endIdx: preBreakEnd, strictEnd: true }
+              );
+
+              const suddenImpulseExtended = isBullPrev
+                ? postExtreme < preLow - preSpan * 0.15 ||
+                  (preBreakFit?.direction === 'SIDEWAYS' && postExtreme < preLow)
+                : postExtreme > preHigh + preSpan * 0.15 ||
+                  (preBreakFit?.direction === 'SIDEWAYS' && postExtreme > preHigh);
+
+              if (preSpan > 0 && preBreakFit && suddenImpulseExtended) {
+                formingEnd = preBreakEnd;
+                formingDir = preBreakFit.direction;
+                formingFibBounds = {
+                  startIdx: formingStart,
+                  endIdx: preBreakEnd,
+                  strictEnd: true,
+                };
+              }
+            }
+          }
+        }
+      }
+    }
+
     const formingChannel =
-      count - 1 - formingStart >= 9
-        ? this.fitChannelOnRange(source, candles, formingStart, count - 1, 'FORMING', formingDir)
+      formingEnd - formingStart >= 9
+        ? this.fitChannelOnRange(
+            source,
+            candles,
+            formingStart,
+            formingEnd,
+            'FORMING',
+            formingDir,
+            formingFibBounds
+          )
         : null;
 
     const lastPivotIdx = pivots.length >= 2 ? pivots[pivots.length - 2].idx : formingStart;

@@ -40,7 +40,7 @@ import type {
   VolumePoolComparison,
 } from './types/market';
 import { MarketDataService } from './services/MarketDataService';
-import { HistoricalCandleService } from './services/HistoricalCandleService';
+import { FULL_CHANNEL_CANDLE_LIMIT, HistoricalCandleService } from './services/HistoricalCandleService';
 import { LiveWebSocketService } from './services/LiveWebSocketService';
 import { HARDCODED_STRATEGY_FIB_MODE } from './engines/FibonacciEngine';
 import { StrategyValidationEngine } from './engines/StrategyValidationEngine';
@@ -58,6 +58,7 @@ import {
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { MarketSummaryBox } from './components/MarketSummaryBox';
 import { PublicDecisionCard } from './components/PublicDecisionCard';
+import { TradeCalculatorCard } from './components/TradeCalculatorCard';
 import { TargetLifecycleBanner } from './components/TargetLifecycleBanner';
 import { PoolScanner15mPanel } from './components/PoolScanner15mPanel';
 import { UserHistoryPanel } from './components/UserHistoryPanel';
@@ -423,7 +424,7 @@ export default function App() {
     const key = `${reqSymbol}:${reqTimeframe}`;
     try {
       const [freshRes, tfData] = await Promise.all([
-        HistoricalCandleService.fetchKlines(reqSymbol, reqTimeframe, 1000, undefined, true),
+        HistoricalCandleService.fetchKlines(reqSymbol, reqTimeframe, FULL_CHANNEL_CANDLE_LIMIT, undefined, true),
         MarketDataService.fetchTradeFlow(reqSymbol).catch(() => null),
       ]);
       if (activeRunIdRef.current !== runSnapshot) return;
@@ -623,7 +624,7 @@ export default function App() {
       liveTickBufferRef.current = null;
 
       try {
-        const res = await HistoricalCandleService.fetchKlines(sym, tf, 1000);
+        const res = await HistoricalCandleService.fetchKlines(sym, tf, FULL_CHANNEL_CANDLE_LIMIT);
         if (activeRunIdRef.current !== runId) return;
 
         setCandles(res.candles);
@@ -672,7 +673,7 @@ export default function App() {
               const copy = prev.slice();
               copy[copy.length - 1] = { ...last, isClosed: true };
               copy.push(liveCandle);
-              return copy.length > 2500 ? copy.slice(copy.length - 2500) : copy;
+              return copy.length > 3500 ? copy.slice(copy.length - 3500) : copy;
             }
             return prev;
           });
@@ -1109,13 +1110,13 @@ export default function App() {
       const olderRes = await HistoricalCandleService.fetchKlines(
         selectedSymbol,
         timeframe,
-        300,
+        500,
         endTimeMs
       );
       if (olderRes.candles.length > 0) {
         setCandles((prev) => {
           const merged = HistoricalCandleService.mergeHistoricalAndLive(olderRes.candles, prev);
-          return merged.length > 2500 ? merged.slice(merged.length - 2500) : merged;
+          return merged.length > 3500 ? merged.slice(merged.length - 3500) : merged;
         });
       }
     } catch {
@@ -1284,53 +1285,53 @@ export default function App() {
     <>
     <div className="min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900 p-2 sm:p-2.5 gap-2.5">
       {/* Top Bar */}
-      <header className="h-14 px-4 slab-surface rounded-xl flex items-center justify-between gap-6 shrink-0">
-        {/* Zone 1: Wordmark */}
-        <div className="flex items-center gap-3 shrink-0">
+      <header className="h-14 px-3 sm:px-4 slab-surface rounded-xl flex items-center justify-between gap-4 sm:gap-6 shrink-0">
+        {/* Zone 1: Brand Wordmark */}
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => setMobileDrawerOpen(true)}
-            className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg cursor-pointer"
+            className="lg:hidden h-8 w-8 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer transition-colors"
             aria-label="Open markets"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="w-4 h-4" />
           </button>
           <span
             onClick={handleBrandTap}
-            className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap shrink-0 select-none"
+            className="font-display font-bold text-base sm:text-lg tracking-tight text-slate-950 whitespace-nowrap shrink-0 select-none"
           >
             BLACKMONEY
           </span>
         </div>
 
-        {/* Zone 2: Minimal Live Status */}
-        <div className="hidden md:flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-500 truncate">
-          <span className="font-semibold text-slate-900">
+        {/* Zone 2: Live Market Connection */}
+        <div className="hidden md:flex items-center gap-2.5 text-xs font-mono tabular-nums text-slate-500 min-w-0 truncate">
+          <span className="font-semibold text-slate-900 whitespace-nowrap">
             {activeCoinMeta?.baseAsset ?? selectedSymbol.replace('USDT', '')}/USDT
           </span>
-          <span aria-hidden="true">·</span>
-          <span>{provider}</span>
-          <span aria-hidden="true">·</span>
-          <span className={`flex items-center gap-1.5 ${connColor}`} title={connectionDetail}>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span className="whitespace-nowrap">{provider}</span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span className={`inline-flex items-center gap-1.5 whitespace-nowrap ${connColor}`} title={connectionDetail}>
             {(connectionStatus === 'LIVE_WS' || connectionStatus === 'LIVE_POLL') && (
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
             )}
-            {connLabel}
+            <span>{connLabel}</span>
           </span>
-          <span className="hidden xl:inline" aria-hidden="true">·</span>
-          <span className="hidden xl:inline">{formatTimestampUTC(lastUpdateMs)}</span>
+          <span className="hidden xl:inline text-slate-300" aria-hidden="true">·</span>
+          <span className="hidden xl:inline whitespace-nowrap">{formatTimestampUTC(lastUpdateMs)}</span>
         </div>
 
-        {/* Zone 3: Tier Controls & Primary Action */}
+        {/* Zone 3: View Mode & Account Controls */}
         <div className="flex items-center gap-2 shrink-0">
           {effectiveAdvanceMode && (
             <div className="hidden md:flex items-center recessed-well p-1 rounded-lg">
               <button
                 type="button"
                 onClick={() => handleSwitchMode('LONG_TERM')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                className={`h-7 px-2.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   mode === 'LONG_TERM'
-                    ? 'tactile-key text-slate-900 font-semibold'
+                    ? 'tactile-key text-slate-950 font-semibold'
                     : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
@@ -1339,9 +1340,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleSwitchMode('SHORT_TERM')}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                className={`h-7 px-2.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   mode === 'SHORT_TERM'
-                    ? 'tactile-key text-slate-900 font-semibold'
+                    ? 'tactile-key text-slate-950 font-semibold'
                     : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
@@ -1360,9 +1361,9 @@ export default function App() {
                     setOverlaysMenuOpen(false);
                     setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
                   }}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                  className={`h-7 px-2.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     viewMode === 'PUBLIC'
-                      ? 'tactile-key text-slate-900 font-semibold'
+                      ? 'tactile-key text-slate-950 font-semibold'
                       : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
@@ -1371,7 +1372,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setViewMode('ADVANCE')}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1 ${
+                  className={`h-7 px-2.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                     viewMode === 'ADVANCE'
                       ? 'tactile-key text-sky-700 font-semibold'
                       : 'text-slate-500 hover:text-slate-900'
@@ -1387,9 +1388,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignOut}
-                title="Sign out of Advance access"
+                title="Sign out"
                 aria-label="Sign out"
-                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -1399,7 +1400,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setAccessModalOpen(true)}
-                className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-sky-700 hover:text-sky-900 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-sky-700 hover:text-sky-900 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
                 <span>Activate Advance</span>
@@ -1409,7 +1410,7 @@ export default function App() {
                 onClick={handleSignOut}
                 title="Sign out"
                 aria-label="Sign out"
-                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -1418,7 +1419,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAccessModalOpen(true)}
-              className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="tactile-key h-8 px-3.5 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5 text-sky-600 shrink-0" />
               <span>Sign In</span>
@@ -1429,11 +1430,11 @@ export default function App() {
             href="https://whatsapp.com/channel/0029VbCM726LY6dEXt2MnC1F"
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Visit our WhatsApp channel"
-            title="Join our WhatsApp channel"
-            className="inline-flex size-9 items-center justify-center rounded-lg text-emerald-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            aria-label="Visit WhatsApp channel"
+            title="Join WhatsApp channel"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700 shrink-0"
           >
-            <svg viewBox="0 0 32 32" aria-hidden="true" className="size-5 fill-current">
+            <svg viewBox="0 0 32 32" aria-hidden="true" className="size-4.5 fill-current">
               <path d="M16 2.7A13.2 13.2 0 0 0 4.7 22.7L3 29l6.5-1.7A13.2 13.2 0 1 0 16 2.7Zm0 23.9a10.7 10.7 0 0 1-5.4-1.5l-.4-.2-3.8 1 1-3.7-.2-.4a10.7 10.7 0 1 1 8.8 4.8Zm5.9-8c-.3-.1-1.8-.9-2.1-1-.3-.1-.5-.1-.7.2-.2.3-.8 1-1 1.2-.2.2-.4.2-.7.1-.3-.1-1.3-.5-2.5-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.5-.6.3-.5c.1-.2 0-.4 0-.5l-1-2.3c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1.1 1.1-1.1 2.6s1.1 3 1.2 3.2c.2.2 2.2 3.4 5.3 4.7.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2.1-1.4.3-.7.3-1.3.2-1.4-.1-.2-.3-.3-.6-.4Z" />
             </svg>
           </a>
@@ -1459,20 +1460,20 @@ export default function App() {
         />
 
         <div className="flex-1 flex flex-col gap-2.5 min-w-0">
-          {/* Top Workspace Navigation Strip (Replaces buried bottom section) */}
+          {/* Top Workspace Navigation Strip */}
           {!isFullChart && authUser && (
             <nav
               aria-label="Workspace Views"
-              className="slab-surface rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
+              className="slab-surface rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2.5"
             >
-              <div className="flex items-center recessed-well p-1 rounded-lg overflow-x-auto max-w-full">
+              <div className="flex items-center recessed-well p-1 rounded-lg overflow-x-auto max-w-full gap-0.5">
                 <button
                   type="button"
                   onClick={() => setWorkspaceView('CHART')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  className={`h-8 px-3 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     workspaceView === 'CHART'
-                      ? 'tactile-key text-slate-900 font-semibold'
-                      : 'text-slate-500 hover:text-slate-900'
+                      ? 'tactile-key text-slate-950 font-semibold'
+                      : 'text-slate-600 hover:text-slate-950'
                   }`}
                 >
                   <BarChart2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
@@ -1483,20 +1484,20 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setWorkspaceView('OPPORTUNITIES')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                    className={`h-8 px-3 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                       workspaceView === 'OPPORTUNITIES'
-                        ? 'tactile-key text-slate-900 font-semibold'
-                        : 'text-slate-500 hover:text-slate-900'
+                        ? 'tactile-key text-slate-950 font-semibold'
+                        : 'text-slate-600 hover:text-slate-950'
                     }`}
                   >
                     <Flame className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>Recent Opportunities</span>
                     {scannerData ? (
-                      <span className="font-mono tabular-nums text-[11px] font-semibold text-emerald-700">
-                        ({scannerData.items.length})
+                      <span className="font-mono tabular-nums text-[11px] font-semibold text-emerald-700 pl-0.5">
+                        {scannerData.items.length}
                       </span>
                     ) : scannerLoading ? (
-                      <span className="font-mono text-[11px] text-slate-400">(…)</span>
+                      <span className="font-mono text-[11px] text-slate-400 pl-0.5">…</span>
                     ) : null}
                   </button>
                 )}
@@ -1504,16 +1505,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setWorkspaceView('HISTORY')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  className={`h-8 px-3 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     workspaceView === 'HISTORY'
-                      ? 'tactile-key text-slate-900 font-semibold'
-                      : 'text-slate-500 hover:text-slate-900'
+                      ? 'tactile-key text-slate-950 font-semibold'
+                      : 'text-slate-600 hover:text-slate-950'
                   }`}
                 >
                   <History className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                   <span>Saved History</span>
-                  <span className="font-mono tabular-nums text-[11px] text-slate-500">
-                    ({trackedHistory.length})
+                  <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-500 pl-0.5">
+                    {trackedHistory.length}
                   </span>
                 </button>
               </div>
@@ -1522,10 +1523,11 @@ export default function App() {
                 workspaceView === 'CHART' &&
                 scannerData &&
                 scannerData.items.length > 0 && (
-                  <div className="hidden xl:flex items-center gap-2 text-[11px] pr-1 min-w-0">
-                    <span className="text-slate-400 font-medium whitespace-nowrap">
-                      Latest 15M:
+                  <div className="hidden xl:flex items-center gap-2.5 text-[11px] pr-1 min-w-0">
+                    <span className="text-slate-500 font-medium whitespace-nowrap">
+                      15M Leaders
                     </span>
+                    <span className="h-3.5 w-px bg-slate-200" aria-hidden="true" />
                     {scannerData.items.slice(0, 3).map((opp, idx) => (
                       <span key={opp.symbol} className="inline-flex items-center gap-2">
                         {idx > 0 && (
@@ -1536,10 +1538,10 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleOpenOpportunity15m(opp.symbol)}
-                          className="font-mono tabular-nums text-slate-700 hover:text-sky-700 transition-colors cursor-pointer whitespace-nowrap"
+                          className="font-mono tabular-nums text-slate-700 hover:text-sky-700 transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1"
                           title={`Open ${opp.baseAsset}/USDT 15M (${opp.absorptionPct.toFixed(1)}% pool)`}
                         >
-                          <span className="font-semibold text-slate-900">{opp.baseAsset}</span>{' '}
+                          <span className="font-semibold text-slate-900">{opp.baseAsset}</span>
                           <span
                             className={
                               opp.setupDirection === 'LONG'
@@ -1562,7 +1564,7 @@ export default function App() {
                       onClick={() => setWorkspaceView('OPPORTUNITIES')}
                       className="text-sky-700 hover:text-sky-900 font-semibold cursor-pointer whitespace-nowrap"
                     >
-                      View all
+                      View All
                     </button>
                   </div>
                 )}
@@ -1595,12 +1597,12 @@ export default function App() {
                 : 'slab-surface rounded-xl overflow-hidden flex flex-col'
             }
           >
-            {/* Toolbar */}
-            <div className="px-4 py-2.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-4 min-w-0">
+            {/* Chart Desk Toolbar */}
+            <div className="px-3 sm:px-4 py-2.5 bg-slate-50/55 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
                 <div className="min-w-0">
                   <div className="flex items-baseline gap-2">
-                    <h1 className="font-display font-bold text-base text-slate-900 whitespace-nowrap">
+                    <h1 className="font-display font-bold text-base text-slate-950 whitespace-nowrap">
                       {activeCoinMeta?.baseAsset ?? selectedSymbol.replace('USDT', '')}/USDT
                     </h1>
                     {activeCoinMeta?.name && (
@@ -1612,8 +1614,8 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="pl-4 border-l border-slate-200 font-mono tabular-nums flex items-baseline gap-2">
-                  <span className="text-sm font-semibold text-slate-900">
+                <div className="pl-3.5 border-l border-slate-200 font-mono tabular-nums flex items-baseline gap-2">
+                  <span className="text-sm font-semibold text-slate-950">
                     {displayPrice ? `$${formatPrice(displayPrice)}` : '—'}
                   </span>
                   {activeCoinMeta && (
@@ -1633,13 +1635,13 @@ export default function App() {
 
               <div className="flex flex-wrap items-center gap-2">
                 {/* Timeframes */}
-                <div className="flex items-center gap-1 recessed-well p-1 rounded-lg">
+                <div className="flex items-center gap-0.5 recessed-well p-1 rounded-lg">
                   {LONG_TERM_TIMEFRAMES.map((tf) => (
                     <button
                       key={tf}
                       type="button"
                       onClick={() => handleSelectTimeframe(tf)}
-                      className={`px-2 py-1 text-xs font-mono rounded-md cursor-pointer transition-all ${
+                      className={`h-7 px-2 text-xs font-mono rounded-md cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                         timeframe === tf
                           ? 'tactile-key text-sky-700 font-semibold'
                           : 'text-slate-500 hover:text-slate-900'
@@ -1648,13 +1650,13 @@ export default function App() {
                       {tf.toUpperCase()}
                     </button>
                   ))}
-                  <span className="text-slate-300 px-0.5">|</span>
+                  <span className="text-slate-300 px-1 select-none" aria-hidden="true">|</span>
                   {SHORT_TERM_TIMEFRAMES.map((tf) => (
                     <button
                       key={tf}
                       type="button"
                       onClick={() => handleSelectTimeframe(tf)}
-                      className={`px-2 py-1 text-xs font-mono rounded-md cursor-pointer transition-all ${
+                      className={`h-7 px-2 text-xs font-mono rounded-md cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                         timeframe === tf
                           ? 'tactile-key text-sky-700 font-semibold'
                           : 'text-slate-500 hover:text-slate-900'
@@ -1665,8 +1667,8 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Analyze On-Demand CTA & Overlays (Advance Mode only) & Full Chart */}
-                <div className="flex items-center gap-1.5 text-[11px]">
+                {/* Primary Actions */}
+                <div className="flex items-center gap-1.5 text-xs">
                   <button
                     type="button"
                     disabled={isAnalyzing || isLoadingChart}
@@ -1674,9 +1676,9 @@ export default function App() {
                     title={
                       activeTrackedRecord?.status === 'TARGET_REACHED'
                         ? 'Target reached — click to continue from current level'
-                        : 'Run BLACKMONEY analysis & lock setup for this timeframe'
+                        : 'Run analysis and lock setup for this timeframe'
                     }
-                    className={`px-3 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 font-semibold disabled:opacity-50 ${
+                    className={`h-8 px-3.5 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-semibold disabled:opacity-50 ${
                       activeTrackedRecord?.status === 'TARGET_REACHED'
                         ? 'bg-emerald-700 text-white hover:bg-emerald-800'
                         : activeTrackedRecord?.status === 'TRACKING'
@@ -1717,50 +1719,50 @@ export default function App() {
                         type="button"
                         onClick={() => setOverlaysMenuOpen((v) => !v)}
                         aria-expanded={overlaysMenuOpen}
-                        title="Show or hide chart overlays"
-                        className={`px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                        title="Configure chart overlays"
+                        className={`h-8 px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-medium ${
                           overlaysMenuOpen
                             ? 'tactile-key text-sky-700 border border-sky-500/40 bg-sky-50/70'
                             : 'tactile-key text-slate-700 hover:text-slate-950'
                         }`}
                       >
-                        <Layers className="w-3.5 h-3.5 text-sky-600" />
+                        <Layers className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                         <span>Overlays</span>
-                        <span className="font-mono text-[10px] text-slate-500">
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500">
                           {Object.values(overlays).filter(Boolean).length}/{Object.keys(overlays).length}
                         </span>
                         <ChevronDown
-                          className={`w-3 h-3 text-slate-400 transition-transform ${
+                          className={`w-3 h-3 text-slate-400 transition-transform shrink-0 ${
                             overlaysMenuOpen ? 'rotate-180' : ''
                           }`}
                         />
                       </button>
 
                       {overlaysMenuOpen && (
-                        <div className="absolute left-0 xl:left-auto xl:right-0 top-full mt-2 w-52 slab-raised rounded-xl p-1.5 z-40">
-                          <div className="flex items-center justify-between px-2 py-1 mb-1 border-b border-slate-200/70">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-56 slab-raised rounded-xl p-1.5 z-40">
+                          <div className="flex items-center justify-between px-2.5 py-1.5 mb-1 border-b border-slate-200/70">
+                            <span className="text-[11px] font-semibold text-slate-700">
                               Chart Overlays
                             </span>
                             <button
                               type="button"
                               onClick={() => setOverlaysMenuOpen(false)}
                               className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
-                              title="Hide menu"
+                              title="Close menu"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
                           </div>
 
-                          <div className="flex flex-col gap-0.5">
+                          <div className="flex flex-col gap-0.5 text-xs">
                             {(
                               [
-                                ['mainChannel', 'Main', TrendingUp, 'text-amber-600', 'Keep Main Channel (Peak to Bottom) highlighted'],
-                                ['secondaryChannel', 'Forming', Activity, 'text-emerald-600', 'Show Forming / Counter Channel'],
-                                ['fibonacci', 'Main Fib', Percent, 'text-sky-600', 'Show Main Fibonacci Levels & 23.61% Zone'],
-                                ['formingFibonacci', 'Form Fib', Split, 'text-cyan-600', 'Double Fib: Show Forming Channel Fibonacci levels'],
-                                ['markers', 'Marks', MapPin, 'text-sky-600', 'Show Touch, Wick & XXX Markers'],
-                                ['volume', 'Vol', BarChart2, 'text-emerald-600', 'Show Volume Bars'],
+                                ['mainChannel', 'Main Channel', TrendingUp, 'text-amber-600', 'Highlight Main Channel (Peak to Bottom)'],
+                                ['secondaryChannel', 'Forming Channel', Activity, 'text-emerald-600', 'Show Forming Counter Channel'],
+                                ['fibonacci', 'Key Levels', Percent, 'text-sky-600', 'Show Entry, Peak, Bottom, Target & Stop Levels'],
+                                ['formingFibonacci', 'Forming Trigger', Split, 'text-cyan-600', 'Show Forming Channel Trigger Line'],
+                                ['markers', 'Chart Signals', MapPin, 'text-sky-600', 'Show Long/Short Signal Arrows & Pivots'],
+                                ['volume', 'Volume Bars', BarChart2, 'text-emerald-600', 'Show Volume Histogram'],
                               ] as Array<[keyof OverlayVisibility, string, typeof TrendingUp, string, string]>
                             ).map(([key, label, Icon, iconColor, tooltip]) => {
                               const active = overlays[key];
@@ -1770,7 +1772,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
                                   title={tooltip}
-                                  className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                                  className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
                                     active
                                       ? 'bg-slate-100/90 text-slate-900 hover:bg-slate-100'
                                       : 'text-slate-400 hover:text-slate-700 hover:bg-slate-50'
@@ -1797,8 +1799,8 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsFullChart((v) => !v)}
-                    title={isFullChart ? 'Exit full chart (Esc)' : 'View full chart'}
-                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                    title={isFullChart ? 'Exit full chart (Esc)' : 'Expand chart view'}
+                    className={`h-8 px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-medium ${
                       isFullChart
                         ? 'tactile-key text-sky-700 border border-sky-500/40 bg-sky-50/70'
                         : 'tactile-key text-slate-700 hover:text-slate-950'
@@ -1806,12 +1808,12 @@ export default function App() {
                   >
                     {isFullChart ? (
                       <>
-                        <Minimize2 className="w-3 h-3 text-sky-600" />
+                        <Minimize2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                         <span>Exit Full</span>
                       </>
                     ) : (
                       <>
-                        <Maximize2 className="w-3 h-3 text-sky-600" />
+                        <Maximize2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                         <span>View Full</span>
                       </>
                     )}
@@ -1826,11 +1828,11 @@ export default function App() {
               </div>
             )}
 
-            {/* Chart + Right Inspector */}
-            <div className="flex-1 flex flex-col xl:flex-row min-h-0">
+            {/* Chart + Structure Bar */}
+            <div className="flex-1 flex flex-col min-h-0">
               <main className="flex-1 min-w-0 relative flex flex-col">
                 {chartError ? (
-                  <div className="flex-1 min-h-[460px] flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting">
+                  <div className="flex-1 min-h-[360px] flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting">
                     <AlertCircle className="w-8 h-8 text-rose-600" />
                     <div className="text-sm font-medium text-slate-800">
                       Market Data Unavailable
@@ -1846,7 +1848,7 @@ export default function App() {
                     </button>
                   </div>
                 ) : isLoadingChart && candles.length === 0 ? (
-                  <div className="flex-1 min-h-[460px] flex items-center justify-center chart-stage-lighting">
+                  <div className="flex-1 min-h-[360px] flex items-center justify-center chart-stage-lighting">
                     <div className="text-xs font-mono text-slate-500">
                       Loading {selectedSymbol} · {timeframe.toUpperCase()}...
                     </div>
@@ -1858,6 +1860,16 @@ export default function App() {
                     timeframe={timeframe}
                     candles={candles}
                     analysis={isTimeframeTrackingActive ? singleAnalysis : null}
+                    volumePool={isTimeframeTrackingActive ? displayedVolumePool : null}
+                    publicSignal={
+                      !effectiveAdvanceMode && isTimeframeTrackingActive && liveAlert
+                        ? {
+                            label: liveAlert.publicDecisionLabel,
+                            direction: liveAlert.chartDirection,
+                            severity: liveAlert.severity,
+                          }
+                        : null
+                    }
                     overlays={
                       effectiveAdvanceMode && isTimeframeTrackingActive
                         ? overlays
@@ -1879,10 +1891,6 @@ export default function App() {
                   analysis={singleAnalysis}
                   mtf={activeMtf}
                   validationRecord={validationRecord}
-                  showFormingFib={overlays.formingFibonacci}
-                  onToggleFormingFib={() =>
-                    setOverlays((prev) => ({ ...prev, formingFibonacci: !prev.formingFibonacci }))
-                  }
                   tradeFlow={tradeFlow}
                 />
               )}
@@ -1945,6 +1953,17 @@ export default function App() {
                 onPauseTracking={() => void handleResetTimeframeToIdle()}
               />
             ))}
+
+          {!isFullChart && isTimeframeTrackingActive && singleAnalysis && (
+            <TradeCalculatorCard
+              symbol={selectedSymbol}
+              currentPrice={displayPrice}
+              candles={candles}
+              analysis={singleAnalysis}
+              volumePoolOverride={displayedVolumePool}
+              activeRecord={activeTrackedRecord}
+            />
+          )}
             </>
           )}
         </div>

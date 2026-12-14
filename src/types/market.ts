@@ -202,6 +202,37 @@ export type SignalStatus = 'FORMING' | 'CONFIRMED' | 'INVALIDATED' | 'NO SETUP';
 export type SetupDirection = 'LONG' | 'SHORT' | 'NONE';
 export type SetupType = 'CONTINUATION' | 'REVERSAL' | 'NONE';
 
+export type BlackmoneyPhase =
+  | 'MAIN_TREND_LONG'
+  | 'MAIN_TREND_SHORT'
+  | 'CONSOLIDATING_FORMING'
+  | 'AVOID_SHORT_POOL_HEALTHY'
+  | 'AVOID_LONG_POOL_HEALTHY'
+  | 'COUNTER_SHORT_RISKY'
+  | 'COUNTER_LONG_RISKY'
+  | 'COUNTER_TARGET_HIT_BULL_WATCH'
+  | 'COUNTER_TARGET_HIT_BEAR_WATCH'
+  | 'FORMING_BREAK_BEARISH_REVIVED'
+  | 'FORMING_BREAK_BULLISH_REVIVED'
+  | 'NEUTRAL_RANGE';
+
+export interface BlackmoneyStrategyContext {
+  phase: BlackmoneyPhase;
+  formingLowerBand: number | null;
+  formingUpperBand: number | null;
+  counterTargetPrice: number | null;
+  isRiskyCounterTrade: boolean;
+  counterTargetCompleted: boolean;
+  formingBandBroken: boolean;
+  missedEntry: boolean;
+  moveProgressPct: number;
+  avoidShort: boolean;
+  avoidLong: boolean;
+  longInvalidUntilBuyersLead: boolean;
+  shortInvalidUntilSellersLead: boolean;
+  poolDrainToZeroActive: boolean;
+}
+
 export interface SingleTimeframeAnalysis {
   timeframe: Timeframe;
   trend: ChannelDirection; // Trend of Previous Channel (strategy anchor)
@@ -227,6 +258,7 @@ export interface SingleTimeframeAnalysis {
   candleCloseConfirmed: boolean;
   latestCandleTime: number;
   currentPrice: number;
+  blackmoney: BlackmoneyStrategyContext;
 }
 
 export type AlignmentVerdict =
@@ -365,6 +397,10 @@ export interface PoolScannerItem {
   goldenBuyCount: number;
   goldenSellCount: number;
   targetAlreadyHit: boolean;
+  blackmoneyPhase?: BlackmoneyPhase;
+  isRiskyCounterTrade?: boolean;
+  missedEntry?: boolean;
+  counterTargetCompleted?: boolean;
 }
 
 export interface PoolScannerResponse {

@@ -1,8 +1,12 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
   CheckCircle2,
   Clock,
   Compass,
+  Pause,
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
@@ -14,7 +18,12 @@ import type {
   VolumePoolComparison,
 } from '../types/market';
 import { formatTimestampUTC } from '../utils/formatters';
-import { evaluateLiveStrategyAlert, type StrategyAlertSeverity } from '../utils/strategyAlerts';
+import {
+  evaluateLiveStrategyAlert,
+  type ChartSignalDirection,
+  type PublicDecisionLabel,
+  type StrategyAlertSeverity,
+} from '../utils/strategyAlerts';
 
 interface PublicDecisionCardProps {
   symbol: string;
@@ -28,12 +37,51 @@ interface PublicDecisionCardProps {
   onPauseTracking?: () => void;
 }
 
-function alertBarClasses(severity: StrategyAlertSeverity, decision: 'LONG' | 'SHORT' | 'WAIT'): {
+function renderSignalDirectionIcon(direction: ChartSignalDirection, className: string) {
+  if (direction === 'UP') return <ArrowUp className={className} />;
+  if (direction === 'DOWN') return <ArrowDown className={className} />;
+  if (direction === 'CONSOLIDATE') return <ArrowLeftRight className={className} />;
+  return <Pause className={className} />;
+}
+
+function alertBarClasses(severity: StrategyAlertSeverity, decision: PublicDecisionLabel): {
   bg: string;
   text: string;
   icon: string;
   decisionColor: string;
 } {
+  if (decision === 'RISKY SHORT') {
+    return {
+      bg: 'bg-amber-50/85',
+      text: 'text-amber-950',
+      icon: 'text-rose-700',
+      decisionColor: 'text-rose-700',
+    };
+  }
+  if (decision === 'RISKY LONG') {
+    return {
+      bg: 'bg-amber-50/85',
+      text: 'text-amber-950',
+      icon: 'text-emerald-700',
+      decisionColor: 'text-emerald-700',
+    };
+  }
+  if (decision === 'MISSED ENTRY') {
+    return {
+      bg: 'bg-amber-50/90',
+      text: 'text-amber-950',
+      icon: 'text-amber-700',
+      decisionColor: 'text-amber-700',
+    };
+  }
+  if (decision === 'WATCH REVERSAL') {
+    return {
+      bg: 'bg-sky-50/80',
+      text: 'text-sky-950',
+      icon: 'text-sky-700',
+      decisionColor: 'text-sky-700',
+    };
+  }
   if (severity === 'CONFIRMED') {
     if (decision === 'SHORT') {
       return {
@@ -92,9 +140,9 @@ export function PublicDecisionCard({
     return (
       <section
         aria-label="Public Final Decision"
-        className="slab-surface rounded-xl p-4 space-y-1"
+        className="slab-surface rounded-xl p-4 sm:p-5 space-y-1.5"
       >
-        <div className="flex items-center gap-2 text-xs font-display font-semibold text-slate-900">
+        <div className="flex items-center gap-2 text-xs font-display font-semibold text-slate-950">
           <Compass className="w-4 h-4 text-sky-600 shrink-0" />
           <span>Final Decision · {baseAsset}/USDT · {tfLabel}</span>
         </div>
@@ -152,14 +200,16 @@ export function PublicDecisionCard({
     : pool.meets70PctThreshold
     ? 'Volume confirmation met'
     : isZeroBalanced
-    ? 'Balanced pool — avoid pair or check higher timeframes'
+    ? 'Balanced pool — avoid pair or inspect higher timeframes'
     : isSellersControl
-    ? 'Sellers lead wave — wait for buyers'
+    ? 'Sellers lead wave — await buyer control'
     : isBuyersControl
-    ? 'Buyers lead wave — wait for sellers'
+    ? 'Buyers lead wave — await seller control'
     : pool.healthStatus === 'BUILDING'
     ? 'Volume building toward confirmation'
     : 'Awaiting volume confirmation';
+
+  const primaryGuideline = alertState.guidelines[0];
 
   return (
     <section
@@ -167,13 +217,14 @@ export function PublicDecisionCard({
       className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-slate-200/80"
     >
       {/* Header */}
-      <div className="px-4 sm:px-5 py-2.5 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <Compass className="w-4 h-4 text-sky-600 shrink-0" />
-          <span className="text-xs sm:text-sm font-display font-semibold text-slate-900">
+          <span className="text-xs sm:text-sm font-display font-semibold text-slate-950">
             Final Decision
           </span>
-          <span className="text-[11px] font-mono text-slate-500">
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span className="text-[11px] font-mono text-slate-600">
             {baseAsset}/USDT · {tfLabel}
           </span>
           {lastUpdatedAt ? (
@@ -183,14 +234,14 @@ export function PublicDecisionCard({
           ) : null}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {onReAnalyze && (
             <button
               type="button"
               onClick={onReAnalyze}
-              className="tactile-key px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-700 hover:text-slate-950 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-slate-700 hover:text-slate-950 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <RefreshCw className="w-3 h-3" />
+              <RefreshCw className="w-3 h-3 text-sky-600" />
               <span>Re-Analyze</span>
             </button>
           )}
@@ -198,7 +249,7 @@ export function PublicDecisionCard({
             <button
               type="button"
               onClick={onPauseTracking}
-              className="text-[11px] text-slate-500 hover:text-slate-900 whitespace-nowrap cursor-pointer"
+              className="h-7 px-2 rounded-md text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/50 transition-colors whitespace-nowrap cursor-pointer"
             >
               Pause
             </button>
@@ -207,7 +258,7 @@ export function PublicDecisionCard({
       </div>
 
       {/* Live Public Alert Strip */}
-      <div className={`px-4 sm:px-5 py-2 flex items-center gap-2 ${tone.bg}`}>
+      <div className={`px-4 sm:px-5 py-2.5 flex items-center gap-2 ${tone.bg}`}>
         {alertState.severity === 'CONFIRMED' ? (
           <CheckCircle2 className={`w-4 h-4 shrink-0 ${tone.icon}`} />
         ) : alertState.severity === 'INVALIDATED' ? (
@@ -217,27 +268,36 @@ export function PublicDecisionCard({
         ) : (
           <Clock className={`w-4 h-4 shrink-0 ${tone.icon}`} />
         )}
-        <span className={`text-xs font-semibold truncate ${tone.text}`}>
+        <span className={`text-xs font-semibold leading-snug ${tone.text}`}>
           {alertState.publicHeadline}
         </span>
       </div>
 
-      {/* Clean 2-Column Decision Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200/80">
-        <div className="px-4 sm:px-5 py-3 space-y-0.5">
-          <div className="text-[11px] font-medium text-slate-500">Direction</div>
-          <div className={`text-lg font-display font-bold tracking-tight ${tone.decisionColor}`}>
-            {alertState.publicDecisionLabel}
+      {/* Clean 3-Column Decision Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200/80">
+        <div className="px-4 sm:px-5 py-4 space-y-1.5">
+          <div className="text-[11px] font-medium text-slate-500">Directional Bias</div>
+          <div className={`flex items-center gap-1.5 text-lg font-display font-bold tracking-tight ${tone.decisionColor}`}>
+            {renderSignalDirectionIcon(alertState.chartDirection, 'w-4 h-4 shrink-0')}
+            <span>{alertState.publicDecisionLabel}</span>
           </div>
-          <p className="text-xs text-slate-600 leading-snug">{alertState.publicBrief}</p>
+          <p className="text-xs text-slate-600 leading-relaxed">{alertState.publicBrief}</p>
         </div>
 
-        <div className="px-4 sm:px-5 py-3 space-y-0.5">
-          <div className="text-[11px] font-medium text-slate-500">Pool Confirmation</div>
+        <div className="px-4 sm:px-5 py-4 space-y-1.5">
+          <div className="text-[11px] font-medium text-slate-500">Pool Health</div>
           <div className={`text-lg font-display font-bold tracking-tight ${poolTone}`}>
             {poolLabel}
           </div>
-          <p className="text-xs text-slate-600 leading-snug">{poolSub}</p>
+          <p className="text-xs text-slate-600 leading-relaxed">{poolSub}</p>
+        </div>
+
+        <div className="px-4 sm:px-5 py-4 space-y-1.5">
+          <div className="text-[11px] font-medium text-slate-500">Action Plan</div>
+          <div className="text-sm font-display font-bold tracking-tight text-slate-950">
+            {primaryGuideline.title}
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">{primaryGuideline.detail}</p>
         </div>
       </div>
     </section>

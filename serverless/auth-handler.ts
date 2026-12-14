@@ -41,8 +41,32 @@ const defaultAuthStore: AuthStoreRecord = {
   },
 };
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
-const db = drizzle(pool);
+let pool: Pool;
+let db: ReturnType<typeof drizzle>;
+try {
+  pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+  db = drizzle(pool);
+} catch {
+  console.warn('[AI Studio] Database not connected — using mock');
+  const noOp = {
+    findMany: async () => [],
+    findFirst: async () => null,
+    findUnique: async () => null,
+    create: async (d?: { data?: unknown }) => d?.data ?? {},
+    update: async (d?: { data?: unknown }) => d?.data ?? {},
+    delete: async () => ({}),
+  };
+  pool = {
+    query: async () => ({ rows: [] }),
+    connect: async () => ({ query: async () => ({ rows: [] }), release: () => {} }),
+  } as unknown as Pool;
+  db = new Proxy(
+    {},
+    {
+      get: (_, prop) => (prop === 'query' ? new Proxy({}, { get: () => noOp }) : async () => []),
+    }
+  ) as ReturnType<typeof drizzle>;
+}
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);

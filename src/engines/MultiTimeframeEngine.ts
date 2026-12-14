@@ -1,4 +1,4 @@
-import { HistoricalCandleService } from '../services/HistoricalCandleService';
+import { FULL_CHANNEL_CANDLE_LIMIT, HistoricalCandleService } from '../services/HistoricalCandleService';
 import type {
   AlignmentVerdict,
   AnalysisMode,
@@ -42,7 +42,7 @@ export class MultiTimeframeEngine {
             ),
           };
         }
-        const res = await HistoricalCandleService.fetchKlines(symbol, tf, 1000);
+        const res = await HistoricalCandleService.fetchKlines(symbol, tf, FULL_CHANNEL_CANDLE_LIMIT);
         return {
           tf,
           analysis: StrategyValidationEngine.analyzeSingleTimeframe(

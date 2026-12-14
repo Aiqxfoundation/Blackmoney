@@ -165,10 +165,13 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
               4 * hRatio,
               Math.min(bitmapSize.width - boxW - 4 * hRatio, sx + 4 * hRatio)
             );
-            const labelY = Math.max(
+            let labelY = Math.max(
               10 * vRatio,
               Math.min(bitmapSize.height - boxH - 4 * vRatio, uyS - boxH - 5 * vRatio)
             );
+            if (labelX < 280 * hRatio && labelY < 40 * vRatio) {
+              labelY = Math.min(bitmapSize.height - boxH - 4 * vRatio, 40 * vRatio);
+            }
 
             ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
             ctx.strokeStyle = strokeAccent;
@@ -187,7 +190,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
         }
       }
 
-      // 3. Double Fib: Forming Channel Fibonacci levels (starting from Forming Channel origin)
+      // 3. Single clean Forming Entry trigger line (keeps Forming chart uncluttered, hides Fib ratios)
       if (data.showFormingFib && data.formingFibonacci && data.formingChannel) {
         const fFib = data.formingFibonacci;
         const fCh = data.formingChannel;
@@ -198,64 +201,56 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             : bitmapSize.width * 0.55;
         const endX = bitmapSize.width;
 
-        // Subtle cyan 23.61% zone band inside the forming channel span
+        // Subtle cyan band around the Forming Entry trigger inside Forming span
         const fyH = series.priceToCoordinate(fFib.fib2361ZoneHigh);
         const fyL = series.priceToCoordinate(fFib.fib2361ZoneLow);
         if (fyH !== null && fyL !== null && Number.isFinite(fyH) && Number.isFinite(fyL)) {
           const topY = Math.min(fyH, fyL) * vRatio;
           const height = Math.max(2 * vRatio, Math.abs(fyL - fyH) * vRatio);
-          ctx.fillStyle = 'rgba(8, 145, 178, 0.08)';
+          ctx.fillStyle = 'rgba(8, 145, 178, 0.065)';
           ctx.fillRect(startX, topY, endX - startX, height);
         }
 
-        ctx.save();
-        const formFont = `500 ${Math.round(9.5 * vRatio)}px "JetBrains Mono", monospace`;
-        ctx.font = formFont;
-        ctx.textBaseline = 'middle';
-
-        let lastLabelY = -999;
-        for (const lvl of fFib.levels) {
-          const yRaw = series.priceToCoordinate(lvl.price);
-          if (yRaw === null || !Number.isFinite(yRaw)) continue;
+        const yRaw = series.priceToCoordinate(fFib.fib2361);
+        if (yRaw !== null && Number.isFinite(yRaw)) {
           const y = yRaw * vRatio;
-          if (y < 8 * vRatio || y > bitmapSize.height - 8 * vRatio) continue;
+          if (y >= 8 * vRatio && y <= bitmapSize.height - 8 * vRatio) {
+            ctx.save();
+            const formFont = `600 ${Math.round(9.5 * vRatio)}px "JetBrains Mono", monospace`;
+            ctx.font = formFont;
+            ctx.textBaseline = 'middle';
 
-          const is2361 = lvl.label === '23.61%';
-          const isExtreme = lvl.label === '0%' || lvl.label === '100%';
+            ctx.strokeStyle = 'rgba(8, 145, 178, 0.85)';
+            ctx.lineWidth = Math.max(1.25, 1.25 * vRatio);
+            ctx.setLineDash([5 * hRatio, 4 * hRatio]);
 
-          ctx.strokeStyle = is2361
-            ? 'rgba(8, 145, 178, 0.9)'
-            : isExtreme
-            ? 'rgba(2, 132, 199, 0.72)'
-            : 'rgba(8, 145, 178, 0.42)';
-          ctx.lineWidth = is2361 ? Math.max(1.5, 1.5 * vRatio) : Math.max(1, vRatio);
-          ctx.setLineDash(isExtreme ? [6 * hRatio, 3 * hRatio] : [3 * hRatio, 3 * hRatio]);
+            ctx.beginPath();
+            ctx.moveTo(startX, y);
+            ctx.lineTo(endX, y);
+            ctx.stroke();
 
-          ctx.beginPath();
-          ctx.moveTo(startX, y);
-          ctx.lineTo(endX, y);
-          ctx.stroke();
-
-          // Draw non-overlapping inline tag near Forming Fib origin so Main Fib axis stays clear
-          if (Math.abs(y - lastLabelY) >= 13 * vRatio) {
-            lastLabelY = y;
-            const tag = `F ${lvl.label} · $${formatPrice(lvl.price)}`;
+            const tag = `Form Entry · $${formatPrice(fFib.fib2361)}`;
             const textW = this.measureCached(ctx, formFont, tag);
-            const padX = 4 * hRatio;
-            const boxH = 13 * vRatio;
+            const padX = 5 * hRatio;
+            const boxH = 14 * vRatio;
             const boxW = textW + padX * 2;
             const tagX = Math.max(4 * hRatio, Math.min(endX - boxW - 8 * hRatio, startX + 6 * hRatio));
             const tagY = Math.max(4 * vRatio, Math.min(bitmapSize.height - boxH - 4 * vRatio, y - boxH / 2));
 
             ctx.setLineDash([]);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-            ctx.fillRect(tagX, tagY, boxW, boxH);
-            ctx.fillStyle = is2361 ? '#0E7490' : isExtreme ? '#0369A1' : 'rgba(8, 145, 178, 0.9)';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+            ctx.strokeStyle = 'rgba(8, 145, 178, 0.35)';
+            ctx.lineWidth = Math.max(1, vRatio);
+            ctx.beginPath();
+            ctx.roundRect(tagX, tagY, boxW, boxH, 3 * vRatio);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#0E7490';
             ctx.fillText(tag, tagX + padX, tagY + boxH / 2);
+            ctx.restore();
           }
         }
-
-        ctx.restore();
       }
     });
   }

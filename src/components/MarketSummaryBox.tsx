@@ -1,8 +1,12 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
   CheckCircle2,
   Clock,
   Compass,
+  Pause,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -18,6 +22,7 @@ import { formatCompactNumber, formatPrice, formatTimestampUTC } from '../utils/f
 import {
   evaluateLiveStrategyAlert,
   formatTruePricePosition,
+  type ChartSignalDirection,
   type StrategyAlertSeverity,
 } from '../utils/strategyAlerts';
 import { computeDirectionalGainPct } from '../utils/targetLifecycle';
@@ -45,19 +50,26 @@ function directionColor(dir?: string): string {
   return 'text-slate-700';
 }
 
-function formatXxxShort(status: SingleTimeframeAnalysis['xxx']['status']): string {
+function formatSignalStatus(status: SingleTimeframeAnalysis['xxx']['status']): string {
   switch (status) {
     case 'XXX_BULLISH_REVERSAL':
-      return 'Bullish XXX';
+      return 'Bullish Trap Sweep';
     case 'XXX_BEARISH_REVERSAL':
-      return 'Bearish XXX';
+      return 'Bearish Trap Sweep';
     case 'WICK_ONLY_PENETRATION':
       return 'Wick Sweep';
     case 'SUSTAINED_BREAKOUT':
       return 'Breakout';
     default:
-      return 'No XXX';
+      return 'Clean Structure';
   }
+}
+
+function renderSignalDirectionIcon(direction: ChartSignalDirection, className: string) {
+  if (direction === 'UP') return <ArrowUp className={className} />;
+  if (direction === 'DOWN') return <ArrowDown className={className} />;
+  if (direction === 'CONSOLIDATE') return <ArrowLeftRight className={className} />;
+  return <Pause className={className} />;
 }
 
 function alertBannerTheme(
@@ -69,6 +81,38 @@ function alertBannerTheme(
   iconColor: string;
   verdictColor: string;
 } {
+  if (decisionLabel === 'RISKY SHORT') {
+    return {
+      bg: 'bg-amber-50/85',
+      text: 'text-amber-950',
+      iconColor: 'text-rose-700',
+      verdictColor: 'text-rose-700',
+    };
+  }
+  if (decisionLabel === 'RISKY LONG') {
+    return {
+      bg: 'bg-amber-50/85',
+      text: 'text-amber-950',
+      iconColor: 'text-emerald-700',
+      verdictColor: 'text-emerald-700',
+    };
+  }
+  if (decisionLabel === 'MISSED ENTRY') {
+    return {
+      bg: 'bg-amber-50/90',
+      text: 'text-amber-950',
+      iconColor: 'text-amber-700',
+      verdictColor: 'text-amber-700',
+    };
+  }
+  if (decisionLabel === 'WATCH REVERSAL') {
+    return {
+      bg: 'bg-sky-50/80',
+      text: 'text-sky-950',
+      iconColor: 'text-sky-700',
+      verdictColor: 'text-sky-700',
+    };
+  }
   if (severity === 'CONFIRMED') {
     if (decisionLabel === 'SHORT') {
       return {
@@ -105,7 +149,11 @@ function alertBannerTheme(
     bg: 'bg-slate-50/85',
     text: 'text-slate-800',
     iconColor: 'text-slate-600',
-    verdictColor: 'text-amber-700',
+    verdictColor: decisionLabel.includes('SHORT')
+      ? 'text-rose-700'
+      : decisionLabel.includes('LONG')
+      ? 'text-emerald-700'
+      : 'text-amber-700',
   };
 }
 
@@ -136,7 +184,7 @@ export function MarketSummaryBox({
       >
         <div className="flex items-center gap-2">
           <Compass className="w-4 h-4 text-sky-600 shrink-0" />
-          <h2 className="text-xs sm:text-sm font-display font-semibold text-slate-900">
+          <h2 className="text-xs sm:text-sm font-display font-semibold text-slate-950">
             Decision &amp; Pool Desk
           </h2>
         </div>
@@ -176,6 +224,8 @@ export function MarketSummaryBox({
     ? 'bg-emerald-500'
     : pool.healthStatus === 'BUILDING'
     ? 'bg-amber-500'
+    : pool.absorptionPct <= 30
+    ? 'bg-rose-500'
     : 'bg-sky-500';
   const healthColor =
     pool.healthStatus === 'STRONG_HEALTH'
@@ -184,7 +234,7 @@ export function MarketSummaryBox({
       ? 'text-amber-700'
       : pool.healthStatus === 'EARLY'
       ? 'text-sky-700'
-      : 'text-slate-600';
+      : 'text-slate-700';
 
   const gBuy = (mainPool?.goldenBuyCount ?? 0) + (formingPool?.goldenBuyCount ?? 0);
   const gSell = (mainPool?.goldenSellCount ?? 0) + (formingPool?.goldenSellCount ?? 0);
@@ -198,15 +248,24 @@ export function MarketSummaryBox({
         )
       : null;
 
+  const expectedTargetMovePct =
+    analysis.potentialEntry && analysis.primaryTarget
+      ? computeDirectionalGainPct(
+          analysis.setupDirection,
+          analysis.potentialEntry,
+          analysis.primaryTarget
+        )
+      : null;
+
   return (
     <section
       aria-label="Decision and Pool Overview"
       className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-slate-200/80"
     >
-      {/* 1. Unified Command Header + Tracking Controls */}
-      <div className="px-4 sm:px-5 py-2.5 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 text-xs">
-          <span className="flex items-center gap-1.5 font-display font-semibold text-slate-900">
+      {/* 1. Unified Desk Header & Tracking Controls */}
+      <div className="px-4 sm:px-5 py-3 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-xs">
+          <span className="flex items-center gap-1.5 font-display font-semibold text-slate-950">
             {activeRecord?.status === 'TRACKING' ? (
               <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0" />
             ) : (
@@ -220,18 +279,25 @@ export function MarketSummaryBox({
           </span>
 
           {currentPrice !== null && currentPrice > 0 && (
-            <span className="font-mono tabular-nums text-slate-600">
-              ${formatPrice(currentPrice)}
-            </span>
+            <>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="font-mono tabular-nums font-medium text-slate-700">
+                ${formatPrice(currentPrice)}
+              </span>
+            </>
           )}
 
+          <span aria-hidden="true" className="text-slate-300">·</span>
           <span className="text-[11px] font-mono tabular-nums text-slate-500">
-            <span className={directionColor(analysis.trend)}>{analysis.trend}</span>
+            <span className={`font-semibold ${directionColor(analysis.trend)}`}>{analysis.trend}</span>
             {' → '}
-            <span className={directionColor(analysis.formingTrend)}>{analysis.formingTrend}</span>
+            <span className={`font-semibold ${directionColor(analysis.formingTrend)}`}>
+              {analysis.formingTrend}
+            </span>
           </span>
 
-          <span className="hidden sm:inline text-[11px] text-slate-500 truncate">
+          <span aria-hidden="true" className="text-slate-300 hidden sm:inline">·</span>
+          <span className="text-[11px] text-slate-500 leading-snug">
             {formatTruePricePosition(analysis)}
           </span>
         </div>
@@ -256,9 +322,9 @@ export function MarketSummaryBox({
             <button
               type="button"
               onClick={onReAnalyze}
-              className="tactile-key px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-700 hover:text-slate-950 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-slate-700 hover:text-slate-950 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <RefreshCw className="w-3 h-3" />
+              <RefreshCw className="w-3 h-3 text-sky-600" />
               <span>Re-Analyze</span>
             </button>
           )}
@@ -266,7 +332,7 @@ export function MarketSummaryBox({
             <button
               type="button"
               onClick={onPauseTracking}
-              className="text-[11px] text-slate-500 hover:text-slate-900 whitespace-nowrap cursor-pointer"
+              className="h-7 px-2 rounded-md text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/50 transition-colors whitespace-nowrap cursor-pointer"
             >
               Pause
             </button>
@@ -274,9 +340,9 @@ export function MarketSummaryBox({
         </div>
       </div>
 
-      {/* 2. Live Anchored Strategy Alert Strip */}
+      {/* 2. Live Anchored Strategy Status Banner */}
       <div
-        className={`px-4 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 ${theme.bg}`}
+        className={`px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${theme.bg}`}
       >
         <div className="flex items-center gap-2 min-w-0">
           {alertState.severity === 'CONFIRMED' ? (
@@ -288,99 +354,143 @@ export function MarketSummaryBox({
           ) : (
             <Clock className={`w-4 h-4 shrink-0 ${theme.iconColor}`} />
           )}
-          <span className={`text-xs font-semibold truncate ${theme.text}`}>
+          <span className={`text-xs font-semibold leading-snug ${theme.text}`}>
             {alertState.advanceHeadline}
           </span>
         </div>
 
-        <div className="text-[11px] font-mono tabular-nums text-slate-600 flex items-center gap-2 shrink-0">
-          <span className={alertState.closedBeyond2361 ? 'text-emerald-700 font-semibold' : ''}>
-            23.61% Close {alertState.closedBeyond2361 ? 'Met' : 'Pending'}
+        <div className="text-[11px] font-mono tabular-nums text-slate-600 flex flex-wrap items-center gap-2 shrink-0">
+          {alertState.missedEntry && (
+            <>
+              <span className="text-amber-800 font-semibold">
+                Missed Entry ({Math.round(alertState.moveProgressPct)}%)
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+            </>
+          )}
+          <span className={alertState.closedBeyondEntry ? 'text-emerald-700 font-semibold' : ''}>
+            Close {alertState.closedBeyondEntry ? 'Confirmed' : 'Pending'}
           </span>
-          <span aria-hidden="true">·</span>
-          <span className={alertState.poolMet70 ? 'text-emerald-700 font-semibold' : ''}>
-            Pool {pool.absorptionPct.toFixed(1)}% {alertState.poolMet70 ? '(≥70%)' : '(<70%)'}
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span
+            className={
+              alertState.poolMet70
+                ? 'text-emerald-700 font-semibold'
+                : pool.absorptionPct <= 30 && alertState.isRiskyCounterTrade
+                ? 'text-rose-700 font-semibold'
+                : ''
+            }
+          >
+            Pool {pool.absorptionPct.toFixed(1)}%{' '}
+            {alertState.poolMet70
+              ? '(Confirmed)'
+              : pool.absorptionPct > 30
+              ? '(Holding)'
+              : '(Drained ≤ 30%)'}
           </span>
         </div>
       </div>
 
-      {/* 3. Execution Matrix (Final Verdict · Entry · Invalidation & Stop · Target) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-200/80 text-xs">
-        <div className="px-4 sm:px-5 py-3 space-y-1">
+      {/* 3. Execution Matrix (Execution Decision · Entry · Invalidation & Stop · Objective) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 text-xs">
+        <div className="px-4 sm:px-5 py-4 space-y-1.5 border-b border-slate-200/80 xl:border-b-0 md:border-r">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[11px] text-slate-500">Final Decision</span>
-            <span className="text-[11px] font-mono text-slate-500">
-              {analysis.setupDirection !== 'NONE'
-                ? `${analysis.setupDirection} · ${analysis.setupType}`
-                : alertState.code === 'RISKY_SHORT_BULL_POOL_HOLDS' ||
-                  alertState.code === 'RISKY_LONG_BEAR_POOL_HOLDS'
-                ? '2 SCENARIOS'
-                : 'NEUTRAL'}
+            <span className="text-[11px] font-medium text-slate-500">Execution Verdict</span>
+            <span
+              className={`text-[11px] font-medium truncate ${
+                alertState.missedEntry
+                  ? 'text-amber-700 font-semibold'
+                  : alertState.isRiskyCounterTrade
+                  ? 'text-rose-700 font-semibold'
+                  : 'text-slate-500'
+              }`}
+            >
+              {alertState.badgeHint}
             </span>
           </div>
-          <div className={`text-lg font-display font-bold tracking-tight ${theme.verdictColor}`}>
-            {alertState.decisionLabel}
+          <div
+            className={`flex items-center gap-1.5 text-lg font-display font-bold tracking-tight ${theme.verdictColor}`}
+          >
+            {renderSignalDirectionIcon(alertState.chartDirection, 'w-4 h-4 shrink-0')}
+            <span>{alertState.decisionLabel}</span>
           </div>
-          <p className="text-[11px] text-slate-600 leading-snug">{alertState.advanceBrief}</p>
+          <p className="text-[11px] text-slate-600 leading-relaxed">{alertState.advanceBrief}</p>
         </div>
 
-        <div className="px-4 sm:px-5 py-3 space-y-1">
-          <div className="text-[11px] text-slate-500">{alertState.entryActionTitle}</div>
+        <div className="px-4 sm:px-5 py-4 space-y-1.5 border-b border-slate-200/80 xl:border-b-0 xl:border-r">
+          <div className="text-[11px] font-medium text-slate-500">{alertState.entryActionTitle}</div>
           <div
             className={`text-sm font-mono font-bold tabular-nums ${
               analysis.setupDirection === 'SHORT'
                 ? 'text-rose-700'
                 : analysis.setupDirection === 'LONG'
                 ? 'text-sky-700'
-                : 'text-slate-700'
+                : 'text-slate-800'
             }`}
           >
             {alertState.entryPriceLabel}
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-500 truncate">
-            Main 23.61%: {analysis.fibonacci ? `$${formatPrice(analysis.fibonacci.fib2361)}` : '—'}
+          <div className="text-[11px] font-mono tabular-nums text-slate-500 leading-relaxed break-words">
+            Entry {analysis.fibonacci ? `$${formatPrice(analysis.fibonacci.fib2361)}` : '—'}
             {analysis.formingFibonacci
               ? ` · Form $${formatPrice(analysis.formingFibonacci.fib2361)}`
+              : ''}
+            {analysis.blackmoney.counterTargetPrice !== null
+              ? ` · Band $${formatPrice(analysis.blackmoney.counterTargetPrice)}`
               : ''}
           </div>
         </div>
 
-        <div className="px-4 sm:px-5 py-3 space-y-1">
-          <div className="text-[11px] text-slate-500">Invalidation &amp; Stop</div>
+        <div className="px-4 sm:px-5 py-4 space-y-1.5 border-b border-slate-200/80 md:border-b-0 md:border-r">
+          <div className="text-[11px] font-medium text-slate-500">Invalidation &amp; Stop-Loss</div>
           <div className="text-sm font-mono font-semibold tabular-nums text-amber-700">
             {alertState.invalidationLabel}
           </div>
           <div className="text-[11px] font-mono tabular-nums text-rose-700">
-            {alertState.code === 'RISKY_SHORT_BULL_POOL_HOLDS'
-              ? `Short Target (≤30%): ${alertState.stopLabel}`
-              : alertState.code === 'RISKY_LONG_BEAR_POOL_HOLDS'
-              ? `Long Target (≤30%): ${alertState.stopLabel}`
-              : `Stop-Loss: ${alertState.stopLabel}`}
+            {alertState.stopRowLabel}: {alertState.stopLabel}
           </div>
         </div>
 
-        <div className="px-4 sm:px-5 py-3 space-y-1">
-          <div className="text-[11px] text-slate-500">
-            {alertState.code === 'RISKY_SHORT_BULL_POOL_HOLDS' ||
-            alertState.code === 'RISKY_LONG_BEAR_POOL_HOLDS'
-              ? 'Scenarios Target (Bull / Bear)'
-              : 'Target (100%)'}
+        <div className="px-4 sm:px-5 py-4 space-y-1.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-500">
+              {alertState.targetColumnTitle}
+            </span>
+            {expectedTargetMovePct !== null && Number.isFinite(expectedTargetMovePct) && (
+              <span className="text-[11px] font-mono tabular-nums font-semibold text-emerald-700">
+                {expectedTargetMovePct >= 0 ? '+' : ''}
+                {expectedTargetMovePct.toFixed(2)}%
+              </span>
+            )}
           </div>
           <div className="text-sm font-mono font-bold tabular-nums text-emerald-700">
             {alertState.targetLabel}
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-500">
-            Golden {gBuy}▲ · {gSell}▼ · {formatXxxShort(analysis.xxx.status)}
+            Golden {gBuy}▲ · {gSell}▼ · {formatSignalStatus(analysis.xxx.status)}
           </div>
         </div>
       </div>
 
-      {/* 4. Compact Side-by-Side Volume Pool Comparison */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 bg-slate-50/40 text-xs">
+      {/* 4. Action Playbook (3-Column Guideline Grid) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200/80 bg-white text-xs">
+        {alertState.guidelines.map((step, idx) => (
+          <div key={step.title} className="px-4 sm:px-5 py-3.5 space-y-1">
+            <div className="text-xs font-semibold text-slate-900 flex items-center gap-2">
+              <span className="font-mono text-[11px] font-bold text-sky-700">0{idx + 1}</span>
+              <span>{step.title}</span>
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">{step.detail}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* 5. Side-by-Side Volume Pool Health Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 bg-slate-50/45 text-xs">
         {/* Main Baseline Pool */}
-        <div className="px-4 sm:px-5 py-3 space-y-2">
+        <div className="px-4 sm:px-5 py-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-slate-800">
+            <span className="font-semibold text-slate-900">
               {isBearishMain
                 ? 'Main Supply Pool'
                 : isBullishMain
@@ -437,16 +547,16 @@ export function MarketSummaryBox({
         </div>
 
         {/* Forming Live Pool */}
-        <div className="px-4 sm:px-5 py-3 space-y-2">
+        <div className="px-4 sm:px-5 py-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-semibold text-slate-800 whitespace-nowrap">
-                Forming Pool (70%)
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <span className="font-semibold text-slate-900 whitespace-nowrap">
+                Forming Pool Health
               </span>
               <span className={`font-mono font-bold tabular-nums ${healthColor}`}>
                 {pool.absorptionPct.toFixed(1)}%
               </span>
-              <span className="text-[11px] text-slate-500 truncate">{pool.healthLabel}</span>
+              <span className="text-[11px] text-slate-500 leading-tight">{pool.healthLabel}</span>
             </div>
 
             {onCountLive && (
@@ -454,10 +564,10 @@ export function MarketSummaryBox({
                 type="button"
                 onClick={onCountLive}
                 disabled={isCountingLive}
-                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-all ${
+                className={`tactile-key h-7 px-2.5 text-[11px] font-semibold rounded-md cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all ${
                   hasPendingLiveDelta
-                    ? 'tactile-key border-sky-500/50 bg-sky-50/80 text-sky-700'
-                    : 'tactile-key text-slate-800'
+                    ? 'border-sky-500/50 bg-sky-50/80 text-sky-700'
+                    : 'text-slate-800 hover:text-slate-950'
                 }`}
               >
                 <RefreshCw
@@ -495,7 +605,7 @@ export function MarketSummaryBox({
                 </span>
                 <span className="text-slate-500">
                   {pool.meets70PctThreshold
-                    ? '70% Target Met'
+                    ? '70% Threshold Met'
                     : pool.targetBaseVolume > 0
                     ? `Needs ${formatCompactNumber(remainingVolumeFor70Pct)} ${baseAsset}`
                     : `${formingPool.candleCount} bars`}
@@ -508,9 +618,14 @@ export function MarketSummaryBox({
                   style={{ width: `${clampedFillPct}%` }}
                 />
                 <div
+                  className="absolute top-0 bottom-0 w-0.5 bg-amber-600/80"
+                  style={{ left: '30%' }}
+                  title="30% Pool Drain Gate"
+                />
+                <div
                   className="absolute top-0 bottom-0 w-0.5 bg-slate-900/80"
                   style={{ left: '70%' }}
-                  title="70% Absorption Threshold"
+                  title="70% Pool Confirmation Threshold"
                 />
               </div>
             </>

@@ -28,7 +28,8 @@ export class FibonacciEngine {
   static calculate(
     previousChannel: DetectedChannel | null,
     candles: Candle[],
-    _orientationMode: FibOrientationMode = HARDCODED_STRATEGY_FIB_MODE
+    _orientationMode: FibOrientationMode = HARDCODED_STRATEGY_FIB_MODE,
+    forceZeroAtTop?: boolean
   ): FibonacciResult | null {
     if (!previousChannel) return null;
 
@@ -41,9 +42,11 @@ export class FibonacciEngine {
     const isBearish = previousChannel.direction === 'BEARISH';
 
     // Hardcoded BLACKMONEY Section 6.C & ProRealTime rule:
-    // Bearish Previous Channel: 100% at Peak (Top), 0% at Bottom.
-    // Bullish Previous Channel: 0% at Peak (Top), 100% at Bottom.
-    const zeroAtTop = !isBearish;
+    // Bearish Channel: 100% at Peak (Top), 0% at Bottom.
+    // Bullish Channel: 0% at Peak (Top), 100% at Bottom.
+    // Optional forceZeroAtTop ensures Forming Fib inside Bullish-to-Bearish markets
+    // always anchors 100% at Top and 0% at Final Bottom (reversed from Bearish-to-Bullish).
+    const zeroAtTop = forceZeroAtTop !== undefined ? forceZeroAtTop : !isBearish;
 
     const levels: FibonacciLevel[] = FIB_RATIOS.map((spec) => {
       const price = zeroAtTop ? topPrice - spec.ratio * span : bottomPrice + spec.ratio * span;
@@ -91,13 +94,13 @@ export class FibonacciEngine {
       }
     }
 
-    const conventionDiscrepancyNote = isBearish
-      ? `Previous channel is BEARISH (Peak $${formatPrice(topPrice)} -> Bottom $${formatPrice(
+    const conventionDiscrepancyNote = !zeroAtTop
+      ? `Channel is ${previousChannel.direction} (Peak $${formatPrice(topPrice)} -> Bottom $${formatPrice(
           bottomPrice
         )}). Fibonacci spans Peak (100%) to Bottom (0%), placing the 23.61% decision zone at $${formatPrice(
           fib2361
         )}.`
-      : `Previous channel is BULLISH (Bottom $${formatPrice(bottomPrice)} -> Peak $${formatPrice(
+      : `Channel is ${previousChannel.direction} (Bottom $${formatPrice(bottomPrice)} -> Peak $${formatPrice(
           topPrice
         )}). Fibonacci spans Peak (0%) to Bottom (100%), placing the 23.61% decision zone at $${formatPrice(
           fib2361

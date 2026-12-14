@@ -45,9 +45,11 @@ export function detectTargetAlreadyHitOnCandles(
     currentPrice,
   } = analysis;
 
-  // Target Reached MUST strictly depend on a PREVIOUS Main Channel (Top or Bottom) — never a Forming channel or Fib intermediate level.
+  // Target Reached MUST strictly depend on a PREVIOUS Main Channel (Top or Bottom) — never a Forming channel, Fib intermediate level, or short-term counter-trade.
   if (
     setupDirection === 'NONE' ||
+    analysis.blackmoney?.isRiskyCounterTrade ||
+    analysis.blackmoney?.counterTargetCompleted ||
     !mainChannel ||
     mainChannel.tier !== 'PREVIOUS' ||
     !fibonacci ||

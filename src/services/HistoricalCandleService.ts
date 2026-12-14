@@ -19,6 +19,8 @@ async function safeReadJson<T>(res: Response): Promise<T> {
   return JSON.parse(trimmed) as T;
 }
 
+export const FULL_CHANNEL_CANDLE_LIMIT = 2000;
+
 export class HistoricalCandleService {
   private static cache = new Map<string, HistoricalCandlesResponse>();
   private static readonly MAX_CACHE_ENTRIES = 36;
@@ -89,29 +91,36 @@ export class HistoricalCandleService {
       backendErrorMsg = err instanceof Error ? err.message : 'Backend proxy unreachable';
     }
 
-    // 2. Direct browser fallback to CORS-enabled Binance Vision public market-data API
+    // 2. Direct browser fallback to CORS-enabled Binance Vision public market-data API (paginated up to limit)
     try {
-      const directParams = new URLSearchParams({
-        symbol: upperSymbol,
-        interval,
-        limit: String(limit),
-      });
-      if (endTimeMs) {
-        directParams.set('endTime', String(endTimeMs));
-      }
-      const bRes = await fetch(
-        `https://data-api.binance.vision/api/v3/klines?${directParams.toString()}`
-      );
-      if (!bRes.ok) {
-        throw new Error(`Binance Vision HTTP ${bRes.status}`);
-      }
-      const rawRows = await safeReadJson<
-        Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
-      >(bRes);
-
       const nowMs = Date.now();
-      const candles = this.normalizeAndDeduplicate(
-        rawRows.map((row) => {
+      const allCandles: Candle[] = [];
+      let cursorEndTime = endTimeMs;
+      const maxPages = Math.ceil(limit / 1000);
+
+      for (let page = 0; page < maxPages && allCandles.length < limit; page++) {
+        const pageLimit = Math.min(1000, limit - allCandles.length);
+        const directParams = new URLSearchParams({
+          symbol: upperSymbol,
+          interval,
+          limit: String(pageLimit),
+        });
+        if (cursorEndTime) {
+          directParams.set('endTime', String(cursorEndTime));
+        }
+        const bRes = await fetch(
+          `https://data-api.binance.vision/api/v3/klines?${directParams.toString()}`
+        );
+        if (!bRes.ok) {
+          if (allCandles.length > 0) break;
+          throw new Error(`Binance Vision HTTP ${bRes.status}`);
+        }
+        const rawRows = await safeReadJson<
+          Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
+        >(bRes);
+        if (!Array.isArray(rawRows) || rawRows.length === 0) break;
+
+        const mapped = rawRows.map((row) => {
           const openTimeMs = Number(row[0]);
           const closeTimeMs = Number(row[6]);
           return {
@@ -126,8 +135,15 @@ export class HistoricalCandleService {
             quoteVolume: Number(row[7]),
             takerBuyBaseVolume: Number(row[9]),
           };
-        })
-      );
+        });
+        allCandles.unshift(...mapped);
+
+        const oldestOpenMs = Number(rawRows[0][0]);
+        if (rawRows.length < pageLimit || !Number.isFinite(oldestOpenMs)) break;
+        cursorEndTime = oldestOpenMs - 1;
+      }
+
+      const candles = this.normalizeAndDeduplicate(allCandles);
 
       const data: HistoricalCandlesResponse = {
         symbol: upperSymbol,

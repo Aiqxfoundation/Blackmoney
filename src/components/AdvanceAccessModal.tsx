@@ -341,7 +341,7 @@ export function AdvanceAccessModal({
                       autoComplete="username"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 text-xs font-mono text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                      className="desk-input w-full pl-9 pr-3 py-2 text-xs font-mono rounded-lg"
                       required
                     />
                   </div>
@@ -370,7 +370,7 @@ export function AdvanceAccessModal({
                       autoComplete="current-password"
                       value={password}
                       onChange={(e) => handleDigitPasswordChange(e.target.value, setPassword)}
-                      className="w-full pl-9 pr-9 py-2 text-xs font-mono tracking-widest text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                      className="desk-input w-full pl-9 pr-9 py-2 text-xs font-mono tracking-widest rounded-lg"
                       required
                     />
                     <button
@@ -477,7 +477,7 @@ export function AdvanceAccessModal({
                       autoComplete="tel"
                       value={phone}
                       onChange={(e) => handlePhoneChange(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 text-xs font-mono tabular-nums text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                      className="desk-input w-full pl-9 pr-3 py-2 text-xs font-mono tabular-nums rounded-lg"
                       required
                     />
                   </div>
@@ -507,7 +507,7 @@ export function AdvanceAccessModal({
                         autoComplete="new-password"
                         value={password}
                         onChange={(e) => handleDigitPasswordChange(e.target.value, setPassword)}
-                        className="w-full pl-9 pr-8 py-2 text-xs font-mono tracking-widest text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                        className="desk-input w-full pl-9 pr-8 py-2 text-xs font-mono tracking-widest rounded-lg"
                         required
                       />
                       <button
@@ -545,7 +545,7 @@ export function AdvanceAccessModal({
                         onChange={(e) =>
                           handleDigitPasswordChange(e.target.value, setConfirmPassword)
                         }
-                        className="w-full pl-9 pr-3 py-2 text-xs font-mono tracking-widest text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                        className="desk-input w-full pl-9 pr-3 py-2 text-xs font-mono tracking-widest rounded-lg"
                         required
                       />
                     </div>
@@ -611,7 +611,7 @@ export function AdvanceAccessModal({
                     autoComplete="off"
                     value={accessCode}
                     onChange={(e) => setAccessCode(e.target.value.toUpperCase())}
-                    className="w-full pl-9 pr-9 py-2 text-xs font-mono tracking-wider text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                    className="desk-input w-full pl-9 pr-9 py-2 text-xs font-mono tracking-wider rounded-lg"
                     required
                   />
                   <button

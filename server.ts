@@ -553,7 +553,7 @@ app.get('/api/market/klines', async (req, res) => {
     return;
   }
 
-  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 1000) : 500;
+  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 2500) : 500;
   const endTime = endTimeRaw && Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? Math.floor(endTimeRaw) : undefined;
 
   const forceFresh = req.query.fresh === '1';
@@ -568,51 +568,96 @@ app.get('/api/market/klines', async (req, res) => {
   let binanceMissingSymbol = isBinanceUnsupported(symbolRaw);
   let binanceTransientNotice: string | null = null;
 
-  // Primary: Binance public market-data API
+  // Primary: Binance public market-data API (supports paginated fetches up to 2500 candles)
   if (binanceMissingSymbol) {
     errors.push(`Symbol ${symbolRaw} is not listed on Binance spot; using secondary exchange.`);
   } else if (Date.now() > binanceRateLimitedUntil) {
     try {
-      const params = new URLSearchParams({
-        symbol: symbolRaw,
-        interval,
-        limit: String(limit),
-      });
-      if (endTime) params.set('endTime', String(endTime));
+      const nowMs = Date.now();
+      const collectedMap = new Map<
+        number,
+        {
+          time: number;
+          open: number;
+          high: number;
+          low: number;
+          close: number;
+          volume: number;
+          closeTime: number;
+          isClosed: boolean;
+          quoteVolume: number;
+          takerBuyBaseVolume: number;
+        }
+      >();
+      let cursorEndTime = endTime;
+      const maxPages = Math.ceil(limit / 1000);
+      let fetchAborted = false;
 
-      const url = `https://data-api.binance.vision/api/v3/klines?${params.toString()}`;
-      const bRes = await fetchJsonWithTimeout(url, 8500);
+      for (let page = 0; page < maxPages && collectedMap.size < limit; page++) {
+        const pageLimit = Math.min(1000, limit - collectedMap.size);
+        const params = new URLSearchParams({
+          symbol: symbolRaw,
+          interval,
+          limit: String(pageLimit),
+        });
+        if (cursorEndTime) params.set('endTime', String(cursorEndTime));
 
-      if (bRes.status === 429 || bRes.status === 418) {
-        const retryAfter = Number(bRes.headers.get('Retry-After') || '30');
-        binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
-        errors.push(`Binance rate limited (${bRes.status})`);
-        binanceTransientNotice = 'Binance feed temporarily rate-limited; synced via secondary exchange.';
-      } else if (bRes.ok) {
-        const rawRows = await safeParseJson<
-          Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
-        >(bRes, 'Binance klines');
-        const nowMs = Date.now();
-        const candles = rawRows
-          .map((row) => {
+        const url = `https://data-api.binance.vision/api/v3/klines?${params.toString()}`;
+        const bRes = await fetchJsonWithTimeout(url, 8500);
+
+        if (bRes.status === 429 || bRes.status === 418) {
+          const retryAfter = Number(bRes.headers.get('Retry-After') || '30');
+          binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
+          errors.push(`Binance rate limited (${bRes.status})`);
+          binanceTransientNotice = 'Binance feed temporarily rate-limited; synced via secondary exchange.';
+          fetchAborted = collectedMap.size === 0;
+          break;
+        } else if (bRes.ok) {
+          const rawRows = await safeParseJson<
+            Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
+          >(bRes, 'Binance klines');
+          if (!Array.isArray(rawRows) || rawRows.length === 0) break;
+
+          for (const row of rawRows) {
             const openTimeMs = Number(row[0]);
             const closeTimeMs = Number(row[6]);
-            return {
-              time: Math.floor(openTimeMs / 1000),
+            const timeSec = Math.floor(openTimeMs / 1000);
+            const close = Number(row[4]);
+            if (!Number.isFinite(timeSec) || !Number.isFinite(close) || close <= 0) continue;
+            collectedMap.set(timeSec, {
+              time: timeSec,
               open: Number(row[1]),
               high: Number(row[2]),
               low: Number(row[3]),
-              close: Number(row[4]),
+              close,
               volume: Number(row[5]),
               closeTime: closeTimeMs,
               isClosed: nowMs >= closeTimeMs,
               quoteVolume: Number(row[7]),
               takerBuyBaseVolume: Number(row[9]),
-            };
-          })
-          .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0)
-          .sort((a, b) => a.time - b.time);
+            });
+          }
 
+          const oldestOpenMs = Number(rawRows[0][0]);
+          if (rawRows.length < pageLimit || !Number.isFinite(oldestOpenMs)) break;
+          cursorEndTime = oldestOpenMs - 1;
+        } else if (bRes.status === 400) {
+          markBinanceUnsupported(symbolRaw);
+          binanceMissingSymbol = true;
+          errors.push(`Symbol ${symbolRaw} is not listed on Binance spot.`);
+          fetchAborted = collectedMap.size === 0;
+          break;
+        } else {
+          const errBody = await bRes.text();
+          errors.push(`Binance HTTP ${bRes.status}: ${errBody.slice(0, 120)}`);
+          binanceTransientNotice = 'Binance feed temporarily unavailable; synced via secondary exchange.';
+          fetchAborted = collectedMap.size === 0;
+          break;
+        }
+      }
+
+      if (!fetchAborted && collectedMap.size > 0) {
+        const candles = Array.from(collectedMap.values()).sort((a, b) => a.time - b.time);
         const payload = {
           symbol: symbolRaw,
           interval,
@@ -624,14 +669,6 @@ app.get('/api/market/klines', async (req, res) => {
         setCached(cacheKey, payload, endTime ? 120000 : intervalTtlMs(interval));
         res.json(payload);
         return;
-      } else if (bRes.status === 400) {
-        markBinanceUnsupported(symbolRaw);
-        binanceMissingSymbol = true;
-        errors.push(`Symbol ${symbolRaw} is not listed on Binance spot.`);
-      } else {
-        const errBody = await bRes.text();
-        errors.push(`Binance HTTP ${bRes.status}: ${errBody.slice(0, 120)}`);
-        binanceTransientNotice = 'Binance feed temporarily unavailable; synced via secondary exchange.';
       }
     } catch (err) {
       errors.push(`Binance fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
@@ -936,16 +973,16 @@ app.post('/api/analysis/explain', async (req, res) => {
       'You are the BLACKMONEY AI Market Explanation Engine.',
       'Your ONLY job is to translate verified, deterministic mathematical output from the BLACKMONEY strategy engine into clear, plain-English technical analysis for traders and non-technical users.',
       'STRATEGY STRUCTURE:',
-      '- The anchor channel is ALWAYS the PREVIOUS completed directional channel (never the current forming wiggle), with Fibonacci fitted strictly from that Previous Channel Peak to Bottom.',
-      '- If the Previous Channel is BEARISH: Peak is 100%, Bottom is 0%, and the 23.61% Zone (fib2361ZoneLow to fib2361ZoneHigh) near the bottom is the key decision zone (crossing/holding above 23.61% signals Bullish Reversal toward 38.2%/50%/61.8%/100% Peak; rejecting below signals Bearish Continuation toward 0% Bottom).',
-      '- If the Previous Channel is BULLISH: Peak is 0%, Bottom is 100%, and the 23.61% Zone near the peak is the key pullback decision zone.',
-      '- When volumePool is provided: Main Channel acts as the Supply Box (if Bearish, Main Final Net Sell = Sell - Buy) or Demand Box (if Bullish, Main Final Net Buy = Buy - Sell). Forming Channel subtracts opposing flow the same way (Forming Final Net Buy = Buy - Sell against Bearish Main, or Forming Final Net Sell = Sell - Buy against Bullish Main); reaching >= 70% against Main Final Net indicates strong pool health.',
+      '- The anchor channel is ALWAYS the PREVIOUS completed directional channel (mainChannel), with Fibonacci fitted from Peak to Bottom.',
+      '- If Previous Channel is BEARISH: holding above Main 23.61% & Forming 23.61% keeps Long bias active toward 100% Peak. If price breaks below Forming 23.61% & Main 23.61%: if Forming Pool is healthy (>30%), advise AVOID SHORT until pool drains <=30% or Forming Lower Band breaks with Net Sell leading. If Forming Pool drains <=30% toward 0%, execute a very short-term risky counter-trade Short targeting ONLY the Forming Lower Band; once hit, target is completed—watch bullish reversal/accumulation, or bearish revival toward Main 0% if Forming Lower Band breaks down with Net Sell leading (Long invalid until buyers lead).',
+      '- If Previous Channel is BULLISH: mirror rules symmetrically around Main 23.61%, Forming 23.61%, Bearish Pool (>30% avoid long / <=30% risky counter-long toward Forming Upper Band), and Forming Upper Band breakout with Net Buy leading.',
+      '- Highlight MISSED ENTRY whenever a move has already traveled most of the distance toward its target so users do not chase late entries. Never use "Waiting Mode" or "2 Scenarios" phrasing.',
       'CRITICAL RULES:',
       '1. NEVER invent, alter, or override prices, trends, Fibonacci levels, 23.61% zone bounds, channel quality, volumePool percentages, or signal statuses. Always repeat the exact values provided.',
       '2. NEVER claim guaranteed accuracy, guaranteed profits, or arbitrary confidence percentages.',
       '3. NEVER call a FORMING or NO SETUP status a CONFIRMED signal.',
       '4. Do NOT recommend trading bots, wallets, or order execution — this is strictly analysis-only.',
-      '5. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the 23.61% zone and pool absorption cleanly.',
+      '5. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the 23.61% zone, Forming Band, and pool health cleanly.',
     ].join('\n');
 
     const prompt = `Explain this verified BLACKMONEY strategy engine result clearly:\n${JSON.stringify(body, null, 2)}`;
@@ -1403,18 +1440,21 @@ app.get('/api/market/scanner/15m-pool', authGuards.requireAdvanceAuth, async (re
                 : null
               : null;
 
-          const targetAlreadyHit = checkMainChannelTargetReached(
-            kl.candles,
-            hasMainChannel,
-            analysis.mainChannel?.endIndex ?? pool.mainPool.endIndex,
-            pool.formingPool.startIndex,
-            analysis.setupDirection,
-            analysis.setupType,
-            analysis.fibonacci?.fib2361 ?? null,
-            analysis.fibonacci?.fib2361ZoneLow ?? null,
-            analysis.fibonacci?.fib2361ZoneHigh ?? null,
-            strictMainTarget
-          );
+          const targetAlreadyHit =
+            analysis.blackmoney.isRiskyCounterTrade || analysis.blackmoney.counterTargetCompleted
+              ? analysis.blackmoney.counterTargetCompleted
+              : checkMainChannelTargetReached(
+                  kl.candles,
+                  hasMainChannel,
+                  analysis.mainChannel?.endIndex ?? pool.mainPool.endIndex,
+                  pool.formingPool.startIndex,
+                  analysis.setupDirection,
+                  analysis.setupType,
+                  analysis.fibonacci?.fib2361 ?? null,
+                  analysis.fibonacci?.fib2361ZoneLow ?? null,
+                  analysis.fibonacci?.fib2361ZoneHigh ?? null,
+                  strictMainTarget
+                );
 
           const gBuy =
             (pool.mainPool?.goldenBuyCount ?? 0) + (pool.formingPool?.goldenBuyCount ?? 0);
@@ -1439,11 +1479,15 @@ app.get('/api/market/scanner/15m-pool', authGuards.requireAdvanceAuth, async (re
             poolMetAt,
             fib2361: hasMainChannel ? analysis.fibonacci?.fib2361 ?? null : null,
             entryPrice: analysis.potentialEntry,
-            targetPrice: strictMainTarget,
+            targetPrice: analysis.primaryTarget ?? strictMainTarget,
             stopLoss: analysis.suggestedStopLoss,
             goldenBuyCount: gBuy,
             goldenSellCount: gSell,
             targetAlreadyHit,
+            blackmoneyPhase: analysis.blackmoney.phase,
+            isRiskyCounterTrade: analysis.blackmoney.isRiskyCounterTrade,
+            missedEntry: analysis.blackmoney.missedEntry,
+            counterTargetCompleted: analysis.blackmoney.counterTargetCompleted,
           };
           return item;
         })

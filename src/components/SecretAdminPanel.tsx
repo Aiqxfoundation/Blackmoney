@@ -697,7 +697,7 @@ export function SecretAdminPanel({
                     value={setupCode}
                     onChange={(e) => setSetupCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="000000"
-                    className="w-full px-3 py-2.5 text-center text-base font-mono tracking-[0.35em] text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500"
+                    className="desk-input w-full px-3 py-2.5 text-center text-base font-mono tracking-[0.35em] rounded-lg"
                     required
                   />
                 </div>
@@ -750,7 +750,7 @@ export function SecretAdminPanel({
                     )
                   }
                   placeholder={useRecoveryMode ? 'BM-XXXX-XXXX' : '000000'}
-                  className={`w-full px-3 py-2.5 text-center font-mono text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40 focus:border-sky-500 ${
+                  className={`desk-input w-full px-3 py-2.5 text-center font-mono rounded-lg ${
                     useRecoveryMode ? 'text-sm tracking-wider' : 'text-base tracking-[0.35em]'
                   }`}
                   required
@@ -864,20 +864,20 @@ export function SecretAdminPanel({
               {activePage === 'OVERVIEW' && (
                 <div className="space-y-4">
                   {/* 4-Column Summary Strip */}
-                  <section className="slab-surface rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80">
-                    <div className="px-5 py-4 space-y-0.5">
+                  <section className="slab-surface rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4">
+                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 border-r border-slate-200/80">
                       <div className="text-xs text-slate-500">Total Users</div>
                       <div className="text-2xl font-display font-bold font-mono tabular-nums text-slate-900">
                         {overview ? overview.stats.totalUsers : '—'}
                       </div>
                     </div>
-                    <div className="px-5 py-4 space-y-0.5">
+                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 lg:border-r border-slate-200/80">
                       <div className="text-xs text-slate-500">Advance Active</div>
                       <div className="text-2xl font-display font-bold font-mono tabular-nums text-emerald-700">
                         {overview ? overview.stats.premiumUsers : '—'}
                       </div>
                     </div>
-                    <div className="px-5 py-4 space-y-0.5">
+                    <div className="px-5 py-4 space-y-0.5 border-r border-slate-200/80">
                       <div className="text-xs text-slate-500">Unused Codes</div>
                       <div className="text-2xl font-display font-bold font-mono tabular-nums text-sky-700">
                         {overview ? overview.stats.unusedCodes : '—'}
@@ -919,7 +919,7 @@ export function SecretAdminPanel({
                           onChange={(e) => setCodeNote(e.target.value)}
                           placeholder="Optional member note (e.g. Ali)"
                           maxLength={60}
-                          className="flex-1 px-3 py-2 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                          className="desk-input flex-1 px-3 py-2 text-xs rounded-lg"
                         />
                         <button
                           type="button"
@@ -1059,7 +1059,7 @@ export function SecretAdminPanel({
                         onChange={(e) => setCodeNote(e.target.value)}
                         placeholder="Optional label (e.g. Member name or batch note)"
                         maxLength={60}
-                        className="flex-1 px-3 py-2 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                        className="desk-input flex-1 px-3 py-2 text-xs rounded-lg"
                       />
 
                       <div className="flex items-center recessed-well p-1 rounded-lg shrink-0">
@@ -1225,14 +1225,14 @@ export function SecretAdminPanel({
 
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
-                        <thead>
-                          <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500">
-                            <th className="py-2.5 px-4 font-medium">Code</th>
-                            <th className="py-2.5 px-4 font-medium">Label</th>
-                            <th className="py-2.5 px-4 font-medium">Status</th>
-                            <th className="py-2.5 px-4 font-medium">Redeemed By</th>
-                            <th className="py-2.5 px-4 font-medium">Created</th>
-                            <th className="py-2.5 px-4 font-medium text-right">Action</th>
+                        <thead className="table-head-surface">
+                          <tr className="text-[11px] text-slate-500">
+                            <th className="py-2.5 px-4 font-semibold tracking-tight">Code</th>
+                            <th className="py-2.5 px-4 font-semibold tracking-tight">Label</th>
+                            <th className="py-2.5 px-4 font-semibold tracking-tight">Status</th>
+                            <th className="py-2.5 px-4 font-semibold tracking-tight">Redeemed By</th>
+                            <th className="py-2.5 px-4 font-semibold tracking-tight">Created</th>
+                            <th className="py-2.5 px-4 font-semibold tracking-tight text-right">Action</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200/70">
@@ -1321,7 +1321,7 @@ export function SecretAdminPanel({
                           value={userSearch}
                           onChange={(e) => setUserSearch(e.target.value)}
                           placeholder="Search user or phone..."
-                          className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                          className="desk-input h-8 pl-8 pr-3 text-xs rounded-lg"
                         />
                       </div>
 
@@ -1364,14 +1364,14 @@ export function SecretAdminPanel({
 
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500">
-                          <th className="py-2.5 px-4 font-medium">Username</th>
-                          <th className="py-2.5 px-4 font-medium">Phone Number</th>
-                          <th className="py-2.5 px-4 font-medium">Role</th>
-                          <th className="py-2.5 px-4 font-medium">Access</th>
-                          <th className="py-2.5 px-4 font-medium">Registered</th>
-                          <th className="py-2.5 px-4 font-medium text-right">Actions</th>
+                      <thead className="table-head-surface">
+                        <tr className="text-[11px] text-slate-500">
+                          <th className="py-2.5 px-4 font-semibold tracking-tight">Username</th>
+                          <th className="py-2.5 px-4 font-semibold tracking-tight">Phone Number</th>
+                          <th className="py-2.5 px-4 font-semibold tracking-tight">Role</th>
+                          <th className="py-2.5 px-4 font-semibold tracking-tight">Access</th>
+                          <th className="py-2.5 px-4 font-semibold tracking-tight">Registered</th>
+                          <th className="py-2.5 px-4 font-semibold tracking-tight text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200/70">
@@ -1535,7 +1535,7 @@ export function SecretAdminPanel({
                           setSecurityCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))
                         }
                         placeholder="Current 6-digit code"
-                        className="sm:w-48 px-3 py-2 text-xs font-mono tracking-widest text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                        className="desk-input sm:w-48 px-3 py-2 text-xs font-mono tracking-widest rounded-lg"
                       />
                       <button
                         type="button"

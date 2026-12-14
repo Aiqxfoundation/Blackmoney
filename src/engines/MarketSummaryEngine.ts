@@ -260,9 +260,34 @@ function buildConditionSummary(
   const volumeSummary = describeVolumePool(analysis, baseAsset);
   const goldenAndXxxSummary = describeGoldenAndXxx(analysis, baseAsset);
 
+  const bm = analysis.blackmoney;
   const dirText =
-    analysis.setupDirection === 'NONE'
-      ? 'No Setup'
+    bm.phase === 'AVOID_SHORT_POOL_HEALTHY'
+      ? 'Avoid Short (Pool >30%)'
+      : bm.phase === 'AVOID_LONG_POOL_HEALTHY'
+      ? 'Avoid Long (Sell Pool >30%)'
+      : bm.phase === 'COUNTER_SHORT_RISKY'
+      ? bm.missedEntry
+        ? 'Missed Risky Short'
+        : 'Risky Counter-Short -> Form Lower'
+      : bm.phase === 'COUNTER_LONG_RISKY'
+      ? bm.missedEntry
+        ? 'Missed Risky Long'
+        : 'Risky Counter-Long -> Form Upper'
+      : bm.phase === 'COUNTER_TARGET_HIT_BULL_WATCH'
+      ? 'Form Lower Hit · Watch Bullish Reversal'
+      : bm.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH'
+      ? 'Form Upper Hit · Watch Bearish Reversal'
+      : bm.phase === 'FORMING_BREAK_BEARISH_REVIVED'
+      ? 'Long Invalid · Bearish Revived'
+      : bm.phase === 'FORMING_BREAK_BULLISH_REVIVED'
+      ? 'Short Invalid · Bullish Revived'
+      : bm.phase === 'CONSOLIDATING_FORMING'
+      ? 'Consolidating Inside Forming'
+      : analysis.setupDirection === 'NONE'
+      ? 'Neutral'
+      : bm.missedEntry
+      ? `Missed ${analysis.setupDirection} (${Math.round(bm.moveProgressPct)}%)`
       : `${analysis.setupDirection} ${analysis.setupType}`;
   const headline = `${analysis.signalStatus} · ${dirText} (Main ${analysis.trend} / Forming ${analysis.formingTrend})`;
 
@@ -277,11 +302,24 @@ function buildConditionSummary(
         }.`
       : '';
 
+  const blackmoneyNote =
+    bm.phase === 'COUNTER_TARGET_HIT_BULL_WATCH' && bm.formingLowerBand !== null
+      ? ` Counter-short hit Forming Lower Band ($${formatPrice(
+          bm.formingLowerBand
+        )}) — avoid late shorting and watch bullish reversal or breakdown with Net Sell.`
+      : bm.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH' && bm.formingUpperBand !== null
+      ? ` Counter-long hit Forming Upper Band ($${formatPrice(
+          bm.formingUpperBand
+        )}) — avoid late longing and watch bearish reversal or breakout with Net Buy.`
+      : bm.missedEntry
+      ? ` Missed entry alert: ${Math.round(bm.moveProgressPct)}% of the move is already completed; avoid chasing.`
+      : '';
+
   const invalidNote = analysis.invalidationWarning
     ? ` Warning: ${analysis.invalidationWarning}`
     : '';
 
-  const fullConditionNarrative = `${channelsSummary} ${fibSummary} ${volumeSummary} ${goldenAndXxxSummary}${entryTargetNote}${invalidNote}`;
+  const fullConditionNarrative = `${channelsSummary} ${fibSummary} ${volumeSummary} ${goldenAndXxxSummary}${entryTargetNote}${blackmoneyNote}${invalidNote}`;
 
   return {
     timeframe: tf,
@@ -393,6 +431,19 @@ export class MarketSummaryEngine {
       (a) => a && a.signalStatus === 'CONFIRMED' && a.setupDirection === 'SHORT'
     );
 
+    const hasAnyCounterShortLtf = ltfAnalyses.some(
+      (a) =>
+        a &&
+        (a.blackmoney.phase === 'COUNTER_SHORT_RISKY' ||
+          a.blackmoney.phase === 'COUNTER_TARGET_HIT_BULL_WATCH')
+    );
+    const hasAnyCounterLongLtf = ltfAnalyses.some(
+      (a) =>
+        a &&
+        (a.blackmoney.phase === 'COUNTER_LONG_RISKY' ||
+          a.blackmoney.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH')
+    );
+
     if (loadedCount === 0) {
       actionBias = 'WAIT';
       overallVerdict = 'Awaiting Multi-Timeframe Data';
@@ -414,30 +465,38 @@ export class MarketSummaryEngine {
         htfConfirmedShort && ltfBias === 'BEARISH'
           ? 'Bearish Alignment Confirmed Across HTF & LTF'
           : 'Bearish Setup Confirmed — LTF & HTF Supporting Shorts';
+    } else if (hasAnyCounterShortLtf) {
+      actionBias = 'WAIT';
+      overallVerdict =
+        'Short-Term Counter Pullback to Forming Lower Band — Watch Reversal vs Breakdown';
+    } else if (hasAnyCounterLongLtf) {
+      actionBias = 'WAIT';
+      overallVerdict =
+        'Short-Term Counter Bounce to Forming Upper Band — Watch Reversal vs Breakout';
     } else if (htfBias === 'BULLISH' && formingLongs + confirmedLongs > formingShorts + confirmedShorts) {
       actionBias = 'WAIT';
       overallVerdict =
         ltfBias === 'BEARISH'
-          ? 'HTF Bullish vs LTF Pullback — Wait for LTF Reclaim'
-          : 'Bullish Bias Forming — Wait for Confirmed Candle & 70% Volume';
+          ? 'HTF Bullish vs LTF Short-Term Pullback — Watch LTF Forming Lower Support'
+          : 'Bullish Bias Active — Confirm Above 23.61% With Pool Support';
     } else if (htfBias === 'BEARISH' && formingShorts + confirmedShorts > formingLongs + confirmedLongs) {
       actionBias = 'WAIT';
       overallVerdict =
         ltfBias === 'BULLISH'
-          ? 'HTF Bearish vs LTF Bounce — Watch 23.61% Reaction'
-          : 'Bearish Bias Forming — Wait for Confirmed Breakdown';
+          ? 'HTF Bearish vs LTF Rebound — Track Forming 23.61% & Pool Health'
+          : 'Bearish Bias Active — Watch Breakdown Confirmation';
     } else if (htfBias !== ltfBias && htfBias !== 'SIDEWAYS' && ltfBias !== 'SIDEWAYS') {
       actionBias = 'WAIT';
-      overallVerdict = `HTF ${htfBias} vs LTF ${ltfBias} Conflict — Stay Patient Until Alignment`;
+      overallVerdict = `HTF ${htfBias} vs LTF ${ltfBias} — Trade Forming Band Reactions Only If Pool Drains ≤ 30%`;
     } else if (formingLongs > formingShorts && met70PctCount >= 1) {
       actionBias = 'WAIT';
-      overallVerdict = 'Early Bullish Absorption Building — Wait for 23.61% Confirm';
+      overallVerdict = 'Early Bullish Absorption Building — Watch 23.61% Reclaim';
     } else if (formingShorts > formingLongs && met70PctCount >= 1) {
       actionBias = 'WAIT';
-      overallVerdict = 'Distribution Pressure Building — Wait for 23.61% Confirm';
+      overallVerdict = 'Distribution Pressure Building — Watch 23.61% Breakdown';
     } else {
       actionBias = 'WAIT';
-      overallVerdict = 'Mixed Conditions Across Timeframes — Wait for Clear 23.61% Trigger';
+      overallVerdict = 'Mixed Conditions Across Timeframes — Follow Individual TF Guidance';
     }
 
     // Domain Pillars Overview

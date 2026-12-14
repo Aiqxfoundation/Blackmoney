@@ -90,7 +90,7 @@ export function LiveAlertToasts({ toasts, onDismiss }: LiveAlertToastsProps) {
                   {baseAsset}/USDT · {toast.timeframe.toUpperCase()}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className={`font-sans font-semibold ${st.badgeText}`}>Live Alert</span>
+                <span className={`font-sans font-semibold ${st.badgeText}`}>Strategy Alert</span>
               </div>
               <div className="text-xs font-display font-bold text-slate-900 truncate">
                 {toast.title}
