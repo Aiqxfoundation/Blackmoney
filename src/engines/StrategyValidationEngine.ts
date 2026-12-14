@@ -13,13 +13,13 @@ import type {
   SingleTimeframeAnalysis,
   Timeframe,
 } from '../types/market';
-import { ChannelDetectionEngine } from './ChannelDetectionEngine';
-import { FibonacciEngine, HARDCODED_STRATEGY_FIB_MODE } from './FibonacciEngine';
-import { TrendDetectionEngine } from './TrendDetectionEngine';
-import { VolumeAnalysisEngine } from './VolumeAnalysisEngine';
-import { VolumePoolEngine } from './VolumePoolEngine';
-import { XXXDetectionEngine } from './XXXDetectionEngine';
-import { formatPrice } from '../utils/formatters';
+import { ChannelDetectionEngine } from './ChannelDetectionEngine.ts';
+import { FibonacciEngine, HARDCODED_STRATEGY_FIB_MODE } from './FibonacciEngine.ts';
+import { TrendDetectionEngine } from './TrendDetectionEngine.ts';
+import { VolumeAnalysisEngine } from './VolumeAnalysisEngine.ts';
+import { VolumePoolEngine } from './VolumePoolEngine.ts';
+import { XXXDetectionEngine } from './XXXDetectionEngine.ts';
+import { formatPrice } from '../utils/formatters.ts';
 
 function computeMoveProgressPct(
   direction: SetupDirection,
