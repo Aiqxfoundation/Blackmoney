@@ -19,6 +19,8 @@ export interface HighlightOverlayData {
   formingChannel: DetectedChannel | null;
   formingFibonacci: FibonacciResult | null;
   showFormingFib: boolean;
+  formingActionTag?: string | null;
+  formingActionTone?: 'SHORT' | 'LONG' | 'NEUTRAL';
   candlesCount: number;
   lastCandleTime: number | null;
 }
@@ -165,13 +167,10 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
               4 * hRatio,
               Math.min(bitmapSize.width - boxW - 4 * hRatio, sx + 4 * hRatio)
             );
-            let labelY = Math.max(
-              10 * vRatio,
+            const labelY = Math.max(
+              6 * vRatio,
               Math.min(bitmapSize.height - boxH - 4 * vRatio, uyS - boxH - 5 * vRatio)
             );
-            if (labelX < 280 * hRatio && labelY < 40 * vRatio) {
-              labelY = Math.min(bitmapSize.height - boxH - 4 * vRatio, 40 * vRatio);
-            }
 
             ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
             ctx.strokeStyle = strokeAccent;
@@ -200,14 +199,35 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             ? Math.max(0, Math.min(bitmapSize.width * 0.82, fStartXRaw * hRatio))
             : bitmapSize.width * 0.55;
         const endX = bitmapSize.width;
+        const fTone = data.formingActionTone ?? 'NEUTRAL';
+        const bandFill =
+          fTone === 'SHORT'
+            ? 'rgba(225, 29, 72, 0.065)'
+            : fTone === 'LONG'
+            ? 'rgba(5, 150, 105, 0.065)'
+            : 'rgba(8, 145, 178, 0.065)';
+        const lineStroke =
+          fTone === 'SHORT'
+            ? 'rgba(225, 29, 72, 0.85)'
+            : fTone === 'LONG'
+            ? 'rgba(5, 150, 105, 0.85)'
+            : 'rgba(8, 145, 178, 0.85)';
+        const tagBorder =
+          fTone === 'SHORT'
+            ? 'rgba(225, 29, 72, 0.42)'
+            : fTone === 'LONG'
+            ? 'rgba(5, 150, 105, 0.42)'
+            : 'rgba(8, 145, 178, 0.35)';
+        const tagText =
+          fTone === 'SHORT' ? '#BE123C' : fTone === 'LONG' ? '#047857' : '#0E7490';
 
-        // Subtle cyan band around the Forming Entry trigger inside Forming span
+        // Subtle band around the Forming Trigger inside Forming span
         const fyH = series.priceToCoordinate(fFib.fib2361ZoneHigh);
         const fyL = series.priceToCoordinate(fFib.fib2361ZoneLow);
         if (fyH !== null && fyL !== null && Number.isFinite(fyH) && Number.isFinite(fyL)) {
           const topY = Math.min(fyH, fyL) * vRatio;
           const height = Math.max(2 * vRatio, Math.abs(fyL - fyH) * vRatio);
-          ctx.fillStyle = 'rgba(8, 145, 178, 0.065)';
+          ctx.fillStyle = bandFill;
           ctx.fillRect(startX, topY, endX - startX, height);
         }
 
@@ -220,7 +240,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             ctx.font = formFont;
             ctx.textBaseline = 'middle';
 
-            ctx.strokeStyle = 'rgba(8, 145, 178, 0.85)';
+            ctx.strokeStyle = lineStroke;
             ctx.lineWidth = Math.max(1.25, 1.25 * vRatio);
             ctx.setLineDash([5 * hRatio, 4 * hRatio]);
 
@@ -229,24 +249,28 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             ctx.lineTo(endX, y);
             ctx.stroke();
 
-            const tag = `Form Entry · $${formatPrice(fFib.fib2361)}`;
+            const tag = `${data.formingActionTag || 'Form Trigger'} · $${formatPrice(fFib.fib2361)}`;
             const textW = this.measureCached(ctx, formFont, tag);
-            const padX = 5 * hRatio;
-            const boxH = 14 * vRatio;
+            const padX = 6 * hRatio;
+            const boxH = 15 * vRatio;
             const boxW = textW + padX * 2;
-            const tagX = Math.max(4 * hRatio, Math.min(endX - boxW - 8 * hRatio, startX + 6 * hRatio));
-            const tagY = Math.max(4 * vRatio, Math.min(bitmapSize.height - boxH - 4 * vRatio, y - boxH / 2));
+            const tagX = Math.max(4 * hRatio, endX - boxW - 8 * hRatio);
+            const preferredY = y - boxH - 3 * vRatio;
+            const tagY =
+              preferredY >= 4 * vRatio
+                ? preferredY
+                : Math.min(bitmapSize.height - boxH - 4 * vRatio, y + 3 * vRatio);
 
             ctx.setLineDash([]);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-            ctx.strokeStyle = 'rgba(8, 145, 178, 0.35)';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+            ctx.strokeStyle = tagBorder;
             ctx.lineWidth = Math.max(1, vRatio);
             ctx.beginPath();
             ctx.roundRect(tagX, tagY, boxW, boxH, 3 * vRatio);
             ctx.fill();
             ctx.stroke();
 
-            ctx.fillStyle = '#0E7490';
+            ctx.fillStyle = tagText;
             ctx.fillText(tag, tagX + padX, tagY + boxH / 2);
             ctx.restore();
           }

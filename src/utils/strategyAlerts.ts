@@ -66,6 +66,10 @@ export interface StrategyAlertState {
   chartDirection: ChartSignalDirection;
   decisionLabel: StrategyDecisionLabel;
   publicDecisionLabel: PublicDecisionLabel;
+  chartVerdictTitle: string;
+  chartMarkerLabel: string;
+  chartEntryLabel: string;
+  chartTargetLabel: string;
   badgeHint: string;
   advanceHeadline: string;
   publicHeadline: string;
@@ -238,11 +242,11 @@ export function evaluateLiveStrategyAlert(params: {
   const invalidationLabel =
     dir === 'LONG'
       ? zoneLow !== null
-        ? `Close < $${formatPrice(zoneLow)}`
+        ? `Candle < $${formatPrice(zoneLow)}`
         : `Below ${stopPriceStr}`
       : dir === 'SHORT'
       ? zoneHigh !== null
-        ? `Close > $${formatPrice(zoneHigh)}`
+        ? `Candle > $${formatPrice(zoneHigh)}`
         : `Above ${stopPriceStr}`
       : fib
       ? `Main Band ${mainExtremeStr}`
@@ -266,6 +270,11 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: 'WAIT',
       decisionLabel: dir === 'LONG' ? 'AVOID LONG' : 'AVOID SHORT',
       publicDecisionLabel: dir === 'LONG' ? 'AVOID LONG' : 'AVOID SHORT',
+      chartVerdictTitle:
+        dir === 'LONG' ? 'INVALIDATED · Avoid Long' : 'INVALIDATED · Avoid Short',
+      chartMarkerLabel: dir === 'LONG' ? 'INVALID · AVOID LONG' : 'INVALID · AVOID SHORT',
+      chartEntryLabel: dir === 'LONG' ? 'Reclaim Long >' : 'Break Short <',
+      chartTargetLabel: 'Target',
       badgeHint: 'Invalidated · Awaiting Reclaim',
       advanceHeadline: `Setup Invalidated · Closed Beyond ${brokenZone} — Awaiting Reclaim`,
       publicHeadline: `Setup Invalidated · Avoid ${dir === 'LONG' ? 'Long' : 'Short'} Until Reclaim`,
@@ -312,6 +321,10 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: 'WAIT',
       decisionLabel: 'AVOID SHORT',
       publicDecisionLabel: 'AVOID SHORT',
+      chartVerdictTitle: 'AVOID SHORT · Bullish Support Holds',
+      chartMarkerLabel: 'AVOID SHORT · BULL HOLD',
+      chartEntryLabel: 'Long Resumes >',
+      chartTargetLabel: 'Long Target',
       badgeHint: `Pool Healthy · ${poolPctStr}`,
       advanceHeadline: `Avoid Short · Buying Pool Holds Healthy (${poolPctStr} > 30%)`,
       publicHeadline: `Avoid Short · Buying Support Holds (${poolPctStr})`,
@@ -320,7 +333,7 @@ export function evaluateLiveStrategyAlert(params: {
       entryActionTitle: 'Reclaim / Short Gate',
       entryPriceLabel: `Long > ${resumeTriggerStr} · Short ≤ 30%`,
       invalidationLabel: `Break < ${fLowerStr} + Net Sell`,
-      targetColumnTitle: 'Long Target · Band Floor',
+      targetColumnTitle: 'Long Target · Support Floor',
       targetLabel: `${mainOriginTargetStr} · Band ${fLowerStr}`,
       stopRowLabel: 'Long Invalid Below',
       stopLabel: fLowerStr,
@@ -358,6 +371,10 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: 'WAIT',
       decisionLabel: 'AVOID LONG',
       publicDecisionLabel: 'AVOID LONG',
+      chartVerdictTitle: 'AVOID LONG · Bearish Supply Holds',
+      chartMarkerLabel: 'AVOID LONG · BEAR HOLD',
+      chartEntryLabel: 'Short Resumes <',
+      chartTargetLabel: 'Short Target',
       badgeHint: `Selling Pool Healthy · ${poolPctStr}`,
       advanceHeadline: `Avoid Long · Selling Pool Holds Healthy (${poolPctStr} > 30%)`,
       publicHeadline: `Avoid Long · Overhead Supply Holds (${poolPctStr})`,
@@ -366,7 +383,7 @@ export function evaluateLiveStrategyAlert(params: {
       entryActionTitle: 'Reclaim / Long Gate',
       entryPriceLabel: `Short < ${resumeTriggerStr} · Long ≤ 30%`,
       invalidationLabel: `Break > ${fUpperStr} + Net Buy`,
-      targetColumnTitle: 'Short Target · Band Ceiling',
+      targetColumnTitle: 'Short Target · Supply Cap',
       targetLabel: `${mainOriginTargetStr} · Band ${fUpperStr}`,
       stopRowLabel: 'Short Invalid Above',
       stopLabel: fUpperStr,
@@ -405,23 +422,29 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: isMissed ? 'WAIT' : 'DOWN',
       decisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY SHORT',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY SHORT',
+      chartVerdictTitle: isMissed
+        ? 'MISSED SHORT · Near Form Lower Support'
+        : 'SHORT SELL (RISKY) · Bearish Counter Pullback',
+      chartMarkerLabel: isMissed ? 'MISSED SHORT' : 'SHORT SELL (RISKY)',
+      chartEntryLabel: isMissed ? 'Shorted From' : 'Shorted From',
+      chartTargetLabel: 'Buy / Cover Tgt',
       badgeHint: isMissed ? `Missed Entry · ${progressInt}% Moved` : 'Short-Term Counter',
       advanceHeadline: isMissed
         ? `Missed Short Entry · ${progressInt}% to Support Band (${fLowerStr}) — Do Not Chase`
-        : `Risky Short Active · Short-Term Target: Forming Lower Band (${fLowerStr})`,
+        : `Risky Short Active · Shorted From ${resumeTriggerStr} -> Buy / Cover at Form Lower (${fLowerStr})`,
       publicHeadline: isMissed
         ? 'Missed Short Entry · Approaching Forming Support'
         : 'Risky Short · Short-Term Pullback Only',
       advanceBrief: isMissed
         ? `Key triggers broke with pool at ${poolPctStr}, but ${progressInt}% of the drop to ${fLowerStr} is already complete. Avoid chasing late shorts near support.`
-        : `Price broke below ${formTriggerStr} and ${triggerStr} as pool drained to ${poolPctStr} (≤ 30%). Short-term counter-short targets Forming Lower Band (${fLowerStr}).`,
+        : `Short sell triggered below ${resumeTriggerStr} as pool drained to ${poolPctStr} (≤ 30%). Short-term buyback target sits at Form Lower (${fLowerStr}); watch for bullish reversal there.`,
       publicBrief: isMissed
         ? `Most of the ${tfLabel} short-term pullback is already complete (${progressInt}%). Avoid chasing; watch support reaction.`
         : `Short-term counter-short active on ${tfLabel} toward Forming Lower support. Watch for bullish reversal at target.`,
-      entryActionTitle: isMissed ? 'Missed Short Zone' : 'Counter-Short Trigger',
+      entryActionTitle: isMissed ? 'Shorted From (Missed)' : 'Shorted From (Form Entry)',
       entryPriceLabel: `Short < ${resumeTriggerStr}`,
       invalidationLabel: `Reclaim > ${resumeTriggerStr}`,
-      targetColumnTitle: 'Counter Band Target',
+      targetColumnTitle: 'Buy / Cover Target (Form Lower)',
       targetLabel: fLowerStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -464,23 +487,29 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: isMissed ? 'WAIT' : 'UP',
       decisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY LONG',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY LONG',
+      chartVerdictTitle: isMissed
+        ? 'MISSED LONG · Near Form Upper Resistance'
+        : 'LONG BUY (RISKY) · Bullish Counter Bounce',
+      chartMarkerLabel: isMissed ? 'MISSED LONG' : 'LONG BUY (RISKY)',
+      chartEntryLabel: 'Long From',
+      chartTargetLabel: 'Sell / Cover Tgt',
       badgeHint: isMissed ? `Missed Entry · ${progressInt}% Moved` : 'Short-Term Counter',
       advanceHeadline: isMissed
         ? `Missed Long Entry · ${progressInt}% to Resistance Band (${fUpperStr}) — Do Not Chase`
-        : `Risky Long Active · Short-Term Target: Forming Upper Band (${fUpperStr})`,
+        : `Risky Long Active · Long From ${resumeTriggerStr} -> Sell / Cover at Form Upper (${fUpperStr})`,
       publicHeadline: isMissed
         ? 'Missed Long Entry · Approaching Forming Resistance'
         : 'Risky Long · Short-Term Bounce Only',
       advanceBrief: isMissed
         ? `Key triggers broke upward with pool at ${poolPctStr}, but ${progressInt}% of the bounce to ${fUpperStr} is already complete. Avoid chasing late longs into resistance.`
-        : `Price broke above ${formTriggerStr} and ${triggerStr} as sell pool drained to ${poolPctStr} (≤ 30%). Short-term counter-long targets Forming Upper Band (${fUpperStr}).`,
+        : `Long buy triggered above ${resumeTriggerStr} as sell pool drained to ${poolPctStr} (≤ 30%). Short-term sell target sits at Form Upper (${fUpperStr}); watch for bearish rejection there.`,
       publicBrief: isMissed
         ? `Most of the ${tfLabel} short-term bounce is already complete (${progressInt}%). Avoid chasing; watch resistance reaction.`
         : `Short-term counter-long active on ${tfLabel} toward Forming Upper resistance. Watch for bearish rejection at target.`,
-      entryActionTitle: isMissed ? 'Missed Long Zone' : 'Counter-Long Trigger',
+      entryActionTitle: isMissed ? 'Long From (Missed)' : 'Long From (Form Entry)',
       entryPriceLabel: `Long > ${resumeTriggerStr}`,
       invalidationLabel: `Lose < ${resumeTriggerStr}`,
-      targetColumnTitle: 'Counter Band Target',
+      targetColumnTitle: 'Sell / Cover Target (Form Upper)',
       targetLabel: fUpperStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -522,6 +551,10 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: 'WAIT',
       decisionLabel: 'WATCH REVERSAL',
       publicDecisionLabel: 'WATCH REVERSAL',
+      chartVerdictTitle: 'SHORT TARGET HIT · Watch Bullish Reversal',
+      chartMarkerLabel: 'WATCH BULL REVERSAL',
+      chartEntryLabel: 'Bull Reclaim >',
+      chartTargetLabel: 'Bull Target',
       badgeHint: 'Support Hit · Watch Reversal',
       advanceHeadline: `Support Band Reached (${fLowerStr}) · Target Completed — Watch Bullish Reversal`,
       publicHeadline: 'Short Pullback Completed · Watch for Bullish Accumulation',
@@ -568,6 +601,10 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: 'WAIT',
       decisionLabel: 'WATCH REVERSAL',
       publicDecisionLabel: 'WATCH REVERSAL',
+      chartVerdictTitle: 'LONG TARGET HIT · Watch Bearish Reversal',
+      chartMarkerLabel: 'WATCH BEAR REVERSAL',
+      chartEntryLabel: 'Bear Reject <',
+      chartTargetLabel: 'Bear Target',
       badgeHint: 'Resistance Hit · Watch Rejection',
       advanceHeadline: `Resistance Band Reached (${fUpperStr}) · Target Completed — Watch Bearish Reversal`,
       publicHeadline: 'Short Bounce Completed · Watch for Bearish Distribution',
@@ -615,6 +652,12 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: isMissed ? 'WAIT' : 'DOWN',
       decisionLabel: isMissed ? 'MISSED ENTRY' : 'SHORT',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'SHORT',
+      chartVerdictTitle: isMissed
+        ? 'MISSED SHORT · Bearish Breakdown Extended'
+        : 'SHORT SELL · Bearish Breakdown Revived',
+      chartMarkerLabel: isMissed ? 'MISSED SHORT' : 'SHORT SELL',
+      chartEntryLabel: 'Shorted From',
+      chartTargetLabel: 'Buy / Cover Tgt',
       badgeHint: isMissed
         ? `Bearish Revived · ${progressInt}% Moved`
         : 'Long Invalid · Bearish Revived',
@@ -632,10 +675,10 @@ export function evaluateLiveStrategyAlert(params: {
       publicBrief: isMissed
         ? `Bearish breakdown is already extended on ${tfLabel}. Long stays invalid until buyers regain control.`
         : `Support broke with sellers leading on ${tfLabel}. Long is invalid; bearish continuation resumed.`,
-      entryActionTitle: isMissed ? 'Missed Breakdown' : 'Breakdown Short Entry',
+      entryActionTitle: isMissed ? 'Shorted From (Missed)' : 'Shorted From (Breakdown)',
       entryPriceLabel: `Short < ${fLowerStr}`,
       invalidationLabel: 'Long Invalid Until Buyers Lead',
-      targetColumnTitle: 'Main Bottom Target',
+      targetColumnTitle: 'Buy / Cover Target (Main Low)',
       targetLabel: mainExtremeStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -676,6 +719,12 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: isMissed ? 'WAIT' : 'UP',
       decisionLabel: isMissed ? 'MISSED ENTRY' : 'LONG',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'LONG',
+      chartVerdictTitle: isMissed
+        ? 'MISSED LONG · Bullish Breakout Extended'
+        : 'LONG BUY · Bullish Breakout Revived',
+      chartMarkerLabel: isMissed ? 'MISSED LONG' : 'LONG BUY',
+      chartEntryLabel: 'Long From',
+      chartTargetLabel: 'Sell / Peak Tgt',
       badgeHint: isMissed
         ? `Bullish Revived · ${progressInt}% Moved`
         : 'Short Invalid · Bullish Revived',
@@ -693,10 +742,10 @@ export function evaluateLiveStrategyAlert(params: {
       publicBrief: isMissed
         ? `Bullish breakout is already extended on ${tfLabel}. Short stays invalid until sellers regain control.`
         : `Resistance broke with buyers leading on ${tfLabel}. Short is invalid; bullish continuation resumed.`,
-      entryActionTitle: isMissed ? 'Missed Breakout' : 'Breakout Long Entry',
+      entryActionTitle: isMissed ? 'Long From (Missed)' : 'Long From (Breakout)',
       entryPriceLabel: `Long > ${fUpperStr}`,
       invalidationLabel: 'Short Invalid Until Sellers Lead',
-      targetColumnTitle: 'Main Peak Target',
+      targetColumnTitle: 'Sell / Peak Target (Main Peak)',
       targetLabel: mainExtremeStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -737,6 +786,12 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: 'CONSOLIDATE',
       decisionLabel: 'CONSOLIDATE',
       publicDecisionLabel: 'CONSOLIDATE',
+      chartVerdictTitle: isLongSide
+        ? 'CONSOLIDATING · Bullish Bias Intact'
+        : 'CONSOLIDATING · Bearish Bias Intact',
+      chartMarkerLabel: 'CONSOLIDATE',
+      chartEntryLabel: isLongSide ? 'Long Resumes >' : 'Short Resumes <',
+      chartTargetLabel: isLongSide ? 'Sell / Peak Tgt' : 'Buy / Cover Tgt',
       badgeHint: isLongSide ? 'Long Bias · Avoid Short' : 'Short Bias · Avoid Long',
       advanceHeadline: isLongSide
         ? `Consolidating Above Main Entry (${triggerStr}) · Avoid Short · Pool ${poolPctStr}`
@@ -805,6 +860,14 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: isMissed ? 'WAIT' : 'UP',
       decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'LONG' : 'WATCH LONG',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'LONG',
+      chartVerdictTitle: isMissed
+        ? 'MISSED LONG · Bullish Move Extended'
+        : isConfirmed
+        ? 'LONG BUY · Bullish Continuation'
+        : 'BULLISH BIAS · Watch Long Trigger',
+      chartMarkerLabel: isMissed ? 'MISSED LONG' : isConfirmed ? 'LONG BUY' : 'BULLISH WATCH',
+      chartEntryLabel: isConfirmed || isMissed ? 'Long From' : 'Long Trigger >',
+      chartTargetLabel: 'Sell / Peak Tgt',
       badgeHint: isMissed
         ? `Missed Entry · ${progressInt}% Moved`
         : isConfirmed
@@ -814,7 +877,7 @@ export function evaluateLiveStrategyAlert(params: {
         ? `Missed Long Entry · ${progressInt}% to Target (${targetPriceStr}) — Avoid Chasing`
         : isConfirmed
         ? `Confirmed Long Above ${activeLongTrigger} · Target ${targetPriceStr}`
-        : `Long Bias Above ${activeLongTrigger} · Pool ${poolPctStr}`,
+        : `Watch Long Above ${activeLongTrigger} · Building Confirmation (Pool ${poolPctStr})`,
       publicHeadline: isMissed
         ? `Missed Long Entry · Move Already ${progressInt}% Extended`
         : isConfirmed
@@ -828,10 +891,14 @@ export function evaluateLiveStrategyAlert(params: {
       publicBrief: isMissed
         ? `Most of the Long move on ${tfLabel} is already complete (${progressInt}%). Avoid chasing late entries.`
         : `Bullish structure active on ${tfLabel} — favor Long setups and avoid shorting while support holds.`,
-      entryActionTitle: isMissed ? 'Missed Long Trigger' : 'Long Entry Above',
+      entryActionTitle: isMissed
+        ? 'Long From (Missed)'
+        : isConfirmed
+        ? 'Long From'
+        : 'Long Trigger Above',
       entryPriceLabel: `Long > ${activeLongTrigger}`,
       invalidationLabel,
-      targetColumnTitle: 'Primary Objective',
+      targetColumnTitle: 'Sell / Peak Target',
       targetLabel: targetPriceStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -885,6 +952,14 @@ export function evaluateLiveStrategyAlert(params: {
       chartDirection: isMissed ? 'WAIT' : 'DOWN',
       decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'SHORT' : 'WATCH SHORT',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'SHORT',
+      chartVerdictTitle: isMissed
+        ? 'MISSED SHORT · Bearish Move Extended'
+        : isConfirmed
+        ? 'SHORT SELL · Bearish Continuation'
+        : 'BEARISH BIAS · Watch Short Trigger',
+      chartMarkerLabel: isMissed ? 'MISSED SHORT' : isConfirmed ? 'SHORT SELL' : 'BEARISH WATCH',
+      chartEntryLabel: isConfirmed || isMissed ? 'Shorted From' : 'Short Trigger <',
+      chartTargetLabel: 'Buy / Cover Tgt',
       badgeHint: isMissed
         ? `Missed Entry · ${progressInt}% Moved`
         : isConfirmed
@@ -894,7 +969,7 @@ export function evaluateLiveStrategyAlert(params: {
         ? `Missed Short Entry · ${progressInt}% to Target (${targetPriceStr}) — Avoid Chasing`
         : isConfirmed
         ? `Confirmed Short Below ${activeShortTrigger} · Target ${targetPriceStr}`
-        : `Sellers Lead Below ${activeShortTrigger} · Target ${targetPriceStr}`,
+        : `Watch Short Below ${activeShortTrigger} · Building Confirmation (Target ${targetPriceStr})`,
       publicHeadline: isMissed
         ? `Missed Short Entry · Move Already ${progressInt}% Extended`
         : isConfirmed
@@ -906,10 +981,14 @@ export function evaluateLiveStrategyAlert(params: {
       publicBrief: isMissed
         ? `Most of the Short move on ${tfLabel} is already complete (${progressInt}%). Avoid chasing late shorts.`
         : `Bearish structure active on ${tfLabel} — avoid longing until buyers reclaim control.`,
-      entryActionTitle: isMissed ? 'Missed Short Trigger' : 'Short Entry Below',
+      entryActionTitle: isMissed
+        ? 'Shorted From (Missed)'
+        : isConfirmed
+        ? 'Shorted From'
+        : 'Short Trigger Below',
       entryPriceLabel: `Short < ${activeShortTrigger}`,
       invalidationLabel,
-      targetColumnTitle: 'Primary Objective',
+      targetColumnTitle: 'Buy / Cover Target',
       targetLabel: targetPriceStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -954,6 +1033,10 @@ export function evaluateLiveStrategyAlert(params: {
     chartDirection: 'WAIT',
     decisionLabel: 'NEUTRAL',
     publicDecisionLabel: 'NEUTRAL',
+    chartVerdictTitle: 'NEUTRAL · No Active Channel',
+    chartMarkerLabel: 'NEUTRAL',
+    chartEntryLabel: 'Trigger',
+    chartTargetLabel: 'Target',
     badgeHint: 'No Directional Channel',
     advanceHeadline: `Neutral Structure on ${tfLabel} · Inspect Adjacent Timeframes`,
     publicHeadline: `Neutral Structure on ${tfLabel}`,

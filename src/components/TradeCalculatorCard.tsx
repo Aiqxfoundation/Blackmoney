@@ -25,6 +25,16 @@ type EntrySourceMode = 'STRATEGY' | 'LIVE';
 const AMOUNT_PRESETS = [100, 500, 1000, 5000] as const;
 const LEVERAGE_PRESETS = [1, 3, 5, 10, 20, 50] as const;
 
+function formatInputPrice(price: number | null | undefined): string {
+  if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) return '';
+  const abs = Math.abs(price);
+  if (abs >= 1000) return price.toFixed(2);
+  if (abs >= 1) return price.toFixed(4).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+  if (abs >= 0.01) return price.toFixed(5).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+  if (abs >= 0.0001) return price.toFixed(8).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+  return price.toFixed(10).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+}
+
 function formatUsd(value: number): string {
   if (!Number.isFinite(value)) return '$0.00';
   const abs = Math.abs(value);
@@ -63,7 +73,14 @@ export function TradeCalculatorCard({
     });
   }, [candles, analysis, pool, activeRecord]);
 
-  // Resolve exact Strategy Rules for Entry, Target, Stop-Loss, and Direction
+  const liveMarketPrice =
+    currentPrice !== null && Number.isFinite(currentPrice) && currentPrice > 0
+      ? currentPrice
+      : analysis?.currentPrice && Number.isFinite(analysis.currentPrice) && analysis.currentPrice > 0
+      ? analysis.currentPrice
+      : null;
+
+  // Resolve exact Strategy & Decision Rules for Entry, Target, Stop-Loss, and Direction
   const strategyRules = useMemo(() => {
     if (!analysis) return null;
 
@@ -81,13 +98,21 @@ export function TradeCalculatorCard({
 
     if (isRiskyShort) direction = 'SHORT';
     else if (isRiskyLong) direction = 'LONG';
-    else if (alertState?.decisionLabel === 'SHORT') direction = 'SHORT';
-    else if (alertState?.decisionLabel === 'LONG') direction = 'LONG';
+    else if (alertState?.decisionLabel === 'SHORT' || alertState?.decisionLabel === 'WATCH SHORT') {
+      direction = 'SHORT';
+    } else if (alertState?.decisionLabel === 'LONG' || alertState?.decisionLabel === 'WATCH LONG') {
+      direction = 'LONG';
+    } else if (alertState?.chartDirection === 'DOWN') {
+      direction = 'SHORT';
+    } else if (alertState?.chartDirection === 'UP') {
+      direction = 'LONG';
+    }
 
     const entry =
       analysis.potentialEntry ??
       analysis.fibonacci?.fib2361 ??
-      currentPrice ??
+      analysis.formingFibonacci?.fib2361 ??
+      liveMarketPrice ??
       analysis.currentPrice;
 
     let target =
@@ -119,22 +144,31 @@ export function TradeCalculatorCard({
       entry,
       target,
       stop,
-      ruleSourceLabel:
-        isRiskyShort || isRiskyLong
-          ? 'Counter Setup Rules'
-          : activeRecord?.status === 'TRACKING'
-          ? 'Locked Strategy Rules'
-          : 'Main Strategy Rules',
+      ruleSourceLabel: alertState?.decisionLabel
+        ? `${alertState.decisionLabel} Rules`
+        : isRiskyShort || isRiskyLong
+        ? 'Counter Setup Rules'
+        : activeRecord?.status === 'TRACKING'
+        ? 'Locked Strategy Rules'
+        : 'Main Strategy Rules',
     };
-  }, [analysis, alertState, activeRecord, currentPrice]);
+  }, [analysis, alertState, activeRecord, liveMarketPrice]);
 
   const [amountInput, setAmountInput] = useState<string>('1000');
   const [leverage, setLeverage] = useState<number>(10);
   const [entrySource, setEntrySource] = useState<EntrySourceMode>('STRATEGY');
-  const [direction, setDirection] = useState<CalcDirection>('LONG');
-  const [entryInput, setEntryInput] = useState<string>('');
-  const [targetInput, setTargetInput] = useState<string>('');
-  const [stopInput, setStopInput] = useState<string>('');
+  const [direction, setDirection] = useState<CalcDirection>(
+    () => strategyRules?.direction ?? 'LONG'
+  );
+  const [entryInput, setEntryInput] = useState<string>(
+    () => (strategyRules ? formatInputPrice(strategyRules.entry) : '')
+  );
+  const [targetInput, setTargetInput] = useState<string>(
+    () => (strategyRules ? formatInputPrice(strategyRules.target) : '')
+  );
+  const [stopInput, setStopInput] = useState<string>(
+    () => (strategyRules ? formatInputPrice(strategyRules.stop) : '')
+  );
   const [isCustomEdited, setIsCustomEdited] = useState<boolean>(false);
 
   const scopeKey = `${symbol}:${analysis?.timeframe ?? '15m'}:${strategyRules?.direction ?? 'NONE'}:${
@@ -143,32 +177,38 @@ export function TradeCalculatorCard({
     strategyRules ? strategyRules.stop.toFixed(6) : '0'
   }`;
 
-  // Sync automatically whenever symbol, timeframe, or active strategy rules change (unless user made custom edits in current scope)
+  // Sync automatically whenever symbol, timeframe, or active strategy rules change
   useEffect(() => {
     if (!strategyRules) return;
     setDirection(strategyRules.direction);
     const activeEntry =
-      entrySource === 'LIVE' && currentPrice && currentPrice > 0
-        ? currentPrice
+      entrySource === 'LIVE' && liveMarketPrice
+        ? liveMarketPrice
         : strategyRules.entry;
-    setEntryInput(formatPrice(activeEntry));
-    setTargetInput(formatPrice(strategyRules.target));
-    setStopInput(formatPrice(strategyRules.stop));
+    setEntryInput(formatInputPrice(activeEntry));
+    setTargetInput(formatInputPrice(strategyRules.target));
+    setStopInput(formatInputPrice(strategyRules.stop));
     setIsCustomEdited(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey]);
+
+  // Keep Live Price entry updated when user is in LIVE mode and hasn't manually edited fields
+  useEffect(() => {
+    if (!strategyRules || entrySource !== 'LIVE' || isCustomEdited || !liveMarketPrice) return;
+    setEntryInput(formatInputPrice(liveMarketPrice));
+  }, [liveMarketPrice, entrySource, isCustomEdited, strategyRules]);
 
   const handleToggleEntrySource = (mode: EntrySourceMode) => {
     setEntrySource(mode);
     setIsCustomEdited(false);
     if (!strategyRules) return;
-    if (mode === 'LIVE' && currentPrice && currentPrice > 0) {
-      setEntryInput(formatPrice(currentPrice));
+    if (mode === 'LIVE' && liveMarketPrice) {
+      setEntryInput(formatInputPrice(liveMarketPrice));
     } else {
-      setEntryInput(formatPrice(strategyRules.entry));
+      setEntryInput(formatInputPrice(strategyRules.entry));
     }
-    setTargetInput(formatPrice(strategyRules.target));
-    setStopInput(formatPrice(strategyRules.stop));
+    setTargetInput(formatInputPrice(strategyRules.target));
+    setStopInput(formatInputPrice(strategyRules.stop));
     setDirection(strategyRules.direction);
   };
 
@@ -176,9 +216,9 @@ export function TradeCalculatorCard({
     if (!strategyRules) return;
     setEntrySource('STRATEGY');
     setDirection(strategyRules.direction);
-    setEntryInput(formatPrice(strategyRules.entry));
-    setTargetInput(formatPrice(strategyRules.target));
-    setStopInput(formatPrice(strategyRules.stop));
+    setEntryInput(formatInputPrice(strategyRules.entry));
+    setTargetInput(formatInputPrice(strategyRules.target));
+    setStopInput(formatInputPrice(strategyRules.stop));
     setIsCustomEdited(false);
   };
 
@@ -250,17 +290,17 @@ export function TradeCalculatorCard({
   return (
     <section
       aria-label="Position and Leverage Calculator"
-      className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-slate-200/80"
+      className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
     >
       {/* Calculator Header */}
-      <div className="px-4 sm:px-5 py-3 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="px-4 sm:px-5 py-3 bg-[#181D25] flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <Calculator className="w-4 h-4 text-sky-600 shrink-0" />
-          <h2 className="text-xs sm:text-sm font-display font-semibold text-slate-950">
+          <Calculator className="w-4 h-4 text-[#F0B90B] shrink-0" />
+          <h2 className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF]">
             Position &amp; Leverage Calculator
           </h2>
-          <span aria-hidden="true" className="text-slate-300 hidden sm:inline">·</span>
-          <span className="text-[11px] font-mono text-slate-500 hidden sm:inline">
+          <span aria-hidden="true" className="text-[#363D47] hidden sm:inline">·</span>
+          <span className="text-[11px] font-mono text-[#848E9C] hidden sm:inline">
             {strategyRules.ruleSourceLabel}
           </span>
         </div>
@@ -276,8 +316,8 @@ export function TradeCalculatorCard({
               }}
               className={`h-7 px-2.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
                 direction === 'LONG'
-                  ? 'tactile-key text-emerald-700'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'tactile-key text-[#0ECB81]'
+                  : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
               <ArrowUp className="w-3 h-3" />
@@ -291,8 +331,8 @@ export function TradeCalculatorCard({
               }}
               className={`h-7 px-2.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
                 direction === 'SHORT'
-                  ? 'tactile-key text-rose-700'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'tactile-key text-[#F6465D]'
+                  : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
               <ArrowDown className="w-3 h-3" />
@@ -307,8 +347,8 @@ export function TradeCalculatorCard({
               onClick={() => handleToggleEntrySource('STRATEGY')}
               className={`h-7 px-2.5 rounded-md cursor-pointer transition-all whitespace-nowrap ${
                 entrySource === 'STRATEGY'
-                  ? 'tactile-key text-sky-700 font-semibold'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'tactile-key text-[#F0B90B] font-semibold'
+                  : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
               Strategy Entry
@@ -316,11 +356,11 @@ export function TradeCalculatorCard({
             <button
               type="button"
               onClick={() => handleToggleEntrySource('LIVE')}
-              disabled={!currentPrice || currentPrice <= 0}
+              disabled={!liveMarketPrice}
               className={`h-7 px-2.5 rounded-md cursor-pointer transition-all disabled:opacity-40 whitespace-nowrap ${
                 entrySource === 'LIVE'
-                  ? 'tactile-key text-sky-700 font-semibold'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'tactile-key text-[#F0B90B] font-semibold'
+                  : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
               Live Price
@@ -331,9 +371,9 @@ export function TradeCalculatorCard({
             <button
               type="button"
               onClick={handleResetToRules}
-              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-slate-700 hover:text-slate-950 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#EAECEF] hover:text-[#F0B90B] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
-              <RotateCcw className="w-3 h-3" />
+              <RotateCcw className="w-3 h-3 text-[#F0B90B]" />
               <span>Reset</span>
             </button>
           )}
@@ -341,17 +381,17 @@ export function TradeCalculatorCard({
       </div>
 
       {/* Inputs Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 text-xs">
+      <div className="grid grid-cols-2 text-xs">
         {/* Capital Amount */}
-        <div className="lg:col-span-3 px-4 sm:px-5 py-4 space-y-2.5">
+        <div className="px-4 py-4 space-y-2.5 border-b border-r border-[#2B3139]">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="calc-amount" className="text-[11px] font-medium text-slate-600">
+            <label htmlFor="calc-amount" className="text-[11px] font-medium text-[#B7BDC6]">
               Margin Capital (USDT)
             </label>
-            <span className="text-[10px] font-mono text-slate-400">Allocation</span>
+            <span className="text-[10px] font-mono text-[#848E9C]">Allocation</span>
           </div>
           <div className="relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-slate-400">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-[#848E9C]">
               $
             </span>
             <input
@@ -372,8 +412,8 @@ export function TradeCalculatorCard({
                 onClick={() => setAmountInput(String(preset))}
                 className={`py-1 rounded-md text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
                   Number(amountInput) === preset
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    ? 'bg-[#F0B90B] text-[#0B0E11]'
+                    : 'bg-[#1E2329] hover:bg-[#2B3139] text-[#EAECEF]'
                 }`}
               >
                 ${preset >= 1000 ? `${preset / 1000}k` : preset}
@@ -383,9 +423,9 @@ export function TradeCalculatorCard({
         </div>
 
         {/* Leverage Selector */}
-        <div className="lg:col-span-3 px-4 sm:px-5 py-4 space-y-2.5">
+        <div className="px-4 py-4 space-y-2.5 border-b border-[#2B3139]">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="calc-leverage" className="text-[11px] font-medium text-slate-600">
+            <label htmlFor="calc-leverage" className="text-[11px] font-medium text-[#B7BDC6]">
               Leverage Multiplier
             </label>
             <div className="flex items-center gap-1">
@@ -400,9 +440,9 @@ export function TradeCalculatorCard({
                   const val = Math.min(100, Math.max(1, Number(e.target.value) || 1));
                   setLeverage(val);
                 }}
-                className="w-14 px-2 py-0.5 rounded-md desk-input font-mono tabular-nums text-xs font-bold text-right text-sky-700"
+                className="w-14 px-2 py-0.5 rounded-md desk-input font-mono tabular-nums text-xs font-bold text-right text-[#F0B90B]"
               />
-              <span className="font-mono text-xs font-bold text-slate-500">x</span>
+              <span className="font-mono text-xs font-bold text-[#848E9C]">x</span>
             </div>
           </div>
 
@@ -412,7 +452,7 @@ export function TradeCalculatorCard({
             max={100}
             value={safeLeverage}
             onChange={(e) => setLeverage(Number(e.target.value))}
-            className="w-full accent-sky-600 cursor-pointer h-1.5"
+            className="w-full accent-[#F7931A] cursor-pointer h-1.5"
             aria-label="Leverage slider"
           />
 
@@ -424,8 +464,8 @@ export function TradeCalculatorCard({
                 onClick={() => setLeverage(lev)}
                 className={`py-1 rounded-md text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
                   safeLeverage === lev
-                    ? 'bg-sky-700 text-white'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    ? 'bg-[#F0B90B] text-[#0B0E11]'
+                    : 'bg-[#1E2329] hover:bg-[#2B3139] text-[#EAECEF]'
                 }`}
               >
                 {lev}x
@@ -435,9 +475,9 @@ export function TradeCalculatorCard({
         </div>
 
         {/* Rule-Based Price Levels */}
-        <div className="lg:col-span-6 px-4 sm:px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="col-span-2 px-4 py-3.5 grid grid-cols-3 gap-3">
           <div className="space-y-1.5">
-            <label htmlFor="calc-entry" className="text-[11px] font-medium text-slate-600 block">
+            <label htmlFor="calc-entry" className="text-[11px] font-medium text-[#B7BDC6] block">
               Entry Price
             </label>
             <input
@@ -452,13 +492,13 @@ export function TradeCalculatorCard({
               }}
               className="w-full px-2.5 py-1.5 rounded-lg desk-input font-mono tabular-nums text-xs font-semibold"
             />
-            <div className="text-[10px] font-mono text-slate-500">
+            <div className="text-[10px] font-mono text-[#848E9C]">
               {entrySource === 'LIVE' ? 'Live market rate' : 'Strategy trigger'}
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="calc-target" className="text-[11px] font-medium text-slate-600 block">
+            <label htmlFor="calc-target" className="text-[11px] font-medium text-[#B7BDC6] block">
               Target Price
             </label>
             <input
@@ -472,17 +512,17 @@ export function TradeCalculatorCard({
                 setIsCustomEdited(true);
               }}
               className={`w-full px-2.5 py-1.5 rounded-lg desk-input font-mono tabular-nums text-xs font-semibold ${
-                targetDirectionInvalid ? 'border-amber-400 text-amber-800' : 'text-emerald-700'
+                targetDirectionInvalid ? '!border-[#F0B90B] text-[#F0B90B]' : 'text-[#0ECB81]'
               }`}
             />
-            <div className="text-[10px] font-mono tabular-nums text-emerald-700 font-medium">
+            <div className="text-[10px] font-mono tabular-nums text-[#0ECB81] font-medium">
               Move {rawMovePct >= 0 ? '+' : ''}
               {rawMovePct.toFixed(2)}%
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="calc-stop" className="text-[11px] font-medium text-slate-600 block">
+            <label htmlFor="calc-stop" className="text-[11px] font-medium text-[#B7BDC6] block">
               Stop-Loss Price
             </label>
             <input
@@ -496,10 +536,10 @@ export function TradeCalculatorCard({
                 setIsCustomEdited(true);
               }}
               className={`w-full px-2.5 py-1.5 rounded-lg desk-input font-mono tabular-nums text-xs font-semibold ${
-                stopDirectionInvalid ? 'border-amber-400 text-amber-800' : 'text-rose-700'
+                stopDirectionInvalid ? '!border-[#F0B90B] text-[#F0B90B]' : 'text-[#F6465D]'
               }`}
             />
-            <div className="text-[10px] font-mono tabular-nums text-rose-700 font-medium">
+            <div className="text-[10px] font-mono tabular-nums text-[#F6465D] font-medium">
               Stop -{Math.max(0, rawStopLossPct).toFixed(2)}%
             </div>
           </div>
@@ -507,53 +547,53 @@ export function TradeCalculatorCard({
       </div>
 
       {/* Output Summary Grid */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 bg-slate-50/55 text-xs">
-        <div className="px-4 sm:px-5 py-3.5 space-y-1 border-b border-r border-slate-200/80 xl:border-b-0">
-          <div className="text-[11px] font-medium text-slate-500">
+      <div className="grid grid-cols-2 bg-[#10141B] text-xs">
+        <div className="px-4 py-3.5 space-y-1 border-b border-r border-[#2B3139]">
+          <div className="text-[11px] font-medium text-[#848E9C]">
             Position Exposure ({safeLeverage}x)
           </div>
-          <div className="text-base font-mono font-bold tabular-nums text-slate-950">
+          <div className="text-base font-mono font-bold tabular-nums text-[#EAECEF]">
             {formatUsd(positionSizeUsd)}
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-500">
+          <div className="text-[11px] font-mono tabular-nums text-[#848E9C]">
             {formatQty(assetQty)} {baseAsset}
           </div>
         </div>
 
-        <div className="px-4 sm:px-5 py-3.5 space-y-1 border-b border-slate-200/80 xl:border-b-0 xl:border-r">
-          <div className="text-[11px] font-medium text-slate-500">Projected Target Return</div>
+        <div className="px-4 py-3.5 space-y-1 border-b border-[#2B3139]">
+          <div className="text-[11px] font-medium text-[#848E9C]">Projected Target Return</div>
           <div
             className={`text-base font-mono font-bold tabular-nums ${
-              estimatedProfitUsd >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              estimatedProfitUsd >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'
             }`}
           >
             {estimatedProfitUsd >= 0 ? '+' : '-'}
             {formatUsd(estimatedProfitUsd)} ({leveragedTargetRoePct >= 0 ? '+' : ''}
             {leveragedTargetRoePct.toFixed(1)}%)
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-600">
-            Final Equity: <strong className="text-slate-950">{formatUsd(finalBalanceTargetUsd)}</strong>
+          <div className="text-[11px] font-mono tabular-nums text-[#B7BDC6]">
+            Final Equity: <strong className="text-[#EAECEF]">{formatUsd(finalBalanceTargetUsd)}</strong>
           </div>
         </div>
 
-        <div className="px-4 sm:px-5 py-3.5 space-y-1 border-r border-slate-200/80">
-          <div className="text-[11px] font-medium text-slate-500">Stop-Loss Risk</div>
-          <div className="text-base font-mono font-bold tabular-nums text-rose-700">
+        <div className="px-4 py-3.5 space-y-1 border-r border-[#2B3139]">
+          <div className="text-[11px] font-medium text-[#848E9C]">Stop-Loss Risk</div>
+          <div className="text-base font-mono font-bold tabular-nums text-[#F6465D]">
             -{formatUsd(cappedStopLossUsd)} (-{Math.min(100, Math.max(0, leveragedStopLossPct)).toFixed(1)}%)
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-600">
-            Remaining: <strong className="text-slate-950">{formatUsd(remainingBalanceStopUsd)}</strong>
+          <div className="text-[11px] font-mono tabular-nums text-[#B7BDC6]">
+            Remaining: <strong className="text-[#EAECEF]">{formatUsd(remainingBalanceStopUsd)}</strong>
           </div>
         </div>
 
-        <div className="px-4 sm:px-5 py-3.5 space-y-1">
-          <div className="text-[11px] font-medium text-slate-500">Risk : Reward · Est. Liquidation</div>
-          <div className="text-base font-mono font-bold tabular-nums text-slate-950">
+        <div className="px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-[#848E9C]">Risk : Reward · Est. Liquidation</div>
+          <div className="text-base font-mono font-bold tabular-nums text-[#EAECEF]">
             {riskReward !== null ? `1 : ${riskReward.toFixed(2)}` : '—'}
           </div>
           <div
             className={`text-[11px] font-mono tabular-nums ${
-              liquidatesBeforeStop ? 'text-rose-700 font-semibold' : 'text-slate-500'
+              liquidatesBeforeStop ? 'text-[#F6465D] font-semibold' : 'text-[#848E9C]'
             }`}
           >
             {liqPrice !== null ? `Est. Liq $${formatPrice(liqPrice)}` : 'Spot / 1x (No Liquidation)'}
@@ -563,8 +603,8 @@ export function TradeCalculatorCard({
 
       {/* Guardrail Warning Row */}
       {(liquidatesBeforeStop || targetDirectionInvalid || stopDirectionInvalid) && (
-        <div className="px-4 sm:px-5 py-2.5 bg-amber-50/85 text-amber-950 text-[11px] flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+        <div className="px-4 sm:px-5 py-2.5 bg-[#F0B90B]/10 text-[#FCD535] text-[11px] flex items-center gap-2">
+          <AlertTriangle className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
           <span>
             {liquidatesBeforeStop
               ? `High leverage alert: Estimated liquidation ($${formatPrice(

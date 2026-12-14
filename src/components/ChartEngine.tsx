@@ -64,6 +64,7 @@ interface ChartEngineProps {
   timeframe: Timeframe;
   candles: Candle[];
   analysis: SingleTimeframeAnalysis | null;
+  framingAnalysis?: SingleTimeframeAnalysis | null;
   volumePool?: VolumePoolComparison | null;
   publicSignal?: PublicChartSignal | null;
   overlays: OverlayVisibility;
@@ -73,6 +74,7 @@ interface ChartEngineProps {
   isLoadingHistory: boolean;
   isFullScreen?: boolean;
   cleanMode?: boolean;
+  fitFullNonce?: number;
 }
 
 function buildChannelLinePoints(
@@ -152,6 +154,7 @@ export function ChartEngine({
   timeframe,
   candles,
   analysis,
+  framingAnalysis = null,
   volumePool = null,
   publicSignal = null,
   overlays,
@@ -161,7 +164,9 @@ export function ChartEngine({
   isLoadingHistory,
   isFullScreen = false,
   cleanMode = false,
+  fitFullNonce = 0,
 }: ChartEngineProps) {
+  const effectiveFraming = framingAnalysis ?? analysis;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<
@@ -181,9 +186,10 @@ export function ChartEngine({
   const userAdjustedViewRef = useRef<boolean>(false);
   const isProgrammaticRangeRef = useRef<boolean>(false);
   const targetLogicalRangeRef = useRef<{ from: number; to: number } | null>(null);
-  const containerWidthRef = useRef<number>(800);
-  const containerHeightRef = useRef<number>(480);
+  const containerWidthRef = useRef<number>(584);
+  const containerHeightRef = useRef<number>(520);
   const prevFullScreenRef = useRef<boolean>(isFullScreen);
+  const prevFitNonceRef = useRef<number>(fitFullNonce);
   const candlesRef = useRef<Candle[]>(candles);
   candlesRef.current = candles;
   const isLoadingHistoryRef = useRef<boolean>(isLoadingHistory);
@@ -220,10 +226,12 @@ export function ChartEngine({
   const activeSignalHud = useMemo(() => {
     if (chartAlert) {
       return {
-        label: chartAlert.decisionLabel,
+        label: chartAlert.chartVerdictTitle,
         direction: chartAlert.chartDirection,
         severity: chartAlert.severity,
+        entryLabel: chartAlert.chartEntryLabel,
         entry: analysis?.potentialEntry ?? analysis?.fibonacci?.fib2361 ?? null,
+        targetLabel: chartAlert.chartTargetLabel,
         target: analysis?.primaryTarget ?? null,
         stop: analysis?.suggestedStopLoss ?? null,
       };
@@ -233,7 +241,9 @@ export function ChartEngine({
         label: publicSignal.label,
         direction: publicSignal.direction,
         severity: publicSignal.severity,
+        entryLabel: 'Trigger',
         entry: null,
+        targetLabel: 'Target',
         target: null,
         stop: null,
       };
@@ -262,11 +272,10 @@ export function ChartEngine({
     const container = containerRef.current;
     if (!container) return;
 
-    const initialWidth = Math.max(280, container.clientWidth || 800);
-    const initialHeight = Math.max(320, container.clientHeight || 480);
+    const initialWidth = Math.max(280, container.clientWidth || 584);
+    const initialHeight = Math.max(360, container.clientHeight || 520);
     containerWidthRef.current = initialWidth;
     containerHeightRef.current = initialHeight;
-    const isNarrowInitial = initialWidth < 640;
 
     const chart = createChart(container, {
       width: initialWidth,
@@ -275,7 +284,7 @@ export function ChartEngine({
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: '#475569',
         fontFamily: '"JetBrains Mono", monospace',
-        fontSize: isNarrowInitial ? 10 : 11,
+        fontSize: 10,
       },
       grid: {
         vertLines: { color: 'rgba(15, 23, 42, 0.055)' },
@@ -298,13 +307,14 @@ export function ChartEngine({
       },
       rightPriceScale: {
         borderColor: 'rgba(15, 23, 42, 0.1)',
-        scaleMargins: { top: 0.1, bottom: 0.22 },
+        minimumWidth: 64,
+        scaleMargins: { top: 0.06, bottom: 0.14 },
       },
       timeScale: {
         borderColor: 'rgba(15, 23, 42, 0.1)',
         timeVisible: true,
         secondsVisible: timeframe === '1m',
-        rightOffset: 8,
+        rightOffset: 4,
         barSpacing: 9,
         minBarSpacing: 0.02,
         lockVisibleTimeRangeOnResize: true,
@@ -338,7 +348,7 @@ export function ChartEngine({
       priceLineVisible: false,
     });
     chart.priceScale('volume').applyOptions({
-      scaleMargins: { top: 0.84, bottom: 0 },
+      scaleMargins: { top: 0.88, bottom: 0 },
     });
 
     const markersPlugin = createSeriesMarkers(candleSeries, []);
@@ -446,11 +456,11 @@ export function ChartEngine({
     if (!chart) return;
     chart.priceScale('right').applyOptions({
       scaleMargins: {
-        top: activeSignalHud && !isFullScreen ? 0.14 : 0.1,
-        bottom: overlays.volume ? 0.22 : 0.08,
+        top: 0.06,
+        bottom: !cleanMode && overlays.volume ? 0.14 : 0.05,
       },
     });
-  }, [overlays.volume, activeSignalHud, isFullScreen]);
+  }, [overlays.volume, cleanMode]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -575,6 +585,7 @@ export function ChartEngine({
       analysis?.blackmoney?.phase ?? '',
       analysis?.blackmoney?.counterTargetPrice ?? '',
       chartAlert?.decisionLabel ?? '',
+      chartAlert?.chartMarkerLabel ?? '',
       analysis?.volumePool?.mainPool?.startTime ?? '',
       analysis?.volumePool?.mainPool?.endTime ?? '',
       analysis?.volumePool?.mainPool?.highestVolumeTime ?? '',
@@ -624,10 +635,59 @@ export function ChartEngine({
         formingChannel: null,
         formingFibonacci: null,
         showFormingFib: false,
+        formingActionTag: null,
+        formingActionTone: 'NEUTRAL',
         candlesCount: 0,
         lastCandleTime: null,
       });
       return;
+    }
+
+    let formingActionTag: string | null = 'Form Trigger';
+    let formingActionTone: 'SHORT' | 'LONG' | 'NEUTRAL' = 'NEUTRAL';
+    if (chartAlert) {
+      if (
+        chartAlert.code === 'COUNTER_SHORT_RISKY' ||
+        chartAlert.code === 'FORMING_BREAK_BEARISH_REVIVED' ||
+        chartAlert.code === 'CONFIRMED_SHORT' ||
+        chartAlert.code === 'WATCH_SHORT'
+      ) {
+        formingActionTone = 'SHORT';
+        formingActionTag =
+          chartAlert.decisionLabel === 'WATCH SHORT' ? 'Short Trigger' : 'Shorted From';
+      } else if (
+        chartAlert.code === 'COUNTER_LONG_RISKY' ||
+        chartAlert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
+        chartAlert.code === 'CONFIRMED_LONG' ||
+        chartAlert.code === 'WATCH_LONG'
+      ) {
+        formingActionTone = 'LONG';
+        formingActionTag =
+          chartAlert.decisionLabel === 'WATCH LONG' ? 'Long Trigger' : 'Long From';
+      } else if (chartAlert.code === 'MISSED_ENTRY') {
+        if (analysis?.setupDirection === 'SHORT') {
+          formingActionTone = 'SHORT';
+          formingActionTag = 'Shorted From';
+        } else if (analysis?.setupDirection === 'LONG') {
+          formingActionTone = 'LONG';
+          formingActionTag = 'Long From';
+        }
+      } else if (
+        chartAlert.code === 'COUNTER_TARGET_HIT_BULL_WATCH' ||
+        chartAlert.code === 'AVOID_SHORT_POOL_HEALTHY'
+      ) {
+        formingActionTone = 'LONG';
+        formingActionTag = 'Bull Reclaim';
+      } else if (
+        chartAlert.code === 'COUNTER_TARGET_HIT_BEAR_WATCH' ||
+        chartAlert.code === 'AVOID_LONG_POOL_HEALTHY'
+      ) {
+        formingActionTone = 'SHORT';
+        formingActionTag = 'Bear Reject';
+      } else if (chartAlert.code === 'CONSOLIDATING_FORMING') {
+        formingActionTone = analysis?.trend === 'BEARISH' ? 'LONG' : 'SHORT';
+        formingActionTag = analysis?.trend === 'BEARISH' ? 'Long Trigger' : 'Short Trigger';
+      }
     }
 
     highlightPrimitiveRef.current?.setData({
@@ -638,6 +698,8 @@ export function ChartEngine({
       formingChannel: cleanMode ? null : analysis?.secondaryChannel ?? null,
       formingFibonacci: cleanMode ? null : analysis?.formingFibonacci ?? null,
       showFormingFib: !cleanMode && overlays.formingFibonacci,
+      formingActionTag,
+      formingActionTone,
       candlesCount: candles.length,
       lastCandleTime: candles[candles.length - 1]?.time ?? null,
     });
@@ -657,6 +719,7 @@ export function ChartEngine({
           lastValueVisible: false,
           priceLineVisible: false,
           crosshairMarkerVisible: false,
+          autoscaleInfoProvider: () => null,
         });
         s.setData(points);
         overlaySeriesRef.current.push(s);
@@ -671,16 +734,24 @@ export function ChartEngine({
       return alpha === 1 ? '#64748B' : `rgba(100, 116, 139, ${alpha})`;
     };
 
+    const mainStartIdxInCandles = analysis?.mainChannel
+      ? candles.findIndex((c) => c.time >= analysis.mainChannel!.startTime)
+      : -1;
+    const structureStartIdx =
+      mainStartIdxInCandles >= 0
+        ? Math.max(0, mainStartIdxInCandles - 12)
+        : 0;
     let globalMin = Infinity;
     let globalMax = -Infinity;
-    for (const c of candles) {
+    for (let i = structureStartIdx; i < candles.length; i++) {
+      const c = candles[i];
       if (c.low < globalMin) globalMin = c.low;
       if (c.high > globalMax) globalMax = c.high;
     }
     const globalSpan = Math.max(globalMax * 1e-6, globalMax - globalMin);
     const priceBounds = {
-      min: Math.max(globalMin * 0.01, globalMin - globalSpan * 0.25),
-      max: globalMax + globalSpan * 0.25,
+      min: Math.max(globalMin * 0.01, globalMin - globalSpan * 0.15),
+      max: globalMax + globalSpan * 0.15,
     };
 
     const drawChannel = (
@@ -750,6 +821,17 @@ export function ChartEngine({
         }
 
         if (entryLvl) {
+          const mainEntryTitle = isBearishPrev
+            ? analysis.setupDirection === 'LONG' &&
+              !analysis.blackmoney?.isRiskyCounterTrade &&
+              !analysis.formingFibonacci
+              ? 'Long Entry'
+              : 'Main Long'
+            : analysis.setupDirection === 'SHORT' &&
+              !analysis.blackmoney?.isRiskyCounterTrade &&
+              !analysis.formingFibonacci
+            ? 'Short Entry'
+            : 'Main Short';
           priceLinesRef.current.push(
             candleSeries.createPriceLine({
               price: entryLvl.price,
@@ -757,7 +839,7 @@ export function ChartEngine({
               lineWidth: 2,
               lineStyle: LineStyle.Dashed,
               axisLabelVisible: true,
-              title: 'Entry',
+              title: mainEntryTitle,
             })
           );
         }
@@ -772,18 +854,17 @@ export function ChartEngine({
         );
 
       if (analysis.primaryTarget !== null && analysis.setupDirection !== 'NONE' && !targetMatchesRenderedLine) {
-        const isNarrowChart = containerWidthRef.current < 640;
         const bmTargetTitle = analysis.blackmoney?.isRiskyCounterTrade
-          ? isNarrowChart
-            ? 'Form Tgt'
-            : analysis.setupDirection === 'SHORT'
-            ? 'Form Lower Tgt'
-            : 'Form Upper Tgt'
-          : 'Target';
+          ? analysis.setupDirection === 'SHORT'
+            ? 'Buy / Cover'
+            : 'Sell / Cover'
+          : analysis.setupDirection === 'SHORT'
+          ? 'Buy / Cover'
+          : 'Sell / Peak';
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.primaryTarget,
-            color: analysis.blackmoney?.isRiskyCounterTrade ? '#D97706' : '#059669',
+            color: '#059669',
             lineWidth: 2,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
@@ -799,7 +880,14 @@ export function ChartEngine({
         Math.abs(counterBandPrice - analysis.primaryTarget) <= Math.max(counterBandPrice * 0.0005, 1e-12);
       if (counterBandPrice !== null && !counterBandMatchesTarget) {
         const isLowerBand = analysis.trend === 'BEARISH';
-        const isNarrowChart = containerWidthRef.current < 640;
+        const bandTitle =
+          analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BULL_WATCH'
+            ? 'Bull Rev Zone'
+            : analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH'
+            ? 'Bear Rev Zone'
+            : isLowerBand
+            ? 'Form Sup'
+            : 'Form Res';
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: counterBandPrice,
@@ -807,7 +895,7 @@ export function ChartEngine({
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: true,
-            title: isNarrowChart ? 'Band' : isLowerBand ? 'Form Lower' : 'Form Upper',
+            title: bandTitle,
           })
         );
       }
@@ -938,10 +1026,13 @@ export function ChartEngine({
 
       if (activeCh) {
         let lastUpperTouchIdx = -99;
-        for (const tp of activeCh.upperTouches.slice(0, 6)) {
-          if (tp.index - lastUpperTouchIdx < 16) continue;
+        let upperShown = 0;
+        for (const tp of activeCh.upperTouches) {
+          if (upperShown >= 3) break;
+          if (tp.index - lastUpperTouchIdx < 24) continue;
           if (milestoneSlots.has(`${tp.time}:aboveBar`)) continue;
           lastUpperTouchIdx = tp.index;
+          upperShown += 1;
           rawMarkers.push({
             time: tp.time as UTCTimestamp,
             position: 'aboveBar',
@@ -951,10 +1042,13 @@ export function ChartEngine({
           });
         }
         let lastLowerTouchIdx = -99;
-        for (const tp of activeCh.lowerTouches.slice(0, 6)) {
-          if (tp.index - lastLowerTouchIdx < 16) continue;
+        let lowerShown = 0;
+        for (const tp of activeCh.lowerTouches) {
+          if (lowerShown >= 3) break;
+          if (tp.index - lastLowerTouchIdx < 24) continue;
           if (milestoneSlots.has(`${tp.time}:belowBar`)) continue;
           lastLowerTouchIdx = tp.index;
+          lowerShown += 1;
           rawMarkers.push({
             time: tp.time as UTCTimestamp,
             position: 'belowBar',
@@ -965,6 +1059,11 @@ export function ChartEngine({
         }
       }
 
+      const mainIdxForSpan = analysis.mainChannel
+        ? candles.findIndex((c) => c.time >= analysis.mainChannel!.startTime)
+        : -1;
+      const structureBarSpan =
+        candles.length - (mainIdxForSpan >= 0 ? mainIdxForSpan : 0);
       for (const m of analysis.xxx.markers) {
         if (m.type === 'XXX_BULLISH_REVERSAL') {
           rawMarkers.push({
@@ -982,7 +1081,7 @@ export function ChartEngine({
             shape: 'arrowDown',
             text: 'XXX',
           });
-        } else if (m.type === 'WICK_PENETRATION') {
+        } else if (m.type === 'WICK_PENETRATION' && structureBarSpan <= 220) {
           rawMarkers.push({
             time: m.time as UTCTimestamp,
             position: m.boundary === 'UPPER' ? 'aboveBar' : 'belowBar',
@@ -993,7 +1092,7 @@ export function ChartEngine({
         }
       }
 
-      // Always plot clear live decision arrow marker on latest bar (LONG / SHORT / CONSOLIDATE / WAIT)
+      // Always plot clear live decision arrow marker on latest bar
       if (chartAlert) {
         const isUp = chartAlert.chartDirection === 'UP';
         const isDown = chartAlert.chartDirection === 'DOWN';
@@ -1009,7 +1108,7 @@ export function ChartEngine({
             ? '#D97706'
             : '#475569',
           shape: isUp ? 'arrowUp' : isDown ? 'arrowDown' : isConsolidate ? 'square' : 'circle',
-          text: chartAlert.decisionLabel,
+          text: chartAlert.chartMarkerLabel,
         });
       }
 
@@ -1030,17 +1129,17 @@ export function ChartEngine({
   }, [candles, analysis, chartAlert, overlays, manualChannel, testingMode, cleanMode]);
 
   const computeFullChannelRange = () => {
-    const mainCh = !cleanMode ? analysis?.mainChannel ?? null : null;
+    const mainCh = effectiveFraming?.mainChannel ?? effectiveFraming?.secondaryChannel ?? null;
     if (!mainCh || candles.length === 0) {
       return {
-        from: Math.max(0, candles.length - 160),
-        to: candles.length + 8,
+        from: 0,
+        to: candles.length + 4,
       };
     }
 
     const chStart = candles.findIndex((c) => c.time >= mainCh.startTime);
     let extremeIdx = chStart >= 0 ? chStart : Math.max(0, mainCh.startIndex);
-    const poolStartTime = analysis?.volumePool?.mainPool?.startTime;
+    const poolStartTime = effectiveFraming?.volumePool?.mainPool?.startTime;
     if (poolStartTime) {
       const pIdx = candles.findIndex((c) => c.time >= poolStartTime);
       if (pIdx >= 0 && pIdx < extremeIdx) extremeIdx = pIdx;
@@ -1048,18 +1147,25 @@ export function ChartEngine({
 
     const isBear = mainCh.direction === 'BEARISH';
     const targetVal = isBear ? mainCh.channelSwingHigh : mainCh.channelSwingLow;
-    const searchStart = Math.max(0, extremeIdx - 10);
-    const searchEnd = Math.min(candles.length - 1, extremeIdx + 12);
+    const searchStart = Math.max(0, extremeIdx - 14);
+    const searchEnd = Math.min(candles.length - 1, extremeIdx + 14);
     for (let i = searchStart; i <= searchEnd; i++) {
-      if (isBear ? candles[i].high >= targetVal * 0.9995 : candles[i].low <= targetVal * 1.0005) {
+      if (
+        mainCh.direction === 'SIDEWAYS'
+          ? candles[i].high >= mainCh.channelSwingHigh * 0.999 ||
+            candles[i].low <= mainCh.channelSwingLow * 1.001
+          : isBear
+          ? candles[i].high >= targetVal * 0.999
+          : candles[i].low <= targetVal * 1.001
+      ) {
         if (i < extremeIdx) extremeIdx = i;
         break;
       }
     }
 
     const span = Math.max(40, candles.length - extremeIdx);
-    const leftMargin = Math.max(6, Math.round(span * 0.035));
-    const rightPad = Math.max(4, Math.min(10, Math.round(span * 0.025)));
+    const leftMargin = Math.max(5, Math.round(span * 0.035));
+    const rightPad = Math.max(3, Math.min(8, Math.round(span * 0.02)));
     return {
       from: Math.max(0, extremeIdx - leftMargin),
       to: candles.length + rightPad,
@@ -1084,28 +1190,30 @@ export function ChartEngine({
 
     applyNow();
     const rafId = requestAnimationFrame(applyNow);
-    const timerId = window.setTimeout(applyNow, 110);
+    const timerId = window.setTimeout(applyNow, 120);
     return () => {
       cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
     };
   };
 
-  // Frame the full Main Channel (Top to Bottom -> Latest) whenever analysis becomes active, channel changes, or fullscreen toggles
+  // Frame the full Main Channel (Peak to Bottom -> Latest) on load, Analyze press, channel change, or fullscreen toggle
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || candles.length === 0) return;
 
     const fullScreenChanged = prevFullScreenRef.current !== isFullScreen;
     prevFullScreenRef.current = isFullScreen;
+    const fitForced = prevFitNonceRef.current !== fitFullNonce;
+    prevFitNonceRef.current = fitFullNonce;
 
-    const mainCh = !cleanMode ? analysis?.mainChannel ?? null : null;
+    const mainCh = effectiveFraming?.mainChannel ?? effectiveFraming?.secondaryChannel ?? null;
     const targetFrameKey = mainCh
       ? `${symbol}:${timeframe}:ACTIVE:${mainCh.id}:${isFullScreen ? 'F' : 'N'}:${candles.length}`
-      : `${symbol}:${timeframe}:CLEAN:${isFullScreen ? 'F' : 'N'}`;
+      : `${symbol}:${timeframe}:CLEAN:${isFullScreen ? 'F' : 'N'}:${candles.length}`;
 
     const sameStructure = framedKeyRef.current.includes(`:${mainCh?.id ?? 'CLEAN'}:`);
-    if (!fullScreenChanged) {
+    if (!fullScreenChanged && !fitForced) {
       if (framedKeyRef.current === targetFrameKey) return;
       if (userAdjustedViewRef.current && sameStructure) {
         return;
@@ -1116,7 +1224,7 @@ export function ChartEngine({
     userAdjustedViewRef.current = false;
     const range = computeFullChannelRange();
     return applyRangeWithSettle(range);
-  }, [candles, analysis, symbol, timeframe, cleanMode, isFullScreen]);
+  }, [candles, effectiveFraming, symbol, timeframe, isFullScreen, fitFullNonce]);
 
   const handleFitFullChannel = () => {
     userAdjustedViewRef.current = false;
@@ -1124,72 +1232,96 @@ export function ChartEngine({
     applyRangeWithSettle(range);
   };
 
-  return (
-    <div
-      className={`relative w-full chart-stage-lighting select-none overflow-hidden ${
-        isFullScreen
-          ? 'flex-1 h-full min-h-0'
-          : 'h-[360px] sm:h-[clamp(380px,54vh,520px)] xl:h-[clamp(420px,58vh,560px)]'
-      }`}
-    >
-      <div ref={containerRef} className="absolute inset-0" />
+  const hasFramingChannel = Boolean(
+    effectiveFraming?.mainChannel || effectiveFraming?.secondaryChannel
+  );
 
+  return (
+    <div className={`flex flex-col w-full ${isFullScreen ? 'flex-1 h-full min-h-0' : ''}`}>
       {activeSignalHud && (
         <div
-          className="pointer-events-none absolute top-2.5 left-2.5 z-10 max-w-[calc(100%-5.75rem)] bg-white/92 backdrop-blur-sm border border-slate-200/85 rounded-lg px-2.5 py-1.5 shadow-sm flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]"
+          className="px-3 py-2 bg-[#10141B] border-b border-[#2B3139] flex flex-col gap-1 text-[11px] shrink-0"
           aria-label="Chart Decision Signal"
         >
-          <span
-            className={`inline-flex items-center gap-1 font-display font-bold whitespace-nowrap ${
-              activeSignalHud.direction === 'UP'
-                ? 'text-emerald-700'
-                : activeSignalHud.direction === 'DOWN'
-                ? 'text-rose-700'
-                : activeSignalHud.direction === 'CONSOLIDATE'
-                ? 'text-amber-700'
-                : 'text-slate-700'
-            }`}
-          >
-            {activeSignalHud.direction === 'UP' ? (
-              <ArrowUp className="w-3.5 h-3.5 shrink-0" />
-            ) : activeSignalHud.direction === 'DOWN' ? (
-              <ArrowDown className="w-3.5 h-3.5 shrink-0" />
-            ) : activeSignalHud.direction === 'CONSOLIDATE' ? (
-              <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <Pause className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>{activeSignalHud.label}</span>
-          </span>
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 font-display font-bold tracking-tight ${
+                activeSignalHud.direction === 'UP'
+                  ? 'text-[#0ECB81]'
+                  : activeSignalHud.direction === 'DOWN'
+                  ? 'text-[#F6465D]'
+                  : activeSignalHud.direction === 'CONSOLIDATE'
+                  ? 'text-[#F0B90B]'
+                  : 'text-[#EAECEF]'
+              }`}
+            >
+              {activeSignalHud.direction === 'UP' ? (
+                <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+              ) : activeSignalHud.direction === 'DOWN' ? (
+                <ArrowDown className="w-3.5 h-3.5 shrink-0" />
+              ) : activeSignalHud.direction === 'CONSOLIDATE' ? (
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Pause className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{activeSignalHud.label}</span>
+            </span>
+          </div>
 
-          {activeSignalHud.entry !== null && (
-            <span className="font-mono tabular-nums text-slate-600 whitespace-nowrap">
-              Entry <strong className="text-amber-700">${formatPrice(activeSignalHud.entry)}</strong>
-            </span>
-          )}
-          {activeSignalHud.target !== null && (
-            <span className="font-mono tabular-nums text-slate-600 whitespace-nowrap">
-              Target <strong className="text-emerald-700">${formatPrice(activeSignalHud.target)}</strong>
-            </span>
-          )}
-          {activeSignalHud.stop !== null && (
-            <span className="font-mono tabular-nums text-slate-600 whitespace-nowrap">
-              Stop <strong className="text-rose-700">${formatPrice(activeSignalHud.stop)}</strong>
-            </span>
+          {(activeSignalHud.entry !== null ||
+            activeSignalHud.target !== null ||
+            activeSignalHud.stop !== null) && (
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 font-mono tabular-nums text-[#848E9C]">
+              {activeSignalHud.entry !== null && (
+                <span className="whitespace-nowrap">
+                  {activeSignalHud.entryLabel}{' '}
+                  <strong
+                    className={
+                      activeSignalHud.direction === 'DOWN'
+                        ? 'text-[#F6465D]'
+                        : activeSignalHud.direction === 'UP'
+                        ? 'text-[#0ECB81]'
+                        : 'text-[#F0B90B]'
+                    }
+                  >
+                    ${formatPrice(activeSignalHud.entry)}
+                  </strong>
+                </span>
+              )}
+              {activeSignalHud.target !== null && (
+                <span className="whitespace-nowrap">
+                  {activeSignalHud.targetLabel}{' '}
+                  <strong className="text-[#0ECB81]">${formatPrice(activeSignalHud.target)}</strong>
+                </span>
+              )}
+              {activeSignalHud.stop !== null && (
+                <span className="whitespace-nowrap">
+                  Stop <strong className="text-[#F6465D]">${formatPrice(activeSignalHud.stop)}</strong>
+                </span>
+              )}
+            </div>
           )}
         </div>
       )}
 
-      {!cleanMode && analysis?.mainChannel && (
-        <button
-          type="button"
-          onClick={handleFitFullChannel}
-          title="Fit full Main Channel Top-to-Bottom"
-          className="absolute bottom-8 left-2.5 z-10 tactile-key px-2 py-1 rounded-md text-[10px] font-mono font-semibold text-slate-700 hover:text-slate-950 cursor-pointer shadow-xs"
-        >
-          Fit Channel
-        </button>
-      )}
+      <div
+        className={`relative w-full chart-stage-lighting select-none overflow-hidden ${
+          isFullScreen ? 'flex-1 min-h-0' : 'h-[520px]'
+        }`}
+      >
+        <div ref={containerRef} className="absolute inset-0" />
+
+        {hasFramingChannel && (
+          <button
+            type="button"
+            onClick={handleFitFullChannel}
+            title="Fit full Main Channel Peak-to-Bottom"
+            className="absolute bottom-8 left-2.5 z-10 bg-white/95 hover:bg-white border border-slate-300 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold text-slate-800 hover:text-slate-950 cursor-pointer shadow-xs transition-colors"
+          >
+            Fit Channel
+          </button>
+        )}
+      </div>
     </div>
   );
 }

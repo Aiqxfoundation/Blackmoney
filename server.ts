@@ -553,7 +553,7 @@ app.get('/api/market/klines', async (req, res) => {
     return;
   }
 
-  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 2500) : 500;
+  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 3500) : 500;
   const endTime = endTimeRaw && Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? Math.floor(endTimeRaw) : undefined;
 
   const forceFresh = req.query.fresh === '1';

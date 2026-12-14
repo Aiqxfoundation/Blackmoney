@@ -145,13 +145,13 @@ export function CoinSelectorSidebar({
 
   const content = (
     <div className="flex flex-col h-full slab-surface rounded-xl overflow-hidden">
-      <div className="p-3 border-b border-slate-200/80 bg-slate-50/55">
-        <div className="flex items-center justify-between mb-2.5 lg:hidden">
-          <span className="text-xs font-display font-semibold text-slate-900">Markets</span>
+      <div className="p-3 border-b border-[#2B3139] bg-[#181D25]">
+        <div className="flex items-center justify-between mb-2.5">
+          <span className="text-xs font-display font-semibold text-[#EAECEF]">Markets</span>
           <button
             type="button"
             onClick={onCloseMobile}
-            className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
+            className="p-1.5 text-[#848E9C] hover:text-[#EAECEF] rounded-md cursor-pointer"
             aria-label="Close markets"
           >
             <X className="w-4 h-4" />
@@ -159,7 +159,7 @@ export function CoinSelectorSidebar({
         </div>
 
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-[#848E9C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={query}
@@ -183,7 +183,7 @@ export function CoinSelectorSidebar({
             }}
             placeholder="Search ticker or coin..."
             aria-label="Search cryptocurrency"
-            className="w-full desk-input text-xs pl-8 pr-7 py-2 rounded-lg placeholder-slate-400"
+            className="w-full desk-input text-xs pl-8 pr-7 py-2 rounded-lg placeholder-[#5E6673]"
           />
           {query && (
             <button
@@ -193,7 +193,7 @@ export function CoinSelectorSidebar({
                 setResolveError(null);
               }}
               aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -215,8 +215,8 @@ export function CoinSelectorSidebar({
               onClick={() => setActiveTab(tab)}
               className={`h-7 text-[11px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
                 activeTab === tab
-                  ? 'tactile-key text-slate-950 font-semibold'
-                  : 'text-slate-500 hover:text-slate-900'
+                  ? 'tactile-key text-[#F0B90B] font-semibold'
+                  : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
               {label}
@@ -232,20 +232,20 @@ export function CoinSelectorSidebar({
               type="button"
               onClick={() => void handleTriggerLookup(query)}
               disabled={isResolvingQuery}
-              className="w-full px-2.5 py-2 rounded-lg bg-sky-50 hover:bg-sky-100/80 border border-sky-200/90 text-left transition-all cursor-pointer disabled:opacity-60 flex items-center justify-between gap-2"
+              className="w-full px-2.5 py-2 rounded-lg bg-[#F0B90B]/10 hover:bg-[#F0B90B]/15 border border-[#F0B90B]/30 text-left transition-all cursor-pointer disabled:opacity-60 flex items-center justify-between gap-2"
             >
               <div className="min-w-0">
-                <div className="text-xs font-semibold text-sky-900 truncate">
+                <div className="text-xs font-semibold text-[#FCD535] truncate">
                   Load {candidateLookupTicker.base}/USDT
                 </div>
-                <div className="text-[10px] text-sky-700">
+                <div className="text-[10px] text-[#F0B90B]">
                   Fetch live exchange market feed
                 </div>
               </div>
-              {isResolvingQuery && <Loader2 className="w-3.5 h-3.5 text-sky-600 animate-spin shrink-0" />}
+              {isResolvingQuery && <Loader2 className="w-3.5 h-3.5 text-[#F0B90B] animate-spin shrink-0" />}
             </button>
             {resolveError && (
-              <p className="mt-1 px-1 text-[11px] text-rose-600">{resolveError}</p>
+              <p className="mt-1 px-1 text-[11px] text-[#F6465D]">{resolveError}</p>
             )}
           </div>
         )}
@@ -253,22 +253,22 @@ export function CoinSelectorSidebar({
         {isLoadingSymbols && symbols.length === 0 ? (
           <div className="p-2.5 space-y-2">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="h-11 bg-slate-200/70 rounded-lg animate-pulse" />
+              <div key={i} className="h-11 bg-[#1E2329] rounded-lg animate-pulse" />
             ))}
           </div>
         ) : symbolError && symbols.length === 0 ? (
-          <div className="p-4 text-xs text-rose-600 space-y-2.5">
+          <div className="p-4 text-xs text-[#F6465D] space-y-2.5">
             <p>{symbolError}</p>
             <button
               type="button"
               onClick={onRetrySymbols}
-              className="tactile-key px-3 py-1.5 text-slate-800 rounded-lg cursor-pointer"
+              className="tactile-key px-3 py-1.5 text-[#EAECEF] rounded-lg cursor-pointer"
             >
               Retry Feed
             </button>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500">
+          <div className="p-6 text-center text-xs text-[#848E9C]">
             {candidateLookupTicker
               ? `Click "Load ${candidateLookupTicker.base}/USDT" above to fetch live data.`
               : 'No markets found'}
@@ -298,8 +298,8 @@ export function CoinSelectorSidebar({
                 }}
                 className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${
                   isSelected
-                    ? 'bg-sky-50/90 border border-sky-200 shadow-2xs'
-                    : 'hover:bg-slate-100/75 border border-transparent'
+                    ? 'bg-[#F0B90B]/10 border border-[#F0B90B]/40'
+                    : 'hover:bg-[#1E2329] border border-transparent'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -310,26 +310,26 @@ export function CoinSelectorSidebar({
                       onToggleFavorite(coin.symbol);
                     }}
                     aria-label={isFav ? `Remove ${coin.baseAsset} from favorites` : `Add ${coin.baseAsset} to favorites`}
-                    className="p-1 text-slate-400 hover:text-amber-500 cursor-pointer shrink-0"
+                    className="p-1 text-[#5E6673] hover:text-[#F0B90B] cursor-pointer shrink-0"
                   >
                     <Star
                       className={`w-3.5 h-3.5 ${
-                        isFav ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
+                        isFav ? 'fill-[#F0B90B] text-[#F0B90B]' : 'text-[#474D57]'
                       }`}
                     />
                   </button>
                   <div className="min-w-0">
                     <div className="flex items-baseline gap-1">
-                      <span className="text-xs font-semibold text-slate-900 truncate">
+                      <span className="text-xs font-semibold text-[#EAECEF] truncate">
                         {coin.baseAsset}
                       </span>
-                      <span className="text-[10px] text-slate-400 font-mono">/{coin.quoteAsset}</span>
+                      <span className="text-[10px] text-[#848E9C] font-mono">/{coin.quoteAsset}</span>
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate max-w-[112px]">
+                    <div className="text-[11px] text-[#848E9C] truncate max-w-[112px]">
                       {coin.name}
                     </div>
                     {isFav && bgSummary && (
-                      <div className="text-[10px] font-mono text-slate-500 mt-0.5 truncate">
+                      <div className="text-[10px] font-mono text-[#848E9C] mt-0.5 truncate">
                         {bgSummary.trend} · {bgSummary.status}
                       </div>
                     )}
@@ -337,12 +337,12 @@ export function CoinSelectorSidebar({
                 </div>
 
                 <div className="text-right font-mono tabular-nums shrink-0 ml-2">
-                  <div className="text-xs font-medium text-slate-900">
+                  <div className="text-xs font-medium text-[#EAECEF]">
                     ${formatPrice(coin.price)}
                   </div>
                   <div
                     className={`text-[11px] ${
-                      isPositive ? 'text-emerald-600' : 'text-rose-600'
+                      isPositive ? 'text-[#0ECB81]' : 'text-[#F6465D]'
                     }`}
                   >
                     {isPositive ? '+' : ''}
@@ -359,18 +359,14 @@ export function CoinSelectorSidebar({
 
   return (
     <>
-      <aside className="hidden lg:block w-[228px] xl:w-[256px] shrink-0 lg:h-[calc(100vh-5.25rem)] sticky top-2.5">
-        {content}
-      </aside>
-
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex p-2">
+        <div className="fixed inset-0 z-50 flex p-2">
           <div
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative w-[290px] max-w-[85vw] h-full z-10">{content}</div>
+          <div className="relative w-[320px] max-w-[85vw] h-full z-10">{content}</div>
         </div>
       )}
     </>

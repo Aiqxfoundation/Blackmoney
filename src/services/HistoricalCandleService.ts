@@ -19,7 +19,7 @@ async function safeReadJson<T>(res: Response): Promise<T> {
   return JSON.parse(trimmed) as T;
 }
 
-export const FULL_CHANNEL_CANDLE_LIMIT = 2000;
+export const FULL_CHANNEL_CANDLE_LIMIT = 3500;
 
 export class HistoricalCandleService {
   private static cache = new Map<string, HistoricalCandlesResponse>();

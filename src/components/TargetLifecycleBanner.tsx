@@ -74,45 +74,45 @@ export function TargetLifecycleBanner({
     return (
       <section
         aria-label="Target Reached Paused"
-        className="slab-surface rounded-xl overflow-hidden divide-y divide-slate-200/80"
+        className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
       >
-        <div className="px-4 sm:px-5 py-3 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 sm:px-5 py-3 bg-[#0ECB81]/10 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span className="text-xs sm:text-sm font-display font-bold text-slate-950">
+            <CheckCircle2 className="w-4 h-4 text-[#0ECB81] shrink-0" />
+            <span className="text-xs sm:text-sm font-display font-bold text-[#EAECEF]">
               Target Reached · {baseAsset}/USDT · {tfLabel} Paused
             </span>
           </div>
 
-          <div className="text-[11px] font-mono tabular-nums text-slate-600">
+          <div className="text-[11px] font-mono tabular-nums text-[#B7BDC6]">
             {activeRecord.setupDirection}
             {activeRecord.targetHitAt ? ` · ${formatTimestampUTC(activeRecord.targetHitAt)}` : ''}
           </div>
         </div>
 
         {effectiveAdvanceMode ? (
-          <div className="grid grid-cols-2 lg:grid-cols-4 text-xs">
-            <div className="px-4 sm:px-5 py-3 space-y-1 border-b border-r border-slate-200/80 lg:border-b-0">
-              <div className="text-[11px] font-medium text-slate-500">Locked Entry</div>
-              <div className="font-mono tabular-nums font-semibold text-slate-950">
+          <div className="grid grid-cols-2 text-xs">
+            <div className="px-4 py-3 space-y-1 border-b border-r border-[#2B3139]">
+              <div className="text-[11px] font-medium text-[#848E9C]">Locked Entry</div>
+              <div className="font-mono tabular-nums font-semibold text-[#EAECEF]">
                 ${formatPrice(entry)}
               </div>
             </div>
-            <div className="px-4 sm:px-5 py-3 space-y-1 border-b border-slate-200/80 lg:border-b-0 lg:border-r">
-              <div className="text-[11px] font-medium text-slate-500">Locked Target</div>
-              <div className="font-mono tabular-nums font-semibold text-emerald-700">
+            <div className="px-4 py-3 space-y-1 border-b border-[#2B3139]">
+              <div className="text-[11px] font-medium text-[#848E9C]">Locked Target</div>
+              <div className="font-mono tabular-nums font-semibold text-[#0ECB81]">
                 {target !== null ? `$${formatPrice(target)}` : '—'}
               </div>
             </div>
-            <div className="px-4 sm:px-5 py-3 space-y-1 border-r border-slate-200/80">
-              <div className="text-[11px] font-medium text-slate-500">Target Return</div>
-              <div className="font-mono tabular-nums font-bold text-emerald-700">
+            <div className="px-4 py-3 space-y-1 border-r border-[#2B3139]">
+              <div className="text-[11px] font-medium text-[#848E9C]">Target Return</div>
+              <div className="font-mono tabular-nums font-bold text-[#0ECB81]">
                 {finalGain !== null ? `${finalGain >= 0 ? '+' : ''}${finalGain.toFixed(2)}%` : '—'}
               </div>
             </div>
-            <div className="px-4 sm:px-5 py-3 space-y-1">
-              <div className="text-[11px] font-medium text-slate-500">Peak Move · Pool</div>
-              <div className="font-mono tabular-nums font-semibold text-slate-950">
+            <div className="px-4 py-3 space-y-1">
+              <div className="text-[11px] font-medium text-[#848E9C]">Peak Move · Pool</div>
+              <div className="font-mono tabular-nums font-semibold text-[#EAECEF]">
                 {peakGain !== null ? `${peakGain >= 0 ? '+' : ''}${peakGain.toFixed(2)}%` : '—'}
                 {' · '}
                 {activeRecord.poolHealthPct.toFixed(1)}%
@@ -120,37 +120,37 @@ export function TargetLifecycleBanner({
             </div>
           </div>
         ) : (
-          <div className="px-4 sm:px-5 py-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="px-4 py-3 grid grid-cols-3 gap-3 text-xs">
             <div className="space-y-0.5">
-              <div className="text-[11px] font-medium text-slate-500">Status</div>
-              <div className="font-display font-bold text-amber-700">Wait · Target Hit</div>
+              <div className="text-[11px] font-medium text-[#848E9C]">Status</div>
+              <div className="font-display font-bold text-[#F0B90B]">Wait · Target Hit</div>
             </div>
             <div className="space-y-0.5">
-              <div className="text-[11px] font-medium text-slate-500">Completed Move</div>
-              <div className="font-semibold font-mono tabular-nums text-emerald-700">
+              <div className="text-[11px] font-medium text-[#848E9C]">Completed Move</div>
+              <div className="font-semibold font-mono tabular-nums text-[#0ECB81]">
                 {activeRecord.setupDirection} ·{' '}
                 {finalGain !== null ? `${finalGain >= 0 ? '+' : ''}${finalGain.toFixed(2)}%` : 'Hit'}
               </div>
             </div>
             <div className="space-y-0.5">
-              <div className="text-[11px] font-medium text-slate-500">Pool Status</div>
-              <div className="font-semibold text-slate-900">
+              <div className="text-[11px] font-medium text-[#848E9C]">Pool Status</div>
+              <div className="font-semibold text-[#EAECEF]">
                 {activeRecord.poolMeets70Pct ? 'Confirmed' : 'Completed'}
               </div>
             </div>
           </div>
         )}
 
-        <div className="px-4 sm:px-5 py-3 bg-slate-50/55 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 sm:px-5 py-3 bg-[#10141B] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 text-[11px]">
-            <span className="text-slate-500 font-medium">Higher Timeframes</span>
-            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="text-[#848E9C] font-medium">Higher Timeframes</span>
+            <span aria-hidden="true" className="text-[#363D47]">·</span>
             {higherTimeframes.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => onSwitchTimeframe(tf)}
-                className="font-mono font-semibold text-sky-700 hover:text-sky-900 underline underline-offset-2 cursor-pointer"
+                className="font-mono font-semibold text-[#F0B90B] hover:text-[#FCD535] underline underline-offset-2 cursor-pointer"
               >
                 {tf.toUpperCase()}
               </button>
@@ -162,7 +162,7 @@ export function TargetLifecycleBanner({
               type="button"
               disabled={isAnalyzing}
               onClick={onContinueFromLevel}
-              className="h-8 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              className="h-8 px-3.5 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] disabled:opacity-50 text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isAnalyzing ? 'animate-spin' : ''}`} />
               <span>Continue from Level</span>
@@ -172,9 +172,9 @@ export function TargetLifecycleBanner({
               type="button"
               disabled={isAnalyzing}
               onClick={onFindNextReversal}
-              className="tactile-key h-8 px-3.5 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="tactile-key h-8 px-3.5 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#F0B90B] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5 text-sky-600" />
+              <Search className="w-3.5 h-3.5 text-[#F0B90B]" />
               <span>Find Next Reversal</span>
             </button>
           </div>
@@ -189,12 +189,12 @@ export function TargetLifecycleBanner({
   return (
     <section
       aria-label="Waiting for Next Reversal"
-      className="slab-surface rounded-xl overflow-hidden divide-y divide-slate-200/80"
+      className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
     >
-      <div className="px-4 sm:px-5 py-3 bg-amber-50/55 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 sm:px-5 py-3 bg-[#F0B90B]/10 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          <Clock className="w-4 h-4 text-amber-700 shrink-0" />
-          <div className="text-xs sm:text-sm font-display font-bold text-slate-950">
+          <Clock className="w-4 h-4 text-[#F0B90B] shrink-0" />
+          <div className="text-xs sm:text-sm font-display font-bold text-[#EAECEF]">
             {reversalReady
               ? `New Reversal Ready · ${baseAsset}/USDT · ${tfLabel}`
               : `Awaiting Next Reversal · ${baseAsset}/USDT · ${tfLabel}`}
@@ -206,7 +206,7 @@ export function TargetLifecycleBanner({
             <button
               type="button"
               onClick={onLockNewReversal}
-              className="h-8 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              className="h-8 px-3.5 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>Lock Reversal</span>
@@ -215,14 +215,14 @@ export function TargetLifecycleBanner({
           <button
             type="button"
             onClick={onContinueFromLevel}
-            className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 whitespace-nowrap cursor-pointer"
+            className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#F0B90B] whitespace-nowrap cursor-pointer"
           >
             Continue Instead
           </button>
           <button
             type="button"
             onClick={onResetToIdle}
-            className="h-8 px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/50 transition-colors whitespace-nowrap cursor-pointer"
+            className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
           >
             Clear
           </button>
@@ -230,40 +230,40 @@ export function TargetLifecycleBanner({
       </div>
 
       {effectiveAdvanceMode && liveAnalysis && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 text-xs font-mono tabular-nums">
-          <div className="px-4 sm:px-5 py-3 border-b border-r border-slate-200/80 sm:border-b-0">
-            <span className="text-[11px] font-sans font-medium text-slate-500 block mb-0.5">
+        <div className="grid grid-cols-2 text-xs font-mono tabular-nums">
+          <div className="px-4 py-3 border-b border-r border-[#2B3139]">
+            <span className="text-[11px] font-sans font-medium text-[#848E9C] block mb-0.5">
               Structure
             </span>
-            <span className="font-semibold text-slate-950">
+            <span className="font-semibold text-[#EAECEF]">
               {liveAnalysis.trend} → {liveAnalysis.formingTrend}
             </span>
           </div>
-          <div className="px-4 sm:px-5 py-3 border-b border-slate-200/80 sm:border-b-0 sm:border-r">
-            <span className="text-[11px] font-sans font-medium text-slate-500 block mb-0.5">
+          <div className="px-4 py-3 border-b border-[#2B3139]">
+            <span className="text-[11px] font-sans font-medium text-[#848E9C] block mb-0.5">
               Candidate Setup
             </span>
-            <span className="font-semibold text-slate-950">
+            <span className="font-semibold text-[#EAECEF]">
               {liveAnalysis.setupDirection} · {liveAnalysis.setupType}
             </span>
           </div>
-          <div className="px-4 sm:px-5 py-3 border-r border-slate-200/80">
-            <span className="text-[11px] font-sans font-medium text-slate-500 block mb-0.5">
+          <div className="px-4 py-3 border-r border-[#2B3139]">
+            <span className="text-[11px] font-sans font-medium text-[#848E9C] block mb-0.5">
               Pool Health
             </span>
             <span
               className={`font-semibold ${
-                (livePool?.meets70PctThreshold ?? false) ? 'text-emerald-700' : 'text-amber-700'
+                (livePool?.meets70PctThreshold ?? false) ? 'text-[#0ECB81]' : 'text-[#F0B90B]'
               }`}
             >
               {(livePool?.absorptionPct ?? 0).toFixed(1)}%
             </span>
           </div>
-          <div className="px-4 sm:px-5 py-3">
-            <span className="text-[11px] font-sans font-medium text-slate-500 block mb-0.5">
+          <div className="px-4 py-3">
+            <span className="text-[11px] font-sans font-medium text-[#848E9C] block mb-0.5">
               Entry Level
             </span>
-            <span className="font-semibold text-slate-950">
+            <span className="font-semibold text-[#EAECEF]">
               {liveAnalysis.fibonacci ? `$${formatPrice(liveAnalysis.fibonacci.fib2361)}` : '—'}
             </span>
           </div>

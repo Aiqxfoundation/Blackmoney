@@ -52,73 +52,73 @@ function alertBarClasses(severity: StrategyAlertSeverity, decision: PublicDecisi
 } {
   if (decision === 'RISKY SHORT') {
     return {
-      bg: 'bg-amber-50/85',
-      text: 'text-amber-950',
-      icon: 'text-rose-700',
-      decisionColor: 'text-rose-700',
+      bg: 'bg-[#F0B90B]/10',
+      text: 'text-[#FCD535]',
+      icon: 'text-[#F6465D]',
+      decisionColor: 'text-[#F6465D]',
     };
   }
   if (decision === 'RISKY LONG') {
     return {
-      bg: 'bg-amber-50/85',
-      text: 'text-amber-950',
-      icon: 'text-emerald-700',
-      decisionColor: 'text-emerald-700',
+      bg: 'bg-[#F0B90B]/10',
+      text: 'text-[#FCD535]',
+      icon: 'text-[#0ECB81]',
+      decisionColor: 'text-[#0ECB81]',
     };
   }
   if (decision === 'MISSED ENTRY') {
     return {
-      bg: 'bg-amber-50/90',
-      text: 'text-amber-950',
-      icon: 'text-amber-700',
-      decisionColor: 'text-amber-700',
+      bg: 'bg-[#F0B90B]/10',
+      text: 'text-[#FCD535]',
+      icon: 'text-[#F0B90B]',
+      decisionColor: 'text-[#F0B90B]',
     };
   }
   if (decision === 'WATCH REVERSAL') {
     return {
-      bg: 'bg-sky-50/80',
-      text: 'text-sky-950',
-      icon: 'text-sky-700',
-      decisionColor: 'text-sky-700',
+      bg: 'bg-[#F7931A]/10',
+      text: 'text-[#FFB347]',
+      icon: 'text-[#F7931A]',
+      decisionColor: 'text-[#F7931A]',
     };
   }
   if (severity === 'CONFIRMED') {
     if (decision === 'SHORT') {
       return {
-        bg: 'bg-rose-50/75',
-        text: 'text-rose-900',
-        icon: 'text-rose-700',
-        decisionColor: 'text-rose-700',
+        bg: 'bg-[#F6465D]/10',
+        text: 'text-[#FF8A9B]',
+        icon: 'text-[#F6465D]',
+        decisionColor: 'text-[#F6465D]',
       };
     }
     return {
-      bg: 'bg-emerald-50/75',
-      text: 'text-emerald-950',
-      icon: 'text-emerald-700',
-      decisionColor: 'text-emerald-700',
+      bg: 'bg-[#0ECB81]/10',
+      text: 'text-[#6EE7B7]',
+      icon: 'text-[#0ECB81]',
+      decisionColor: 'text-[#0ECB81]',
     };
   }
   if (severity === 'INVALIDATED') {
     return {
-      bg: 'bg-rose-50/75',
-      text: 'text-rose-900',
-      icon: 'text-rose-700',
-      decisionColor: 'text-rose-700',
+      bg: 'bg-[#F6465D]/10',
+      text: 'text-[#FF8A9B]',
+      icon: 'text-[#F6465D]',
+      decisionColor: 'text-[#F6465D]',
     };
   }
   if (severity === 'TRAP') {
     return {
-      bg: 'bg-amber-50/80',
-      text: 'text-amber-950',
-      icon: 'text-amber-700',
-      decisionColor: 'text-amber-700',
+      bg: 'bg-[#F0B90B]/10',
+      text: 'text-[#FCD535]',
+      icon: 'text-[#F0B90B]',
+      decisionColor: 'text-[#F0B90B]',
     };
   }
   return {
-    bg: 'bg-slate-50/85',
-    text: 'text-slate-800',
-    icon: 'text-slate-600',
-    decisionColor: 'text-amber-700',
+    bg: 'bg-[#10141B]',
+    text: 'text-[#EAECEF]',
+    icon: 'text-[#F0B90B]',
+    decisionColor: 'text-[#F0B90B]',
   };
 }
 
@@ -142,11 +142,11 @@ export function PublicDecisionCard({
         aria-label="Public Final Decision"
         className="slab-surface rounded-xl p-4 sm:p-5 space-y-1.5"
       >
-        <div className="flex items-center gap-2 text-xs font-display font-semibold text-slate-950">
-          <Compass className="w-4 h-4 text-sky-600 shrink-0" />
+        <div className="flex items-center gap-2 text-xs font-display font-semibold text-[#EAECEF]">
+          <Compass className="w-4 h-4 text-[#F0B90B] shrink-0" />
           <span>Final Decision · {baseAsset}/USDT · {tfLabel}</span>
         </div>
-        <p className="text-xs text-slate-500">Checking live confirmation...</p>
+        <p className="text-xs text-[#848E9C]">Checking live confirmation...</p>
       </section>
     );
   }
@@ -184,16 +184,16 @@ export function PublicDecisionCard({
     : 'Waiting';
 
   const poolTone = !pool.mainPool
-    ? 'text-slate-600'
+    ? 'text-[#848E9C]'
     : pool.meets70PctThreshold
-    ? 'text-emerald-700'
+    ? 'text-[#0ECB81]'
     : isSellersControl
-    ? 'text-rose-700'
+    ? 'text-[#F6465D]'
     : isBuyersControl
-    ? 'text-emerald-700'
+    ? 'text-[#0ECB81]'
     : pool.healthStatus === 'BUILDING'
-    ? 'text-amber-700'
-    : 'text-slate-700';
+    ? 'text-[#F0B90B]'
+    : 'text-[#EAECEF]';
 
   const poolSub = !pool.mainPool
     ? 'Awaiting baseline activity'
@@ -214,21 +214,21 @@ export function PublicDecisionCard({
   return (
     <section
       aria-label="Public Final Decision"
-      className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-slate-200/80"
+      className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
     >
       {/* Header */}
-      <div className="px-4 sm:px-5 py-3 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="px-4 sm:px-5 py-3 bg-[#181D25] flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <Compass className="w-4 h-4 text-sky-600 shrink-0" />
-          <span className="text-xs sm:text-sm font-display font-semibold text-slate-950">
+          <Compass className="w-4 h-4 text-[#F0B90B] shrink-0" />
+          <span className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF]">
             Final Decision
           </span>
-          <span aria-hidden="true" className="text-slate-300">·</span>
-          <span className="text-[11px] font-mono text-slate-600">
+          <span aria-hidden="true" className="text-[#363D47]">·</span>
+          <span className="text-[11px] font-mono text-[#B7BDC6]">
             {baseAsset}/USDT · {tfLabel}
           </span>
           {lastUpdatedAt ? (
-            <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-slate-400">
+            <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-[#848E9C]">
               · {formatTimestampUTC(lastUpdatedAt)}
             </span>
           ) : null}
@@ -239,9 +239,9 @@ export function PublicDecisionCard({
             <button
               type="button"
               onClick={onReAnalyze}
-              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-slate-700 hover:text-slate-950 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#EAECEF] hover:text-[#F0B90B] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <RefreshCw className="w-3 h-3 text-sky-600" />
+              <RefreshCw className="w-3 h-3 text-[#F0B90B]" />
               <span>Re-Analyze</span>
             </button>
           )}
@@ -249,7 +249,7 @@ export function PublicDecisionCard({
             <button
               type="button"
               onClick={onPauseTracking}
-              className="h-7 px-2 rounded-md text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-200/50 transition-colors whitespace-nowrap cursor-pointer"
+              className="h-7 px-2 rounded-md text-[11px] font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
             >
               Pause
             </button>
@@ -273,31 +273,31 @@ export function PublicDecisionCard({
         </span>
       </div>
 
-      {/* Clean 3-Column Decision Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200/80">
-        <div className="px-4 sm:px-5 py-4 space-y-1.5">
-          <div className="text-[11px] font-medium text-slate-500">Directional Bias</div>
+      {/* Clean Decision Summary Grid */}
+      <div className="grid grid-cols-1 divide-y divide-[#2B3139]">
+        <div className="px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-[#848E9C]">Trade Decision</div>
           <div className={`flex items-center gap-1.5 text-lg font-display font-bold tracking-tight ${tone.decisionColor}`}>
             {renderSignalDirectionIcon(alertState.chartDirection, 'w-4 h-4 shrink-0')}
             <span>{alertState.publicDecisionLabel}</span>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">{alertState.publicBrief}</p>
+          <p className="text-xs text-[#B7BDC6] leading-relaxed">{alertState.publicBrief}</p>
         </div>
 
-        <div className="px-4 sm:px-5 py-4 space-y-1.5">
-          <div className="text-[11px] font-medium text-slate-500">Pool Health</div>
+        <div className="px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-[#848E9C]">Pool Health</div>
           <div className={`text-lg font-display font-bold tracking-tight ${poolTone}`}>
             {poolLabel}
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">{poolSub}</p>
+          <p className="text-xs text-[#B7BDC6] leading-relaxed">{poolSub}</p>
         </div>
 
-        <div className="px-4 sm:px-5 py-4 space-y-1.5">
-          <div className="text-[11px] font-medium text-slate-500">Action Plan</div>
-          <div className="text-sm font-display font-bold tracking-tight text-slate-950">
+        <div className="px-4 py-3.5 space-y-1">
+          <div className="text-[11px] font-medium text-[#848E9C]">Action Plan</div>
+          <div className="text-sm font-display font-bold tracking-tight text-[#EAECEF]">
             {primaryGuideline.title}
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">{primaryGuideline.detail}</p>
+          <p className="text-xs text-[#B7BDC6] leading-relaxed">{primaryGuideline.detail}</p>
         </div>
       </div>
     </section>
