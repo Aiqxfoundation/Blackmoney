@@ -159,8 +159,12 @@ export function SecretAdminPanel({
         const started = await AuthService.startAdminTwoFactorSetup(token);
         if (initRunIdRef.current !== runId) return;
         setSetupData(started);
-      } else if (status.adminSessionValid && currentAdminToken) {
-        await loadOverview(token, currentAdminToken);
+      } else if (status.adminSessionValid && (currentAdminToken || status.adminToken)) {
+        const activeAdminTok = currentAdminToken || status.adminToken!;
+        if (!currentAdminToken && status.adminToken) {
+          onAdminTokenChangeRef.current(status.adminToken);
+        }
+        await loadOverview(token, activeAdminTok);
       } else if (!status.adminSessionValid && currentAdminToken) {
         onAdminTokenChangeRef.current(null);
       }
@@ -438,7 +442,7 @@ export function SecretAdminPanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#F4F6F9] text-slate-900 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#0B0E11] text-[#EAECEF] overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="secret-admin-title"
@@ -447,35 +451,35 @@ export function SecretAdminPanel({
         {/* Top Console Header */}
         <header className="h-14 px-4 slab-surface rounded-xl flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 min-w-0">
-            <ShieldCheck className="w-4 h-4 text-sky-600 shrink-0" />
+            <ShieldCheck className="w-4 h-4 text-[#F0B90B] shrink-0" />
             <span
               id="secret-admin-title"
-              className="font-display font-bold text-sm sm:text-base text-slate-900 whitespace-nowrap"
+              className="font-display font-bold text-sm sm:text-base text-[#EAECEF] whitespace-nowrap"
             >
-              BLACKMONEY
+              BLACK<span className="text-[#F0B90B]">MONEY</span>
             </span>
-            <span className="text-slate-300" aria-hidden="true">
+            <span className="text-[#474D57]" aria-hidden="true">
               /
             </span>
-            <span className="text-xs sm:text-sm font-medium text-slate-600 whitespace-nowrap">
+            <span className="text-xs sm:text-sm font-medium text-[#848E9C] whitespace-nowrap">
               Admin
             </span>
             {isConsoleUnlocked && (
               <>
-                <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
+                <span className="text-[#474D57] hidden sm:inline" aria-hidden="true">
                   /
                 </span>
-                <span className="hidden sm:inline text-xs sm:text-sm font-semibold text-slate-900 whitespace-nowrap">
+                <span className="hidden sm:inline text-xs sm:text-sm font-semibold text-[#EAECEF] whitespace-nowrap">
                   {PAGE_LABELS[activePage]}
                 </span>
               </>
             )}
           </div>
 
-          <div className="hidden md:flex items-center gap-2 text-xs font-mono tabular-nums text-slate-500">
-            <span>{user.username}</span>
+          <div className="hidden md:flex items-center gap-2 text-xs font-mono tabular-nums text-[#848E9C]">
+            <span className="text-[#EAECEF]">{user.username}</span>
             <span aria-hidden="true">·</span>
-            <span>
+            <span className={adminToken ? 'text-[#0ECB81]' : 'text-[#F0B90B]'}>
               {!twoFactorEnabled
                 ? 'One-Time 2FA Setup'
                 : adminToken
@@ -489,6 +493,9 @@ export function SecretAdminPanel({
               <button
                 type="button"
                 onClick={() => {
+                  if (token) {
+                    void AuthService.lockAdminTwoFactor(token).catch(() => undefined);
+                  }
                   onAdminTokenChangeRef.current(null);
                   setOverview(null);
                   setFreshCodes([]);
@@ -496,18 +503,18 @@ export function SecretAdminPanel({
                   setConfirmDeleteId(null);
                   setConfirmReset2FA(false);
                 }}
-                className="tactile-key px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:text-slate-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="tactile-key px-3 py-1.5 rounded-lg text-xs font-medium text-[#EAECEF] hover:text-[#FCD535] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
-                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <Lock className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
                 <span>Lock</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-800 hover:text-slate-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="tactile-key px-3 py-1.5 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#FCD535] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <ArrowLeft className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
               <span>Return to Chart</span>
             </button>
           </div>
@@ -516,13 +523,13 @@ export function SecretAdminPanel({
         {errorMsg && (
           <div
             role="alert"
-            className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-3"
+            className="px-4 py-3 rounded-xl bg-[#F6465D]/10 border border-[#F6465D]/35 text-xs text-[#FF8A9B] flex items-center justify-between gap-3"
           >
             <span>{errorMsg}</span>
             <button
               type="button"
               onClick={() => setErrorMsg(null)}
-              className="text-rose-600 hover:text-rose-900 font-semibold cursor-pointer"
+              className="text-[#FF8A9B] hover:text-white font-semibold cursor-pointer"
             >
               Dismiss
             </button>
@@ -531,28 +538,28 @@ export function SecretAdminPanel({
 
         {/* Loading State */}
         {statusLoading ? (
-          <div className="slab-surface rounded-xl p-10 text-center text-xs font-mono text-slate-500">
+          <div className="slab-surface rounded-xl p-10 text-center text-xs font-mono text-[#848E9C]">
             Verifying administrator security status...
           </div>
         ) : recoveryCodesToSave ? (
           /* One-Time Recovery Codes Backup Screen */
           <section className="max-w-lg mx-auto slab-surface rounded-xl p-6 space-y-4">
             <div className="space-y-1">
-              <h2 className="font-display font-bold text-base text-slate-900">
+              <h2 className="font-display font-bold text-base text-[#EAECEF]">
                 Save Your Backup Recovery Codes
               </h2>
-              <p className="text-xs text-slate-600 leading-relaxed">
+              <p className="text-xs text-[#848E9C] leading-relaxed">
                 Two-Factor Authentication is active. Store these 6 one-time recovery codes in a
                 safe place — each code can unlock the Admin Console once if your authenticator app
                 is unavailable.
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 p-3.5 rounded-lg bg-slate-50 border border-slate-200 font-mono text-xs tabular-nums text-slate-900">
+            <div className="grid grid-cols-2 gap-2 p-3.5 rounded-lg recessed-well font-mono text-xs tabular-nums text-[#EAECEF]">
               {recoveryCodesToSave.map((code) => (
                 <div
                   key={code}
-                  className="px-2.5 py-1.5 rounded bg-white border border-slate-200/80 text-center"
+                  className="px-2.5 py-1.5 rounded bg-[#14181F] border border-[#2B3139] text-center"
                 >
                   {code}
                 </div>
@@ -568,11 +575,11 @@ export function SecretAdminPanel({
                     window.setTimeout(() => setCopiedRecovery(false), 2000);
                   })
                 }
-                className="tactile-key px-4 py-2 rounded-lg text-xs font-medium text-slate-800 flex items-center gap-1.5 cursor-pointer"
+                className="tactile-key px-4 py-2 rounded-lg text-xs font-medium text-[#EAECEF] hover:text-[#FCD535] flex items-center gap-1.5 cursor-pointer"
               >
                 {copiedRecovery ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <Check className="w-3.5 h-3.5 text-[#0ECB81]" />
                     <span>Copied Codes</span>
                   </>
                 ) : (
@@ -591,7 +598,7 @@ export function SecretAdminPanel({
                     void loadOverview(token, adminToken);
                   }
                 }}
-                className="flex-1 py-2 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                className="tactile-cta flex-1 py-2 px-4 rounded-lg text-xs font-bold cursor-pointer"
               >
                 Continue to Admin Console
               </button>
@@ -599,28 +606,30 @@ export function SecretAdminPanel({
           </section>
         ) : !twoFactorEnabled ? (
           /* One-Time 2FA Enrollment */
-          <section className="max-w-2xl mx-auto slab-surface rounded-xl overflow-hidden divide-y divide-slate-200/80">
-            <div className="px-5 py-4 bg-slate-50/70 space-y-1">
-              <h2 className="font-display font-bold text-base text-slate-900">
+          <section className="max-w-2xl mx-auto slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]">
+            <div className="px-5 py-4 bg-[#181D25] space-y-1">
+              <h2 className="font-display font-bold text-base text-[#EAECEF]">
                 One-Time 2FA Setup
               </h2>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-[#848E9C]">
                 Set up your authenticator app once using the QR code or secret key below. After
                 this setup, the Admin Console will only ask for a 6-digit code to unlock.
               </p>
             </div>
 
             <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-              <div className="flex flex-col items-center justify-center p-4 rounded-xl bg-white border border-slate-200 space-y-3">
+              <div className="flex flex-col items-center justify-center p-4 rounded-xl recessed-well space-y-3">
                 {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt="BLACKMONEY Admin 2FA QR Code"
-                    className="w-44 h-44 rounded-lg"
-                  />
+                  <div className="p-2 rounded-lg bg-white">
+                    <img
+                      src={qrDataUrl}
+                      alt="BLACKMONEY Admin 2FA QR Code"
+                      className="w-40 h-40 rounded"
+                    />
+                  </div>
                 ) : (
-                  <div className="w-44 h-44 flex flex-col items-center justify-center gap-2 bg-slate-100 rounded-lg p-3 text-center">
-                    <span className="text-xs text-slate-500">
+                  <div className="w-44 h-44 flex flex-col items-center justify-center gap-2 bg-[#14181F] border border-[#2B3139] rounded-lg p-3 text-center">
+                    <span className="text-xs text-[#848E9C]">
                       {!setupData
                         ? 'Setup key unavailable'
                         : qrError
@@ -631,7 +640,7 @@ export function SecretAdminPanel({
                       <button
                         type="button"
                         onClick={() => void initializePanel()}
-                        className="tactile-key px-3 py-1.5 rounded-md text-[11px] font-medium text-slate-800 cursor-pointer"
+                        className="tactile-key px-3 py-1.5 rounded-md text-[11px] font-medium text-[#EAECEF] cursor-pointer"
                       >
                         Retry 2FA Setup
                       </button>
@@ -640,8 +649,8 @@ export function SecretAdminPanel({
                 )}
                 {setupData && (
                   <div className="w-full space-y-1.5 text-center">
-                    <div className="text-[11px] text-slate-500">Secret Setup Key</div>
-                    <div className="px-2.5 py-1.5 rounded bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-800 break-all select-all">
+                    <div className="text-[11px] text-[#848E9C]">Secret Setup Key</div>
+                    <div className="px-2.5 py-1.5 rounded bg-[#14181F] border border-[#2B3139] font-mono text-[11px] text-[#EAECEF] break-all select-all">
                       {formatSecretBlocks(setupData.secretBase32)}
                     </div>
                     <button
@@ -652,11 +661,11 @@ export function SecretAdminPanel({
                           window.setTimeout(() => setCopiedSecret(false), 2000);
                         })
                       }
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F0B90B] hover:text-[#FCD535] cursor-pointer"
                     >
                       {copiedSecret ? (
                         <>
-                          <Check className="w-3 h-3 text-emerald-600" />
+                          <Check className="w-3 h-3 text-[#0ECB81]" />
                           <span>Copied Key</span>
                         </>
                       ) : (
@@ -672,10 +681,10 @@ export function SecretAdminPanel({
 
               <form onSubmit={handleConfirm2FASetup} className="space-y-4">
                 <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-900">
+                  <div className="text-xs font-semibold text-[#EAECEF]">
                     Confirm Authenticator Code
                   </div>
-                  <p className="text-xs text-slate-500 leading-relaxed">
+                  <p className="text-xs text-[#848E9C] leading-relaxed">
                     Scan the QR code or enter the secret key in Google Authenticator or Authy, then
                     submit the 6-digit code shown.
                   </p>
@@ -684,7 +693,7 @@ export function SecretAdminPanel({
                 <div className="space-y-1">
                   <label
                     htmlFor="bm-admin-setup-code"
-                    className="block text-xs font-medium text-slate-700"
+                    className="block text-xs font-medium text-[#B7BDC6]"
                   >
                     6-Digit Verification Code
                   </label>
@@ -705,7 +714,7 @@ export function SecretAdminPanel({
                 <button
                   type="submit"
                   disabled={isSubmitting || !setupData}
-                  className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  className="tactile-cta w-full py-2.5 px-4 rounded-lg disabled:opacity-60 text-xs font-bold cursor-pointer"
                 >
                   {isSubmitting ? 'Verifying...' : 'Verify & Complete 2FA Setup'}
                 </button>
@@ -714,15 +723,15 @@ export function SecretAdminPanel({
           </section>
         ) : !adminToken ? (
           /* 2FA Challenge Gate */
-          <section className="max-w-md mx-auto slab-surface rounded-xl overflow-hidden divide-y divide-slate-200/80">
-            <div className="px-5 py-4 bg-slate-50/70 space-y-1">
+          <section className="max-w-md mx-auto slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]">
+            <div className="px-5 py-4 bg-[#181D25] space-y-1">
               <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-sky-600 shrink-0" />
-                <h2 className="font-display font-bold text-base text-slate-900">
+                <Lock className="w-4 h-4 text-[#F0B90B] shrink-0" />
+                <h2 className="font-display font-bold text-base text-[#EAECEF]">
                   Admin 2FA Verification
                 </h2>
               </div>
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-[#848E9C]">
                 Enter your 6-digit authenticator code to open the Admin Console.
               </p>
             </div>
@@ -731,7 +740,7 @@ export function SecretAdminPanel({
               <div className="space-y-1">
                 <label
                   htmlFor="bm-admin-verify-code"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-[#B7BDC6]"
                 >
                   {useRecoveryMode ? 'One-Time Recovery Code' : '6-Digit Authenticator Code'}
                 </label>
@@ -760,7 +769,7 @@ export function SecretAdminPanel({
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer"
+                className="tactile-cta w-full py-2.5 px-4 rounded-lg disabled:opacity-60 text-xs font-bold cursor-pointer"
               >
                 {isSubmitting ? 'Unlocking...' : 'Unlock Admin Console'}
               </button>
@@ -773,7 +782,7 @@ export function SecretAdminPanel({
                     setVerifyCode('');
                     setErrorMsg(null);
                   }}
-                  className="text-xs font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
+                  className="text-xs font-medium text-[#F0B90B] hover:text-[#FCD535] cursor-pointer"
                 >
                   {useRecoveryMode
                     ? 'Use 6-digit authenticator code instead'
@@ -827,8 +836,8 @@ export function SecretAdminPanel({
                       onClick={() => setActivePage(id)}
                       className={`px-3 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition-all cursor-pointer whitespace-nowrap ${
                         active
-                          ? 'bg-slate-900 text-white font-semibold'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                          ? 'tactile-key text-[#F0B90B] font-semibold border border-[#F0B90B]/35'
+                          : 'text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#1E2329]'
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -838,7 +847,7 @@ export function SecretAdminPanel({
                       {count !== null && (
                         <span
                           className={`font-mono tabular-nums text-[11px] ${
-                            active ? 'text-slate-300' : 'text-slate-400'
+                            active ? 'text-[#F0B90B]' : 'text-[#5E6673]'
                           }`}
                         >
                           {count}
@@ -849,11 +858,11 @@ export function SecretAdminPanel({
                 })}
               </nav>
 
-              <div className="hidden lg:block px-4 py-3 border-t border-slate-200/80 bg-slate-50/60 space-y-0.5 text-[11px]">
-                <div className="font-semibold text-slate-800">
+              <div className="hidden lg:block px-4 py-3 border-t border-[#2B3139] bg-[#181D25] space-y-0.5 text-[11px]">
+                <div className="font-semibold text-[#EAECEF]">
                   {overview?.stats.adminUsername ?? 'Bilawal'} · Primary Admin
                 </div>
-                <div className="font-mono tabular-nums text-slate-500">
+                <div className="font-mono tabular-nums text-[#848E9C]">
                   {overview?.stats.adminPhone ?? '+923166695606'}
                 </div>
               </div>
@@ -865,27 +874,27 @@ export function SecretAdminPanel({
                 <div className="space-y-4">
                   {/* 4-Column Summary Strip */}
                   <section className="slab-surface rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4">
-                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 border-r border-slate-200/80">
-                      <div className="text-xs text-slate-500">Total Users</div>
-                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-slate-900">
+                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 border-r border-[#2B3139]">
+                      <div className="text-xs text-[#848E9C]">Total Users</div>
+                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#EAECEF]">
                         {overview ? overview.stats.totalUsers : '—'}
                       </div>
                     </div>
-                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 lg:border-r border-slate-200/80">
-                      <div className="text-xs text-slate-500">Advance Active</div>
-                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-emerald-700">
+                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 lg:border-r border-[#2B3139]">
+                      <div className="text-xs text-[#848E9C]">Advance Active</div>
+                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#0ECB81]">
                         {overview ? overview.stats.premiumUsers : '—'}
                       </div>
                     </div>
-                    <div className="px-5 py-4 space-y-0.5 border-r border-slate-200/80">
-                      <div className="text-xs text-slate-500">Unused Codes</div>
-                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-sky-700">
+                    <div className="px-5 py-4 space-y-0.5 border-r border-[#2B3139]">
+                      <div className="text-xs text-[#848E9C]">Unused Codes</div>
+                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#F0B90B]">
                         {overview ? overview.stats.unusedCodes : '—'}
                       </div>
                     </div>
                     <div className="px-5 py-4 space-y-0.5">
-                      <div className="text-xs text-slate-500">Redeemed Codes</div>
-                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-slate-900">
+                      <div className="text-xs text-[#848E9C]">Redeemed Codes</div>
+                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#EAECEF]">
                         {overview ? overview.stats.redeemedCodes : '—'}
                       </div>
                     </div>
@@ -896,17 +905,17 @@ export function SecretAdminPanel({
                     <section className="slab-surface rounded-xl p-5 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <h2 className="font-display font-semibold text-sm text-slate-900">
+                          <h2 className="font-display font-semibold text-sm text-[#EAECEF]">
                             Quick Generate Member Code
                           </h2>
-                          <p className="text-xs text-slate-500">
+                          <p className="text-xs text-[#848E9C]">
                             Issue a single-use code to upgrade one new member to Advance Mode.
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => setActivePage('CODES')}
-                          className="text-xs font-medium text-sky-700 hover:text-sky-900 whitespace-nowrap cursor-pointer"
+                          className="text-xs font-medium text-[#F0B90B] hover:text-[#FCD535] whitespace-nowrap cursor-pointer"
                         >
                           All Codes
                         </button>
@@ -925,7 +934,7 @@ export function SecretAdminPanel({
                           type="button"
                           disabled={generatingCodes}
                           onClick={() => void handleGenerateCodes(1)}
-                          className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          className="tactile-cta px-4 py-2 rounded-lg disabled:opacity-60 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>{generatingCodes ? 'Generating...' : 'Generate Code'}</span>
@@ -933,10 +942,10 @@ export function SecretAdminPanel({
                       </div>
 
                       {freshCodes.length > 0 && (
-                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                        <div className="p-3 rounded-lg recessed-well flex items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-[11px] text-slate-500">Latest Generated Code</div>
-                            <div className="font-mono text-sm font-bold text-slate-900 tracking-wider">
+                            <div className="text-[11px] text-[#848E9C]">Latest Generated Code</div>
+                            <div className="font-mono text-sm font-bold text-[#0ECB81] tracking-wider">
                               {freshCodes[0].plaintextCode}
                             </div>
                           </div>
@@ -948,11 +957,11 @@ export function SecretAdminPanel({
                                 window.setTimeout(() => setCopiedCodeId(null), 2000);
                               })
                             }
-                            className="tactile-key px-3 py-1.5 rounded-md text-xs font-medium text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                            className="tactile-key px-3 py-1.5 rounded-md text-xs font-medium text-[#EAECEF] hover:text-[#FCD535] inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             {copiedCodeId === freshCodes[0].id ? (
                               <>
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <Check className="w-3.5 h-3.5 text-[#0ECB81]" />
                                 <span>Copied</span>
                               </>
                             ) : (
@@ -967,30 +976,30 @@ export function SecretAdminPanel({
                     </section>
 
                     {/* Recent Registered Members */}
-                    <section className="slab-surface rounded-xl overflow-hidden divide-y divide-slate-200/80">
-                      <div className="px-5 py-3.5 flex items-center justify-between gap-2">
-                        <h2 className="font-display font-semibold text-sm text-slate-900">
+                    <section className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]">
+                      <div className="px-5 py-3.5 bg-[#181D25] flex items-center justify-between gap-2">
+                        <h2 className="font-display font-semibold text-sm text-[#EAECEF]">
                           Recent Users
                         </h2>
                         <button
                           type="button"
                           onClick={() => setActivePage('USERS')}
-                          className="text-xs font-medium text-sky-700 hover:text-sky-900 cursor-pointer"
+                          className="text-xs font-medium text-[#F0B90B] hover:text-[#FCD535] cursor-pointer"
                         >
                           Manage Users
                         </button>
                       </div>
-                      <div className="divide-y divide-slate-200/70">
+                      <div className="divide-y divide-[#2B3139]/80">
                         {(overview?.users ?? []).slice(0, 5).map((u) => (
                           <div
                             key={u.id}
-                            className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                            className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-[#181D25]/60 transition-colors"
                           >
                             <div className="min-w-0">
-                              <div className="font-semibold text-slate-900 truncate">
+                              <div className="font-semibold text-[#EAECEF] truncate">
                                 {u.username}
                               </div>
-                              <div className="font-mono tabular-nums text-[11px] text-slate-500">
+                              <div className="font-mono tabular-nums text-[11px] text-[#848E9C]">
                                 {u.phone}
                               </div>
                             </div>
@@ -998,8 +1007,8 @@ export function SecretAdminPanel({
                               <div
                                 className={
                                   u.premiumActive
-                                    ? 'font-medium text-emerald-700'
-                                    : 'font-medium text-amber-700'
+                                    ? 'font-medium text-[#0ECB81]'
+                                    : 'font-medium text-[#F0B90B]'
                                 }
                               >
                                 {u.isAdmin
@@ -1008,14 +1017,14 @@ export function SecretAdminPanel({
                                   ? 'Advance Active'
                                   : 'Public Only'}
                               </div>
-                              <div className="font-mono tabular-nums text-[10px] text-slate-400">
+                              <div className="font-mono tabular-nums text-[10px] text-[#5E6673]">
                                 {formatTimestampUTC(u.createdAt)}
                               </div>
                             </div>
                           </div>
                         ))}
                         {(!overview || overview.users.length === 0) && (
-                          <div className="px-5 py-6 text-center text-xs text-slate-500">
+                          <div className="px-5 py-6 text-center text-xs text-[#848E9C]">
                             No registered users yet.
                           </div>
                         )}
@@ -1031,10 +1040,10 @@ export function SecretAdminPanel({
                   <section className="slab-surface rounded-xl p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h2 className="font-display font-semibold text-sm text-slate-900">
+                        <h2 className="font-display font-semibold text-sm text-[#EAECEF]">
                           Generate Single-Use Advance Access Codes
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-[#848E9C]">
                           Each generated code activates one member account and expires immediately
                           after redemption.
                         </p>
@@ -1043,10 +1052,10 @@ export function SecretAdminPanel({
                         type="button"
                         onClick={() => token && adminToken && void loadOverview(token, adminToken)}
                         disabled={loadingOverview}
-                        className="tactile-key px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer"
+                        className="tactile-key px-3 py-1.5 rounded-lg text-xs font-medium text-[#EAECEF] hover:text-[#FCD535] flex items-center gap-1.5 cursor-pointer"
                       >
                         <RefreshCw
-                          className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
+                          className={`w-3.5 h-3.5 text-[#F0B90B] ${loadingOverview ? 'animate-spin' : ''}`}
                         />
                         <span>Refresh</span>
                       </button>
@@ -1070,8 +1079,8 @@ export function SecretAdminPanel({
                             onClick={() => setCodeCount(qty)}
                             className={`px-3 py-1 text-xs font-mono tabular-nums font-medium rounded-md cursor-pointer ${
                               codeCount === qty
-                                ? 'tactile-key text-slate-900 font-semibold'
-                                : 'text-slate-500 hover:text-slate-900'
+                                ? 'tactile-key text-[#F0B90B] font-semibold'
+                                : 'text-[#848E9C] hover:text-[#EAECEF]'
                             }`}
                           >
                             {qty}x
@@ -1083,7 +1092,7 @@ export function SecretAdminPanel({
                         type="button"
                         disabled={generatingCodes}
                         onClick={() => void handleGenerateCodes()}
-                        className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        className="tactile-cta px-4 py-2 rounded-lg disabled:opacity-60 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>
@@ -1097,7 +1106,7 @@ export function SecretAdminPanel({
                     </div>
 
                     {overview?.accessCodeConfig.envOverrideActive && (
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-[11px] text-[#848E9C]">
                         Note: Environment secret ADVANCE_ACCESS_CODE is also active alongside
                         single-use codes.
                       </div>
@@ -1105,13 +1114,13 @@ export function SecretAdminPanel({
 
                     {/* Freshly Generated Codes Ready to Copy */}
                     {freshCodes.length > 0 && (
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+                      <div className="rounded-xl border border-[#0ECB81]/35 bg-[#0ECB81]/10 p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <div className="text-xs font-semibold text-slate-900">
+                            <div className="text-xs font-semibold text-[#EAECEF]">
                               Ready to Share ({freshCodes.length})
                             </div>
-                            <div className="text-[11px] text-slate-500">
+                            <div className="text-[11px] text-[#B7BDC6]">
                               Copy and send these plaintext codes now — only masked prefixes are
                               retained in the log below.
                             </div>
@@ -1128,11 +1137,11 @@ export function SecretAdminPanel({
                                   }
                                 )
                               }
-                              className="tactile-key px-3 py-1.5 rounded-lg text-xs font-medium text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                              className="tactile-key px-3 py-1.5 rounded-lg text-xs font-medium text-[#EAECEF] hover:text-[#FCD535] inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               {copiedAllFresh ? (
                                 <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  <Check className="w-3.5 h-3.5 text-[#0ECB81]" />
                                   <span>Copied All</span>
                                 </>
                               ) : (
@@ -1145,7 +1154,7 @@ export function SecretAdminPanel({
                             <button
                               type="button"
                               onClick={() => setFreshCodes([])}
-                              className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                              className="text-xs text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
                             >
                               Clear
                             </button>
@@ -1156,14 +1165,14 @@ export function SecretAdminPanel({
                           {freshCodes.map((item) => (
                             <div
                               key={item.id}
-                              className="px-3 py-2 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-2"
+                              className="px-3 py-2 rounded-lg bg-[#14181F] border border-[#2B3139] flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0">
-                                <div className="font-mono text-xs font-bold text-slate-900 tracking-wider">
+                                <div className="font-mono text-xs font-bold text-[#0ECB81] tracking-wider">
                                   {item.plaintextCode}
                                 </div>
                                 {item.note && (
-                                  <div className="text-[11px] text-slate-500 truncate">
+                                  <div className="text-[11px] text-[#848E9C] truncate">
                                     {item.note}
                                   </div>
                                 )}
@@ -1177,10 +1186,10 @@ export function SecretAdminPanel({
                                   })
                                 }
                                 aria-label={`Copy ${item.plaintextCode}`}
-                                className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer shrink-0"
+                                className="p-1.5 rounded text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] cursor-pointer shrink-0"
                               >
                                 {copiedCodeId === item.id ? (
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  <Check className="w-3.5 h-3.5 text-[#0ECB81]" />
                                 ) : (
                                   <Copy className="w-3.5 h-3.5" />
                                 )}
@@ -1193,9 +1202,9 @@ export function SecretAdminPanel({
                   </section>
 
                   {/* Access Codes Audit Table */}
-                  <section className="slab-surface rounded-xl overflow-hidden divide-y divide-slate-200/80">
-                    <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                      <h3 className="font-display font-semibold text-sm text-slate-900">
+                  <section className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]">
+                    <div className="px-5 py-3.5 bg-[#181D25] flex flex-wrap items-center justify-between gap-3">
+                      <h3 className="font-display font-semibold text-sm text-[#EAECEF]">
                         Issued Access Codes
                       </h3>
                       <div className="flex items-center recessed-well p-1 rounded-lg">
@@ -1213,8 +1222,8 @@ export function SecretAdminPanel({
                             onClick={() => setCodeFilter(key)}
                             className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-all ${
                               codeFilter === key
-                                ? 'tactile-key text-slate-900 font-semibold'
-                                : 'text-slate-500 hover:text-slate-900'
+                                ? 'tactile-key text-[#F0B90B] font-semibold'
+                                : 'text-[#848E9C] hover:text-[#EAECEF]'
                             }`}
                           >
                             {label}
@@ -1226,7 +1235,7 @@ export function SecretAdminPanel({
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead className="table-head-surface">
-                          <tr className="text-[11px] text-slate-500">
+                          <tr className="text-[11px] text-[#848E9C]">
                             <th className="py-2.5 px-4 font-semibold tracking-tight">Code</th>
                             <th className="py-2.5 px-4 font-semibold tracking-tight">Label</th>
                             <th className="py-2.5 px-4 font-semibold tracking-tight">Status</th>
@@ -1235,37 +1244,37 @@ export function SecretAdminPanel({
                             <th className="py-2.5 px-4 font-semibold tracking-tight text-right">Action</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-200/70">
+                        <tbody className="divide-y divide-[#2B3139]/80">
                           {filteredCodes.length === 0 ? (
                             <tr>
-                              <td colSpan={6} className="py-8 text-center text-slate-500">
+                              <td colSpan={6} className="py-8 text-center text-[#848E9C]">
                                 No Access Codes in this filter yet. Generate one above to get
                                 started.
                               </td>
                             </tr>
                           ) : (
                             filteredCodes.map((code) => (
-                              <tr key={code.id} className="hover:bg-slate-50/70 transition-colors">
-                                <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                              <tr key={code.id} className="hover:bg-[#181D25]/70 transition-colors">
+                                <td className="py-2.5 px-4 font-mono font-semibold text-[#EAECEF] whitespace-nowrap">
                                   {code.maskedCode}
                                 </td>
-                                <td className="py-2.5 px-4 text-slate-600 max-w-[180px] truncate">
+                                <td className="py-2.5 px-4 text-[#B7BDC6] max-w-[180px] truncate">
                                   {code.note || '—'}
                                 </td>
                                 <td className="py-2.5 px-4 whitespace-nowrap font-medium">
                                   {code.status === 'UNUSED' ? (
-                                    <span className="text-sky-700">Unused</span>
+                                    <span className="text-[#F0B90B]">Unused</span>
                                   ) : code.status === 'REDEEMED' ? (
-                                    <span className="text-emerald-700">Redeemed</span>
+                                    <span className="text-[#0ECB81]">Redeemed</span>
                                   ) : (
-                                    <span className="text-rose-700">Revoked</span>
+                                    <span className="text-[#F6465D]">Revoked</span>
                                   )}
                                 </td>
-                                <td className="py-2.5 px-4 whitespace-nowrap text-slate-600">
+                                <td className="py-2.5 px-4 whitespace-nowrap text-[#B7BDC6]">
                                   {code.redeemedByUsername ? (
                                     <span>
                                       {code.redeemedByUsername} ·{' '}
-                                      <span className="font-mono text-slate-500">
+                                      <span className="font-mono text-[#848E9C]">
                                         {code.redeemedByPhone}
                                       </span>
                                     </span>
@@ -1273,7 +1282,7 @@ export function SecretAdminPanel({
                                     '—'
                                   )}
                                 </td>
-                                <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                                <td className="py-2.5 px-4 font-mono tabular-nums text-[#848E9C] whitespace-nowrap">
                                   {formatTimestampUTC(code.createdAt)}
                                 </td>
                                 <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -1282,13 +1291,13 @@ export function SecretAdminPanel({
                                       type="button"
                                       disabled={revokingCodeId === code.id}
                                       onClick={() => void handleRevokeCode(code.id)}
-                                      className="tactile-key px-2.5 py-1 rounded-md text-[11px] font-medium text-rose-700 hover:text-rose-900 inline-flex items-center gap-1 cursor-pointer"
+                                      className="tactile-key px-2.5 py-1 rounded-md text-[11px] font-medium text-[#FF8A9B] hover:text-[#F6465D] inline-flex items-center gap-1 cursor-pointer"
                                     >
                                       <Ban className="w-3 h-3" />
                                       <span>Revoke</span>
                                     </button>
                                   ) : (
-                                    <span className="text-[11px] text-slate-400">Closed</span>
+                                    <span className="text-[11px] text-[#5E6673]">Closed</span>
                                   )}
                                 </td>
                               </tr>
@@ -1302,20 +1311,20 @@ export function SecretAdminPanel({
               )}
 
               {activePage === 'USERS' && (
-                <section className="slab-surface rounded-xl overflow-hidden divide-y divide-slate-200/80">
-                  <div className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <section className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]">
+                  <div className="px-4 sm:px-5 py-3.5 bg-[#181D25] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <h2 className="font-display font-semibold text-sm text-slate-900">
+                      <h2 className="font-display font-semibold text-sm text-[#EAECEF]">
                         Registered Users
                       </h2>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-[#848E9C]">
                         Visible exclusively to Bilawal (+923166695606).
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Search className="w-3.5 h-3.5 text-[#848E9C] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
                           value={userSearch}
@@ -1339,8 +1348,8 @@ export function SecretAdminPanel({
                             onClick={() => setUserFilter(key)}
                             className={`px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-all ${
                               userFilter === key
-                                ? 'tactile-key text-slate-900 font-semibold'
-                                : 'text-slate-500 hover:text-slate-900'
+                                ? 'tactile-key text-[#F0B90B] font-semibold'
+                                : 'text-[#848E9C] hover:text-[#EAECEF]'
                             }`}
                           >
                             {label}
@@ -1353,10 +1362,10 @@ export function SecretAdminPanel({
                         onClick={() => token && adminToken && void loadOverview(token, adminToken)}
                         disabled={loadingOverview}
                         aria-label="Refresh users"
-                        className="tactile-key p-1.5 rounded-lg text-slate-600 hover:text-slate-900 cursor-pointer"
+                        className="tactile-key p-1.5 rounded-lg text-[#EAECEF] hover:text-[#FCD535] cursor-pointer"
                       >
                         <RefreshCw
-                          className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
+                          className={`w-3.5 h-3.5 text-[#F0B90B] ${loadingOverview ? 'animate-spin' : ''}`}
                         />
                       </button>
                     </div>
@@ -1365,7 +1374,7 @@ export function SecretAdminPanel({
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead className="table-head-surface">
-                        <tr className="text-[11px] text-slate-500">
+                        <tr className="text-[11px] text-[#848E9C]">
                           <th className="py-2.5 px-4 font-semibold tracking-tight">Username</th>
                           <th className="py-2.5 px-4 font-semibold tracking-tight">Phone Number</th>
                           <th className="py-2.5 px-4 font-semibold tracking-tight">Role</th>
@@ -1374,16 +1383,16 @@ export function SecretAdminPanel({
                           <th className="py-2.5 px-4 font-semibold tracking-tight text-right">Actions</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200/70">
+                      <tbody className="divide-y divide-[#2B3139]/80">
                         {loadingOverview && !overview ? (
                           <tr>
-                            <td colSpan={6} className="py-6 text-center text-slate-500 font-mono">
+                            <td colSpan={6} className="py-6 text-center text-[#848E9C] font-mono">
                               Loading accounts...
                             </td>
                           </tr>
                         ) : filteredUsers.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="py-6 text-center text-slate-500">
+                            <td colSpan={6} className="py-6 text-center text-[#848E9C]">
                               No matching user accounts found.
                             </td>
                           </tr>
@@ -1391,36 +1400,36 @@ export function SecretAdminPanel({
                           filteredUsers.map((account) => (
                             <tr
                               key={account.id}
-                              className="hover:bg-slate-50/70 transition-colors"
+                              className="hover:bg-[#181D25]/70 transition-colors"
                             >
-                              <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                              <td className="py-2.5 px-4 font-semibold text-[#EAECEF] whitespace-nowrap">
                                 {account.username}
                               </td>
-                              <td className="py-2.5 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                              <td className="py-2.5 px-4 font-mono tabular-nums text-[#B7BDC6] whitespace-nowrap">
                                 {account.phone}
                               </td>
                               <td className="py-2.5 px-4 whitespace-nowrap">
                                 {account.isAdmin ? (
-                                  <span className="font-semibold text-sky-700">Primary Admin</span>
+                                  <span className="font-semibold text-[#F0B90B]">Primary Admin</span>
                                 ) : (
-                                  <span className="text-slate-600">Member</span>
+                                  <span className="text-[#848E9C]">Member</span>
                                 )}
                               </td>
                               <td className="py-2.5 px-4 whitespace-nowrap">
                                 {account.premiumActive ? (
-                                  <span className="font-medium text-emerald-700">
+                                  <span className="font-medium text-[#0ECB81]">
                                     Advance Active
                                   </span>
                                 ) : (
-                                  <span className="font-medium text-amber-700">Public Only</span>
+                                  <span className="font-medium text-[#F0B90B]">Public Only</span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                              <td className="py-2.5 px-4 font-mono tabular-nums text-[#848E9C] whitespace-nowrap">
                                 {formatTimestampUTC(account.createdAt)}
                               </td>
                               <td className="py-2.5 px-4 text-right whitespace-nowrap">
                                 {account.isAdmin ? (
-                                  <span className="text-[11px] text-slate-400">Protected</span>
+                                  <span className="text-[11px] text-[#5E6673]">Protected</span>
                                 ) : (
                                   <div className="inline-flex items-center gap-2">
                                     <button
@@ -1429,8 +1438,8 @@ export function SecretAdminPanel({
                                       onClick={() => void handleToggleUserPremium(account)}
                                       className={`tactile-key px-2.5 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ${
                                         account.premiumActive
-                                          ? 'text-amber-700 hover:text-amber-900'
-                                          : 'text-emerald-700 hover:text-emerald-900'
+                                          ? 'text-[#F0B90B] hover:text-[#FCD535]'
+                                          : 'text-[#0ECB81] hover:text-[#34D399]'
                                       }`}
                                     >
                                       {account.premiumActive ? (
@@ -1452,14 +1461,14 @@ export function SecretAdminPanel({
                                           type="button"
                                           disabled={busyUserId === account.id}
                                           onClick={() => void handleDeleteUser(account.id)}
-                                          className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                                          className="px-2 py-1 rounded bg-[#F6465D] hover:brightness-110 text-white text-[11px] font-semibold cursor-pointer"
                                         >
                                           Confirm
                                         </button>
                                         <button
                                           type="button"
                                           onClick={() => setConfirmDeleteId(null)}
-                                          className="px-2 py-1 rounded text-slate-500 hover:text-slate-900 text-[11px] cursor-pointer"
+                                          className="px-2 py-1 rounded text-[#848E9C] hover:text-[#EAECEF] text-[11px] cursor-pointer"
                                         >
                                           Cancel
                                         </button>
@@ -1470,7 +1479,7 @@ export function SecretAdminPanel({
                                         onClick={() => setConfirmDeleteId(account.id)}
                                         aria-label={`Remove ${account.username}`}
                                         title="Delete user account"
-                                        className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                        className="p-1.5 rounded text-[#848E9C] hover:text-[#FF8A9B] hover:bg-[#F6465D]/15 cursor-pointer"
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
@@ -1489,25 +1498,25 @@ export function SecretAdminPanel({
 
               {activePage === 'SECURITY' && (
                 <div className="space-y-4">
-                  <section className="slab-surface rounded-xl grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
+                  <section className="slab-surface rounded-xl grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#2B3139]">
                     <div className="px-5 py-4 space-y-0.5">
-                      <div className="text-xs text-slate-500">Hardcoded Admin</div>
-                      <div className="text-sm font-semibold text-slate-900">
+                      <div className="text-xs text-[#848E9C]">Hardcoded Admin</div>
+                      <div className="text-sm font-semibold text-[#EAECEF]">
                         {overview?.stats.adminUsername ?? 'Bilawal'} ·{' '}
-                        <span className="font-mono font-normal text-slate-600">
+                        <span className="font-mono font-normal text-[#B7BDC6]">
                           {overview?.stats.adminPhone ?? '+923166695606'}
                         </span>
                       </div>
                     </div>
                     <div className="px-5 py-4 space-y-0.5">
-                      <div className="text-xs text-slate-500">2FA Protection</div>
-                      <div className="text-sm font-semibold text-emerald-700">
+                      <div className="text-xs text-[#848E9C]">2FA Protection</div>
+                      <div className="text-sm font-semibold text-[#0ECB81]">
                         Enabled (One-Time Setup Completed)
                       </div>
                     </div>
                     <div className="px-5 py-4 space-y-0.5">
-                      <div className="text-xs text-slate-500">Backup Recovery Codes</div>
-                      <div className="text-sm font-mono tabular-nums font-semibold text-slate-900">
+                      <div className="text-xs text-[#848E9C]">Backup Recovery Codes</div>
+                      <div className="text-sm font-mono tabular-nums font-semibold text-[#EAECEF]">
                         {overview ? `${overview.stats.remainingRecoveryCodes} remaining` : '—'}
                       </div>
                     </div>
@@ -1515,12 +1524,12 @@ export function SecretAdminPanel({
 
                   <section className="slab-surface rounded-xl p-5 space-y-3">
                     <div className="flex items-center gap-2">
-                      <ShieldAlert className="w-4 h-4 text-sky-600" />
-                      <h2 className="font-display font-semibold text-sm text-slate-900">
+                      <ShieldAlert className="w-4 h-4 text-[#F0B90B]" />
+                      <h2 className="font-display font-semibold text-sm text-[#EAECEF]">
                         2FA Recovery &amp; Re-Enrollment
                       </h2>
                     </div>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-[#848E9C]">
                       Enter your current 6-digit authenticator code to regenerate backup recovery
                       codes or re-enroll a new authenticator device.
                     </p>
@@ -1541,7 +1550,7 @@ export function SecretAdminPanel({
                         type="button"
                         disabled={securityBusy}
                         onClick={() => void handleRegenerateRecovery()}
-                        className="tactile-key px-3.5 py-2 rounded-lg text-xs font-medium text-slate-800 hover:text-slate-950 cursor-pointer whitespace-nowrap"
+                        className="tactile-key px-3.5 py-2 rounded-lg text-xs font-medium text-[#EAECEF] hover:text-[#FCD535] cursor-pointer whitespace-nowrap"
                       >
                         Regenerate Recovery Codes
                       </button>
@@ -1551,14 +1560,14 @@ export function SecretAdminPanel({
                             type="button"
                             disabled={securityBusy}
                             onClick={() => void handleReset2FA()}
-                            className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                            className="px-3.5 py-2 rounded-lg bg-[#F6465D] hover:brightness-110 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                           >
                             Confirm Reset 2FA
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmReset2FA(false)}
-                            className="px-2.5 py-2 text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+                            className="px-2.5 py-2 text-xs text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -1567,7 +1576,7 @@ export function SecretAdminPanel({
                         <button
                           type="button"
                           onClick={() => setConfirmReset2FA(true)}
-                          className="px-3.5 py-2 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-medium cursor-pointer whitespace-nowrap"
+                          className="px-3.5 py-2 rounded-lg border border-[#F6465D]/40 text-[#FF8A9B] hover:bg-[#F6465D]/15 text-xs font-medium cursor-pointer whitespace-nowrap"
                         >
                           Re-enroll Authenticator
                         </button>

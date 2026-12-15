@@ -210,6 +210,7 @@ export default function App() {
       .then((res) => {
         if (!active) return;
         if (res.user) {
+          if (res.token) setAuthToken(res.token);
           setAuthUser(res.user);
           if (res.user.premiumActive) {
             setViewMode('ADVANCE');
@@ -246,6 +247,7 @@ export default function App() {
   }, []);
 
   const handleSignOut = useCallback(() => {
+    void AuthService.logout().catch(() => undefined);
     setAuthToken(null);
     setAuthUser(null);
     setAdminToken(null);
@@ -1277,22 +1279,6 @@ export default function App() {
     setFavorites(MarketDataService.toggleFavorite(sym));
   };
 
-  const handleSwitchMode = (nextMode: AnalysisMode) => {
-    setMode(nextMode);
-    setWorkspaceView('CHART');
-    const allowed = getModeTimeframes(nextMode);
-    if (!allowed.includes(timeframe)) {
-      const nextTf = nextMode === 'LONG_TERM' ? '4h' : '15m';
-      if (nextTf !== timeframe) {
-        setCandlesScope(null);
-        setCandles([]);
-      }
-      setTimeframe(nextTf);
-    } else {
-      void handleAnalyze(selectedSymbol, nextMode, timeframe);
-    }
-  };
-
   const handleSelectTimeframe = (tf: Timeframe) => {
     const nextMode: AnalysisMode = LONG_TERM_TIMEFRAMES.includes(tf) ? 'LONG_TERM' : 'SHORT_TERM';
     if (tf !== timeframe) {
@@ -1395,32 +1381,6 @@ export default function App() {
 
         {/* Zone 2: View Mode, Book & Account Controls */}
         <div className="flex items-center gap-1 shrink-0">
-          {effectiveAdvanceMode && (
-            <div className="flex items-center recessed-well p-0.5 rounded-lg">
-              <button
-                type="button"
-                onClick={() => handleSwitchMode('LONG_TERM')}
-                className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  mode === 'LONG_TERM'
-                    ? 'tactile-key text-[#F0B90B] font-semibold'
-                    : 'text-[#848E9C] hover:text-[#EAECEF]'
-                }`}
-              >
-                Long-Term
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchMode('SHORT_TERM')}
-                className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  mode === 'SHORT_TERM'
-                    ? 'tactile-key text-[#F0B90B] font-semibold'
-                    : 'text-[#848E9C] hover:text-[#EAECEF]'
-                }`}
-              >
-                Short-Term
-              </button>
-            </div>
-          )}
 
           {authUser?.premiumActive ? (
             <div className="flex items-center gap-1">

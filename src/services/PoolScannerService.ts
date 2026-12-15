@@ -6,7 +6,9 @@ export const PoolScannerService = {
     const query = fresh ? '?fresh=1' : '';
     const res = await fetch(`/api/market/scanner/15m-pool${query}`, {
       method: 'GET',
+      credentials: 'include',
       headers: {
+        'X-Requested-With': 'XMLHttpRequest',
         Authorization: `Bearer ${token}`,
       },
     });

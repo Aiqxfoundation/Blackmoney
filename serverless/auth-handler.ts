@@ -14,6 +14,7 @@ interface AuthStoreRecord {
   users: unknown[];
   accessCodeHash: string | null;
   accessCodes: unknown[];
+  sessionSecret?: string | null;
   adminTwoFactor: {
     enabled: boolean;
     secretBase32: string | null;
@@ -89,6 +90,7 @@ export async function handleAuthRequest(
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blackmoney-auth-'));
   let responseBody: unknown;
   let responseStatus = 200;
+  let responseSetCookie: number | string | string[] | undefined;
   let responseCaptured = false;
   let captureResponse!: () => void;
   const responseReady = new Promise<void>((resolve) => {
@@ -121,6 +123,7 @@ export async function handleAuthRequest(
       });
 
       const app = express();
+      app.set('trust proxy', 1);
       app.use(express.json({ limit: '1mb' }));
       app.use((_req, response, next) => {
         response.json = ((body: unknown) => {
@@ -128,6 +131,7 @@ export async function handleAuthRequest(
             responseCaptured = true;
             responseBody = body;
             responseStatus = response.statusCode;
+            responseSetCookie = response.getHeader('set-cookie');
             captureResponse();
           }
           return response;
@@ -164,6 +168,12 @@ export async function handleAuthRequest(
         .where(eq(authStateTable.id, 'primary'));
     });
 
+    if (responseSetCookie !== undefined) {
+      res.setHeader(
+        'Set-Cookie',
+        Array.isArray(responseSetCookie) ? responseSetCookie : String(responseSetCookie)
+      );
+    }
     sendJson(res, responseStatus, responseBody);
   } catch (error) {
     console.error('[auth-api] Request failed:', error instanceof Error ? error.message : 'Unknown error');

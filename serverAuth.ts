@@ -58,6 +58,7 @@ interface AuthStoreData {
   accessCodeHash: string | null;
   accessCodes: StoredAccessCode[];
   adminTwoFactor: AdminTwoFactorState;
+  sessionSecret?: string | null;
 }
 
 interface SessionPayload {
@@ -72,14 +73,9 @@ interface AuthenticatedRequest extends Request {
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const ADMIN_2FA_TTL_MS = 2 * 60 * 60 * 1000;
-const SESSION_SECRET =
-  process.env.SESSION_SECRET?.trim() ||
-  (process.env.DATABASE_URL
-    ? crypto
-        .createHmac('sha256', process.env.DATABASE_URL)
-        .update('BLACKMONEY_SESSION_SECRET_V1')
-        .digest('hex')
-    : crypto.randomBytes(32).toString('hex'));
+const USER_SESSION_COOKIE = 'bm_session';
+const ADMIN_2FA_COOKIE = 'bm_admin_2fa';
+const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,24}$/;
 const SIX_DIGIT_REGEX = /^\d{6}$/;
@@ -167,14 +163,23 @@ function timingSafeTextEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-function signToken(uid: string, ttlMs: number, scope: 'USER' | 'ADMIN_2FA'): string {
+function signToken(
+  uid: string,
+  ttlMs: number,
+  scope: 'USER' | 'ADMIN_2FA',
+  secret: string
+): string {
   const payload: SessionPayload = { uid, exp: Date.now() + ttlMs, scope };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
-function verifyToken(token: string, expectedScope: 'USER' | 'ADMIN_2FA'): SessionPayload | null {
+function verifyToken(
+  token: string,
+  expectedScope: 'USER' | 'ADMIN_2FA',
+  secret: string
+): SessionPayload | null {
   const dotIdx = token.indexOf('.');
   if (dotIdx <= 0) return null;
   const encoded = token.slice(0, dotIdx);
@@ -182,7 +187,7 @@ function verifyToken(token: string, expectedScope: 'USER' | 'ADMIN_2FA'): Sessio
   if (!encoded || !sig) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
   const sigBuf = Buffer.from(sig, 'utf8');
@@ -200,6 +205,84 @@ function verifyToken(token: string, expectedScope: 'USER' | 'ADMIN_2FA'): Sessio
     return parsed;
   } catch {
     return null;
+  }
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  if (!cookieHeader) return {};
+  const cookies: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!name) continue;
+    try {
+      cookies[name] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[name] = rawVal;
+    }
+  }
+  return cookies;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const xfProto = req.headers['x-forwarded-proto'];
+  if (typeof xfProto === 'string') {
+    return xfProto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return false;
+}
+
+function appendSetCookie(res: Response, cookieLine: string): void {
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookieLine);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookieLine]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookieLine]);
+  }
+}
+
+function writeAuthCookie(
+  req: Request,
+  res: Response,
+  name: string,
+  value: string,
+  maxAgeSec: number
+): void {
+  const secure = isHttpsRequest(req);
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    'Path=/',
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
+    'HttpOnly',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) {
+    parts.push('Secure', 'Partitioned');
+  }
+  appendSetCookie(res, parts.join('; '));
+}
+
+function clearAuthCookie(req: Request, res: Response, name: string): void {
+  writeAuthCookie(req, res, name, '', 0);
+}
+
+function hasTrustedCookieMutationOrigin(req: Request): boolean {
+  if (SAFE_HTTP_METHODS.has(req.method.toUpperCase())) return true;
+  if (req.headers['x-requested-with'] === 'XMLHttpRequest') return true;
+  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const hostHeader =
+    (typeof req.headers['x-forwarded-host'] === 'string' && req.headers['x-forwarded-host'].split(',')[0].trim()) ||
+    (typeof req.headers.host === 'string' ? req.headers.host.trim() : '');
+  if (!originHeader || !hostHeader) return false;
+  try {
+    return new URL(originHeader).host.toLowerCase() === hostHeader.toLowerCase();
+  } catch {
+    return false;
   }
 }
 
@@ -531,6 +614,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         accessCodeHash: typeof parsed.accessCodeHash === 'string' ? parsed.accessCodeHash : null,
         accessCodes,
         adminTwoFactor,
+        sessionSecret: typeof parsed.sessionSecret === 'string' ? parsed.sessionSecret : null,
       };
 
       if (mutated) {
@@ -544,8 +628,27 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         accessCodeHash: null,
         accessCodes: [],
         adminTwoFactor: defaultTwoFactor(),
+        sessionSecret: null,
       };
     }
+  }
+
+  function getSessionSecret(store: AuthStoreData): string {
+    const envSecret = process.env.SESSION_SECRET?.trim();
+    if (envSecret) return envSecret;
+    if (process.env.DATABASE_URL) {
+      return crypto
+        .createHmac('sha256', process.env.DATABASE_URL)
+        .update('BLACKMONEY_SESSION_SECRET_V1')
+        .digest('hex');
+    }
+    if (store.sessionSecret && /^[a-f0-9]{64}$/i.test(store.sessionSecret)) {
+      return store.sessionSecret;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    store.sessionSecret = generated;
+    writeStore(store);
+    return generated;
   }
 
   function getEnvAccessCode(): string {
@@ -563,42 +666,64 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     };
   }
 
-  function extractBearerUser(req: Request, store: AuthStoreData): StoredUser | null {
+  function extractBearerUser(req: Request, store: AuthStoreData): { user: StoredUser; token: string } | null {
+    const secret = getSessionSecret(store);
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-    const token = authHeader.slice(7).trim();
-    if (!token) return null;
-    const payload = verifyToken(token, 'USER');
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        const payload = verifyToken(token, 'USER', secret);
+        if (payload) {
+          const user = store.users.find((u) => u.id === payload.uid) ?? null;
+          if (user) return { user, token };
+        }
+      }
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[USER_SESSION_COOKIE];
+    if (!cookieToken || !hasTrustedCookieMutationOrigin(req)) return null;
+    const payload = verifyToken(cookieToken, 'USER', secret);
     if (!payload) return null;
-    return store.users.find((u) => u.id === payload.uid) ?? null;
+    const user = store.users.find((u) => u.id === payload.uid) ?? null;
+    return user ? { user, token: cookieToken } : null;
   }
 
-  function extractValidAdminToken(req: Request, uid: string): boolean {
+  function extractValidAdminToken(req: Request, uid: string, store: AuthStoreData): string | null {
+    const secret = getSessionSecret(store);
     const rawHeader = req.headers['x-admin-token'];
-    const token = typeof rawHeader === 'string' ? rawHeader.trim() : '';
-    if (!token) return false;
-    const payload = verifyToken(token, 'ADMIN_2FA');
-    return Boolean(payload && payload.uid === uid);
+    const headerToken = typeof rawHeader === 'string' ? rawHeader.trim() : '';
+    if (headerToken) {
+      const payload = verifyToken(headerToken, 'ADMIN_2FA', secret);
+      if (payload && payload.uid === uid) return headerToken;
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[ADMIN_2FA_COOKIE];
+    if (!cookieToken || !hasTrustedCookieMutationOrigin(req)) return null;
+    const payload = verifyToken(cookieToken, 'ADMIN_2FA', secret);
+    return payload && payload.uid === uid ? cookieToken : null;
   }
 
   function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
     const store = readStore();
-    const user = extractBearerUser(req, store);
-    if (!user) {
+    const resolved = extractBearerUser(req, store);
+    if (!resolved) {
       res.status(401).json({ error: 'Authentication required. Please sign in first.' });
       return;
     }
-    req.authUser = user;
+    req.authUser = resolved.user;
     next();
   }
 
   function requireAdvanceAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
     const store = readStore();
-    const user = extractBearerUser(req, store);
-    if (!user) {
+    const resolved = extractBearerUser(req, store);
+    if (!resolved) {
       res.status(401).json({ error: 'Authentication required. Please sign in with Advance access.' });
       return;
     }
+    const { user } = resolved;
     const isAdmin = isHardcodedAdminIdentity(user.username, user.phoneNormalized);
     if (!isAdmin && !user.premiumActive) {
       res.status(403).json({
@@ -656,11 +781,12 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
 
   function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
     const store = readStore();
-    const user = extractBearerUser(req, store);
-    if (!user) {
+    const resolved = extractBearerUser(req, store);
+    if (!resolved) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
+    const { user } = resolved;
     if (!isHardcodedAdminIdentity(user.username, user.phoneNormalized)) {
       res.status(403).json({ error: 'Restricted strictly to Bilawal (+923166695606).' });
       return;
@@ -680,22 +806,44 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       res.status(403).json({ error: 'Admin 2FA setup is required before accessing the console.' });
       return;
     }
-    if (!extractValidAdminToken(req, user.id)) {
+    if (!extractValidAdminToken(req, user.id, store)) {
       res.status(401).json({ error: 'Admin 2FA verification required or expired.' });
       return;
     }
     next();
   }
 
-  readStore();
+  const initialStore = readStore();
+  getSessionSecret(initialStore);
 
   app.get('/api/auth/session', (req, res) => {
     const store = readStore();
-    const user = extractBearerUser(req, store);
+    const resolved = extractBearerUser(req, store);
+    if (resolved) {
+      const secret = getSessionSecret(store);
+      const refreshedToken = signToken(resolved.user.id, SESSION_TTL_MS, 'USER', secret);
+      writeAuthCookie(req, res, USER_SESSION_COOKIE, refreshedToken, SESSION_TTL_MS / 1000);
+      res.json({
+        token: refreshedToken,
+        user: toPublicUser(resolved.user, store.adminTwoFactor.enabled),
+        ...getAccessCodeStatus(store),
+      });
+      return;
+    }
     res.json({
-      user: user ? toPublicUser(user, store.adminTwoFactor.enabled) : null,
+      user: null,
       ...getAccessCodeStatus(store),
     });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    if (!hasTrustedCookieMutationOrigin(req)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+    clearAuthCookie(req, res, USER_SESSION_COOKIE);
+    clearAuthCookie(req, res, ADMIN_2FA_COOKIE);
+    res.json({ ok: true });
   });
 
   app.get('/api/auth/username-available', (req, res) => {
@@ -818,10 +966,12 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       activatedAt: isAdmin ? now : null,
     };
 
+    const secret = getSessionSecret(store);
     store.users.push(newUser);
     writeStore(store);
 
-    const token = signToken(newUser.id, SESSION_TTL_MS, 'USER');
+    const token = signToken(newUser.id, SESSION_TTL_MS, 'USER', secret);
+    writeAuthCookie(req, res, USER_SESSION_COOKIE, token, SESSION_TTL_MS / 1000);
     res.status(201).json({
       token,
       user: toPublicUser(newUser, store.adminTwoFactor.enabled),
@@ -863,7 +1013,9 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       return;
     }
 
-    const token = signToken(user.id, SESSION_TTL_MS, 'USER');
+    const secret = getSessionSecret(store);
+    const token = signToken(user.id, SESSION_TTL_MS, 'USER', secret);
+    writeAuthCookie(req, res, USER_SESSION_COOKIE, token, SESSION_TTL_MS / 1000);
     res.json({
       token,
       user: toPublicUser(user, store.adminTwoFactor.enabled),
@@ -896,7 +1048,9 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     if (store.users[userIndex].premiumActive) {
-      const token = signToken(authUser.id, SESSION_TTL_MS, 'USER');
+      const secret = getSessionSecret(store);
+      const token = signToken(authUser.id, SESSION_TTL_MS, 'USER', secret);
+      writeAuthCookie(req, res, USER_SESSION_COOKIE, token, SESSION_TTL_MS / 1000);
       res.json({
         token,
         user: toPublicUser(store.users[userIndex], store.adminTwoFactor.enabled),
@@ -928,9 +1082,11 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         premiumActive: true,
         activatedAt: targetUser.activatedAt ?? now,
       };
+      const secret = getSessionSecret(store);
       writeStore(store);
 
-      const token = signToken(targetUser.id, SESSION_TTL_MS, 'USER');
+      const token = signToken(targetUser.id, SESSION_TTL_MS, 'USER', secret);
+      writeAuthCookie(req, res, USER_SESSION_COOKIE, token, SESSION_TTL_MS / 1000);
       res.json({
         token,
         user: toPublicUser(store.users[userIndex], store.adminTwoFactor.enabled),
@@ -963,9 +1119,11 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         premiumActive: true,
         activatedAt: store.users[userIndex].activatedAt ?? now,
       };
+      const secret = getSessionSecret(store);
       writeStore(store);
 
-      const token = signToken(authUser.id, SESSION_TTL_MS, 'USER');
+      const token = signToken(authUser.id, SESSION_TTL_MS, 'USER', secret);
+      writeAuthCookie(req, res, USER_SESSION_COOKIE, token, SESSION_TTL_MS / 1000);
       res.json({
         token,
         user: toPublicUser(store.users[userIndex], store.adminTwoFactor.enabled),
@@ -986,11 +1144,13 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
   app.get('/api/admin/status', requireAdminAuth, (req: AuthenticatedRequest, res) => {
     const store = readStore();
     const uid = req.authUser!.id;
-    const adminSessionValid =
-      store.adminTwoFactor.enabled && extractValidAdminToken(req, uid);
+    const validAdminToken = store.adminTwoFactor.enabled
+      ? extractValidAdminToken(req, uid, store)
+      : null;
     res.json({
       twoFactorEnabled: store.adminTwoFactor.enabled,
-      adminSessionValid,
+      adminSessionValid: Boolean(validAdminToken),
+      ...(validAdminToken ? { adminToken: validAdminToken } : {}),
     });
   });
 
@@ -1056,9 +1216,11 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       verifiedAt: Date.now(),
       recoveryCodesHashes: hashes,
     };
+    const secret = getSessionSecret(store);
     writeStore(store);
 
-    const adminToken = signToken(userId, ADMIN_2FA_TTL_MS, 'ADMIN_2FA');
+    const adminToken = signToken(userId, ADMIN_2FA_TTL_MS, 'ADMIN_2FA', secret);
+    writeAuthCookie(req, res, ADMIN_2FA_COOKIE, adminToken, ADMIN_2FA_TTL_MS / 1000);
     res.json({
       adminToken,
       recoveryCodes: plaintext,
@@ -1109,12 +1271,19 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       return;
     }
 
-    const adminToken = signToken(userId, ADMIN_2FA_TTL_MS, 'ADMIN_2FA');
+    const secret = getSessionSecret(store);
+    const adminToken = signToken(userId, ADMIN_2FA_TTL_MS, 'ADMIN_2FA', secret);
+    writeAuthCookie(req, res, ADMIN_2FA_COOKIE, adminToken, ADMIN_2FA_TTL_MS / 1000);
     res.json({
       adminToken,
       usedRecoveryCode,
       remainingRecoveryCodes: store.adminTwoFactor.recoveryCodesHashes.length,
     });
+  });
+
+  app.post('/api/admin/2fa/lock', requireAdminAuth, (req, res) => {
+    clearAuthCookie(req, res, ADMIN_2FA_COOKIE);
+    res.json({ locked: true });
   });
 
   app.get('/api/admin/overview', requireAdminAuth, requireAdmin2FA, (_req, res) => {
@@ -1401,6 +1570,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       recoveryCodesHashes: [],
     };
     writeStore(store);
+    clearAuthCookie(req, res, ADMIN_2FA_COOKIE);
 
     const accountLabel = `${req.authUser!.username} (${HARDCODED_ADMIN_PHONE})`;
     res.json({

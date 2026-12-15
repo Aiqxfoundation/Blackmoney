@@ -17,6 +17,7 @@ export interface AuthSessionResponse {
 export interface AdminStatusResponse {
   twoFactorEnabled: boolean;
   adminSessionValid: boolean;
+  adminToken?: string;
 }
 
 export interface AdminTwoFactorSetupResponse {
@@ -113,8 +114,10 @@ async function safeReadJson<T>(res: Response): Promise<T | null> {
 async function requestAuth<T>(url: string, init: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
       ...(init.headers ?? {}),
     },
   });
@@ -195,6 +198,12 @@ export const AuthService = {
     });
   },
 
+  logout(): Promise<{ ok: boolean }> {
+    return requestAuth<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+    });
+  },
+
   activate(params: {
     token: string;
     accessCode: string;
@@ -240,6 +249,13 @@ export const AuthService = {
       method: 'POST',
       headers: adminHeaders(token),
       body: JSON.stringify({ code }),
+    });
+  },
+
+  lockAdminTwoFactor(token: string): Promise<{ locked: boolean }> {
+    return requestAuth<{ locked: boolean }>('/api/admin/2fa/lock', {
+      method: 'POST',
+      headers: adminHeaders(token),
     });
   },
 
