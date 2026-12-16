@@ -109,7 +109,11 @@ function describeFibState(a: SingleTimeframeAnalysis): string {
     ? 'trading above 23.61%'
     : 'trading below 23.61%';
 
-  const formingFibNote = a.formingFibonacci
+  const formingFibNote = a.extraFibonacci
+    ? ` Extra Touch Fib 23.61% ($${formatPrice(a.extraFibonacci.fib2361)}, leg $${formatPrice(
+        a.extraFibonacci.bottomPrice
+      )}–$${formatPrice(a.extraFibonacci.topPrice)}).`
+    : a.formingFibonacci
     ? ` Forming Fib 23.61% sits at $${formatPrice(a.formingFibonacci.fib2361)}.`
     : '';
 

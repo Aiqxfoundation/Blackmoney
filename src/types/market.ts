@@ -105,6 +105,8 @@ export interface FibonacciResult {
   in2361Zone: boolean;
   crossCandleTime: number | null;
   conventionDiscrepancyNote: string;
+  anchorHighTime?: number;
+  anchorLowTime?: number;
 }
 
 export interface VolumeAnalysisResult {
@@ -242,6 +244,7 @@ export interface SingleTimeframeAnalysis {
   minorChannel: DetectedChannel | null;
   fibonacci: FibonacciResult | null;
   formingFibonacci: FibonacciResult | null;
+  extraFibonacci: FibonacciResult | null;
   volume: VolumeAnalysisResult;
   volumePool: VolumePoolComparison;
   xxx: XXXDetectionResult;

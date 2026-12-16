@@ -433,10 +433,17 @@ export function MarketSummaryBox({
           <div className="text-[11px] font-mono tabular-nums text-[#848E9C] leading-relaxed break-words">
             {analysis.trend === 'BEARISH' ? 'Main Long' : 'Main Short'}{' '}
             {analysis.fibonacci ? `$${formatPrice(analysis.fibonacci.fib2361)}` : '—'}
-            {analysis.formingFibonacci
+            {analysis.extraFibonacci
+              ? ` · Extra 23.61% $${formatPrice(analysis.extraFibonacci.fib2361)}`
+              : analysis.formingFibonacci
               ? ` · Form $${formatPrice(analysis.formingFibonacci.fib2361)}`
               : ''}
-            {analysis.blackmoney.counterTargetPrice !== null
+            {analysis.extraFibonacci && analysis.blackmoney.formingUpperBand !== null
+              ? ` · Form High $${formatPrice(analysis.blackmoney.formingUpperBand)}`
+              : ''}
+            {analysis.extraFibonacci && analysis.blackmoney.formingLowerBand !== null
+              ? ` · Form Low $${formatPrice(analysis.blackmoney.formingLowerBand)}`
+              : !analysis.extraFibonacci && analysis.blackmoney.counterTargetPrice !== null
               ? ` · ${analysis.trend === 'BEARISH' ? 'Form Low' : 'Form High'} $${formatPrice(
                   analysis.blackmoney.counterTargetPrice
                 )}`
@@ -494,7 +501,13 @@ export function MarketSummaryBox({
         <div className="px-4 sm:px-5 py-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-[#EAECEF]">
-              {isBearishMain
+              {analysis.extraFibonacci
+                ? isBearishMain
+                  ? 'Move Supply Pool (Top → Bot)'
+                  : isBullishMain
+                  ? 'Move Demand Pool (Bot → Top)'
+                  : 'Move Pool Baseline'
+                : isBearishMain
                 ? 'Main Supply Pool'
                 : isBullishMain
                 ? 'Main Demand Pool'

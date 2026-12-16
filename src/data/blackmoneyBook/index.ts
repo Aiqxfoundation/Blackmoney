@@ -165,18 +165,13 @@ export function buildFullGuideHtml(): string {
 
     return `<section class="guide-page" id="chapter-${escHtml(ch.number)}">
       <header class="page-head">
-        <span>${escHtml(ch.partLabel)}</span>
-        <span>Chapter ${escHtml(ch.number)} of ${TOTAL_GUIDE_CHAPTERS}</span>
+        <span class="kicker">${escHtml(ch.partLabel)}</span>
+        <span>${escHtml(ch.number)} / ${TOTAL_GUIDE_CHAPTERS}</span>
       </header>
-      <div class="kicker">${escHtml(ch.kicker)}</div>
       <h1>${escHtml(ch.title)}</h1>
       <p class="lead">${formatRichInlineHtml(ch.lead)}</p>
       ${diagramHtml}
       <div class="blocks">${ch.blocks.map(renderBlockHtml).join('')}</div>
-      <footer class="page-foot">
-        <span class="margin-rule"><strong>Key Takeaway:</strong> ${formatRichInlineHtml(ch.keyTakeaway)}</span>
-        <span class="page-num">${escHtml(ch.number)} / ${TOTAL_GUIDE_CHAPTERS}</span>
-      </footer>
     </section>`;
   }).join('\n');
 
@@ -305,14 +300,14 @@ export function buildFullGuideHtml(): string {
   <div class="wrap">
     <section class="cover">
       <div>
-        <div class="eyebrow">BLACKMONEY TRADER MANUAL</div>
-        <h1>BLACK<span>MONEY</span><br/>How to Use &amp; How to Trade</h1>
-        <p class="sub">Focused reference covering the live platform layout, chart overlays, Main &amp; Forming channels, Volume Pools, trap sweeps, every trading decision, and position risk sizing.</p>
+        <div class="eyebrow">BLACKMONEY TRADING GUIDE</div>
+        <h1>BLACK<span>MONEY</span><br/>Trading Decisions &amp; Features</h1>
+        <p class="sub">Concise reference covering platform features, Range Areas, Market Behavior, Watch rules, Trading Decisions, Chart Signals, and Position Sizing.</p>
       </div>
       <div class="cover-stats">
-        <div><strong>12</strong><span>Focused Chapters</span></div>
-        <div><strong>6</strong><span>Visual Chart Guides</span></div>
-        <div><strong>100%</strong><span>Applied UI &amp; Rules</span></div>
+        <div><strong>${TOTAL_GUIDE_CHAPTERS}</strong><span>Focused Chapters</span></div>
+        <div><strong>6</strong><span>Visual Guides</span></div>
+        <div><strong>100%</strong><span>Decision Focused</span></div>
       </div>
     </section>
 

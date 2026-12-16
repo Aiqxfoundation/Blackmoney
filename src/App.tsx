@@ -306,11 +306,16 @@ export default function App() {
 
   useEffect(() => {
     if (!isFullChart) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !overlaysMenuOpen) setIsFullChart(false);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isFullChart, overlaysMenuOpen]);
 
   const [overlays, setOverlays] = useState<OverlayVisibility>(() => {
@@ -1334,11 +1339,9 @@ export default function App() {
   const connLabel =
     connectionStatus === 'LIVE_WS' || connectionStatus === 'LIVE_POLL'
       ? 'Live'
-      : connectionStatus === 'RECONNECTING'
-      ? 'Reconnecting'
-      : connectionStatus === 'STALE'
-      ? 'Stale Data Warning'
-      : 'Connection Error';
+      : connectionStatus === 'RECONNECTING' || connectionStatus === 'STALE'
+      ? 'Syncing'
+      : 'Offline';
 
   const connColor =
     connectionStatus === 'LIVE_WS' || connectionStatus === 'LIVE_POLL'
@@ -1612,7 +1615,7 @@ export default function App() {
                       <span className="text-xs text-[#848E9C] truncate">{activeCoinMeta.name}</span>
                     )}
                   </div>
-                  <div className="text-[11px] font-mono text-[#848E9C]">
+                  <div className="text-[11px] font-mono text-[#848E9C]" title={connectionDetail}>
                     {provider} · <span className={connColor}>{connLabel}</span>
                   </div>
                 </div>
@@ -1825,9 +1828,9 @@ export default function App() {
               </div>
             </div>
 
-            {(fallbackNotice || connectionStatus === 'STALE') && (
+            {fallbackNotice && (
               <div className="px-4 py-1.5 bg-[#F0B90B]/10 border-b border-[#F0B90B]/25 text-xs text-[#FCD535]">
-                {fallbackNotice || connectionDetail}
+                {fallbackNotice}
               </div>
             )}
 
@@ -1835,7 +1838,11 @@ export default function App() {
             <div className="flex-1 flex flex-col min-h-0">
               <main className="flex-1 min-w-0 relative flex flex-col">
                 {chartError ? (
-                  <div className="flex-1 h-[520px] flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting">
+                  <div
+                    className={`${
+                      isFullChart ? 'flex-1 min-h-0' : 'h-[520px]'
+                    } flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting`}
+                  >
                     <AlertCircle className="w-8 h-8 text-rose-600" />
                     <div className="text-sm font-medium text-slate-800">
                       Market Data Unavailable
@@ -1851,7 +1858,11 @@ export default function App() {
                     </button>
                   </div>
                 ) : isLoadingChart && candles.length === 0 ? (
-                  <div className="flex-1 h-[520px] flex items-center justify-center chart-stage-lighting">
+                  <div
+                    className={`${
+                      isFullChart ? 'flex-1 min-h-0' : 'h-[520px]'
+                    } flex items-center justify-center chart-stage-lighting`}
+                  >
                     <div className="text-xs font-mono text-slate-500">
                       Loading {selectedSymbol} · {timeframe.toUpperCase()}...
                     </div>

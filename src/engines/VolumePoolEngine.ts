@@ -3,6 +3,7 @@ import type {
   ChannelDirection,
   ChannelVolumePool,
   DetectedChannel,
+  FibonacciResult,
   PoolHealthStatus,
   PoolRole,
   VolumePoolComparison,
@@ -293,7 +294,8 @@ export class VolumePoolEngine {
     candles: Candle[],
     mainChannel: DetectedChannel | null,
     formingChannel: DetectedChannel | null,
-    hasOrderSideVolume: boolean
+    hasOrderSideVolume: boolean,
+    extraFibonacci: FibonacciResult | null = null
   ): VolumePoolComparison {
     const thresholdPct = 70;
 
@@ -317,13 +319,46 @@ export class VolumePoolEngine {
       };
     }
 
-    const isBearishMain = mainChannel.direction === 'BEARISH';
-    const isBullishMain = mainChannel.direction === 'BULLISH';
-
     const expectedStepSec = inferStepSeconds(candles);
-    const baseStartIdx = Math.max(0, candles.findIndex((c) => c.time >= mainChannel.startTime));
+
+    // For 1D / 4H long-term recent-move cases (extraFibonacci present), calculate the baseline
+    // Supply/Demand Pool from Top -> Bottom (or Bottom -> Top) of this recent move, and count
+    // post-extreme candles as the Forming Pool with all standard rules applied identically.
+    let poolDirection: ChannelDirection = mainChannel.direction;
+    let overrideHigh = mainChannel.channelSwingHigh;
+    let overrideLow = mainChannel.channelSwingLow;
+    let baseStartIdx = Math.max(0, candles.findIndex((c) => c.time >= mainChannel.startTime));
     const foundEndIdx = candles.findIndex((c) => c.time >= mainChannel.endTime);
-    const baseEndIdx = foundEndIdx >= 0 ? foundEndIdx : candles.length - 1;
+    let baseEndIdx = foundEndIdx >= 0 ? foundEndIdx : candles.length - 1;
+    let usingRecentMovePool = false;
+
+    if (
+      extraFibonacci &&
+      extraFibonacci.anchorHighTime !== undefined &&
+      extraFibonacci.anchorLowTime !== undefined
+    ) {
+      const isBearishLeg = extraFibonacci.channelDirection === 'BEARISH';
+      const legStartTime = isBearishLeg
+        ? extraFibonacci.anchorHighTime
+        : extraFibonacci.anchorLowTime;
+      const legEndTime = isBearishLeg
+        ? extraFibonacci.anchorLowTime
+        : extraFibonacci.anchorHighTime;
+      const legStartIdx = candles.findIndex((c) => c.time >= legStartTime);
+      const legEndIdx = candles.findIndex((c) => c.time >= legEndTime);
+
+      if (legStartIdx >= 0 && legEndIdx > legStartIdx) {
+        baseStartIdx = legStartIdx;
+        baseEndIdx = legEndIdx;
+        poolDirection = extraFibonacci.channelDirection;
+        overrideHigh = extraFibonacci.topPrice;
+        overrideLow = extraFibonacci.bottomPrice;
+        usingRecentMovePool = true;
+      }
+    }
+
+    const isBearishMain = poolDirection === 'BEARISH';
+    const isBullishMain = poolDirection === 'BULLISH';
 
     let mainStartIndex = baseStartIdx;
     let mainEndIndex = Math.max(baseStartIdx, baseEndIdx);
@@ -343,8 +378,8 @@ export class VolumePoolEngine {
       mainStartIndex = extremeStartIdx;
 
       // 2. Snap Final Candle to the true bottom/peak extreme supply/demand climax candle
-      //    so every main sell/buy bar down to the absolute extreme stays inside Main Channel,
-      //    and Forming starts cleanly on the very next reversal candle (e.g., Dec 05 16:00 UTC).
+      //    so every main sell/buy bar down to the absolute extreme stays inside the baseline pool,
+      //    and Forming starts cleanly on the very next reversal candle.
       if (baseEndIdx < candles.length - 1) {
         const zMin = Math.max(extremeStartIdx + 5, baseEndIdx - 4);
         const zMax = Math.min(candles.length - 2, baseEndIdx + 4);
@@ -429,9 +464,13 @@ export class VolumePoolEngine {
 
     const mainRole: PoolRole = isBearishMain ? 'SUPPLY_BOX' : 'DEMAND_BOX';
     const mainLabel = isBearishMain
-      ? 'Supply Box (Main Bearish)'
+      ? usingRecentMovePool
+        ? 'Supply Box (Move Top → Bottom)'
+        : 'Supply Box (Main Bearish)'
       : isBullishMain
-      ? 'Demand Box (Main Bullish)'
+      ? usingRecentMovePool
+        ? 'Demand Box (Move Bottom → Top)'
+        : 'Demand Box (Main Bullish)'
       : 'Main Channel Box';
 
     const mainBuilt = buildPool({
@@ -441,9 +480,9 @@ export class VolumePoolEngine {
       expectedStepSec,
       role: mainRole,
       label: mainLabel,
-      direction: mainChannel.direction,
-      overrideHigh: mainChannel.channelSwingHigh,
-      overrideLow: mainChannel.channelSwingLow,
+      direction: poolDirection,
+      overrideHigh,
+      overrideLow,
     });
 
     const formingRole: PoolRole = isBearishMain ? 'LIQUIDITY_BOX' : 'DISTRIBUTION_BOX';
@@ -461,7 +500,11 @@ export class VolumePoolEngine {
       expectedStepSec,
       role: formingRole,
       label: formingLabel,
-      direction: formingChannel?.direction ?? 'SIDEWAYS',
+      direction: usingRecentMovePool
+        ? isBearishMain
+          ? 'BULLISH'
+          : 'BEARISH'
+        : formingChannel?.direction ?? 'SIDEWAYS',
     });
 
     const mainPool = mainBuilt.pool;

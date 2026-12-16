@@ -578,6 +578,9 @@ export function ChartEngine({
       analysis?.minorChannel?.id ?? '',
       analysis?.fibonacci?.fib2361 ?? '',
       analysis?.formingFibonacci?.fib2361 ?? '',
+      analysis?.extraFibonacci?.fib2361 ?? '',
+      analysis?.blackmoney?.formingUpperBand ?? '',
+      analysis?.blackmoney?.formingLowerBand ?? '',
       analysis?.primaryTarget ?? '',
       analysis?.suggestedStopLoss ?? '',
       analysis?.signalStatus ?? '',
@@ -634,6 +637,7 @@ export function ChartEngine({
         showFibZone: false,
         formingChannel: null,
         formingFibonacci: null,
+        extraFibonacci: null,
         showFormingFib: false,
         formingActionTag: null,
         formingActionTone: 'NEUTRAL',
@@ -643,7 +647,8 @@ export function ChartEngine({
       return;
     }
 
-    let formingActionTag: string | null = 'Form Trigger';
+    const hasExtraFib = Boolean(analysis?.extraFibonacci);
+    let formingActionTag: string | null = hasExtraFib ? 'Extra 23.61%' : 'Form Trigger';
     let formingActionTone: 'SHORT' | 'LONG' | 'NEUTRAL' = 'NEUTRAL';
     if (chartAlert) {
       if (
@@ -653,8 +658,11 @@ export function ChartEngine({
         chartAlert.code === 'WATCH_SHORT'
       ) {
         formingActionTone = 'SHORT';
-        formingActionTag =
-          chartAlert.decisionLabel === 'WATCH SHORT' ? 'Short Trigger' : 'Shorted From';
+        formingActionTag = hasExtraFib
+          ? 'Extra 23.61%'
+          : chartAlert.decisionLabel === 'WATCH SHORT'
+          ? 'Short Trigger'
+          : 'Shorted From';
       } else if (
         chartAlert.code === 'COUNTER_LONG_RISKY' ||
         chartAlert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
@@ -662,28 +670,31 @@ export function ChartEngine({
         chartAlert.code === 'WATCH_LONG'
       ) {
         formingActionTone = 'LONG';
-        formingActionTag =
-          chartAlert.decisionLabel === 'WATCH LONG' ? 'Long Trigger' : 'Long From';
+        formingActionTag = hasExtraFib
+          ? 'Reclaim 23.61%'
+          : chartAlert.decisionLabel === 'WATCH LONG'
+          ? 'Long Trigger'
+          : 'Long From';
       } else if (chartAlert.code === 'MISSED_ENTRY') {
         if (analysis?.setupDirection === 'SHORT') {
           formingActionTone = 'SHORT';
-          formingActionTag = 'Shorted From';
+          formingActionTag = hasExtraFib ? 'Extra 23.61%' : 'Shorted From';
         } else if (analysis?.setupDirection === 'LONG') {
           formingActionTone = 'LONG';
-          formingActionTag = 'Long From';
+          formingActionTag = hasExtraFib ? 'Reclaim 23.61%' : 'Long From';
         }
       } else if (
         chartAlert.code === 'COUNTER_TARGET_HIT_BULL_WATCH' ||
         chartAlert.code === 'AVOID_SHORT_POOL_HEALTHY'
       ) {
         formingActionTone = 'LONG';
-        formingActionTag = 'Bull Reclaim';
+        formingActionTag = hasExtraFib ? 'Reclaim 23.61%' : 'Bull Reclaim';
       } else if (
         chartAlert.code === 'COUNTER_TARGET_HIT_BEAR_WATCH' ||
         chartAlert.code === 'AVOID_LONG_POOL_HEALTHY'
       ) {
         formingActionTone = 'SHORT';
-        formingActionTag = 'Bear Reject';
+        formingActionTag = hasExtraFib ? 'Break 23.61%' : 'Bear Reject';
       } else if (chartAlert.code === 'CONSOLIDATING_FORMING') {
         formingActionTone = analysis?.trend === 'BEARISH' ? 'LONG' : 'SHORT';
         formingActionTag = analysis?.trend === 'BEARISH' ? 'Long Trigger' : 'Short Trigger';
@@ -697,6 +708,7 @@ export function ChartEngine({
       showFibZone: !cleanMode && overlays.fibonacci,
       formingChannel: cleanMode ? null : analysis?.secondaryChannel ?? null,
       formingFibonacci: cleanMode ? null : analysis?.formingFibonacci ?? null,
+      extraFibonacci: cleanMode ? null : analysis?.extraFibonacci ?? null,
       showFormingFib: !cleanMode && overlays.formingFibonacci,
       formingActionTag,
       formingActionTone,
@@ -824,12 +836,14 @@ export function ChartEngine({
           const mainEntryTitle = isBearishPrev
             ? analysis.setupDirection === 'LONG' &&
               !analysis.blackmoney?.isRiskyCounterTrade &&
-              !analysis.formingFibonacci
+              !analysis.formingFibonacci &&
+              !analysis.extraFibonacci
               ? 'Long Entry'
               : 'Main Long'
             : analysis.setupDirection === 'SHORT' &&
               !analysis.blackmoney?.isRiskyCounterTrade &&
-              !analysis.formingFibonacci
+              !analysis.formingFibonacci &&
+              !analysis.extraFibonacci
             ? 'Short Entry'
             : 'Main Short';
           priceLinesRef.current.push(
@@ -845,6 +859,17 @@ export function ChartEngine({
         }
       }
 
+      const plottedPrices: number[] = [];
+      if (overlays.fibonacci && analysis.fibonacci) {
+        plottedPrices.push(
+          analysis.fibonacci.fib0,
+          analysis.fibonacci.fib100,
+          analysis.fibonacci.fib2361
+        );
+      }
+      const matchesPlottedPrice = (price: number) =>
+        plottedPrices.some((p) => Math.abs(p - price) <= Math.max(p * 0.0005, 1e-12));
+
       const targetMatchesRenderedLine =
         overlays.fibonacci &&
         analysis.fibonacci &&
@@ -854,13 +879,24 @@ export function ChartEngine({
         );
 
       if (analysis.primaryTarget !== null && analysis.setupDirection !== 'NONE' && !targetMatchesRenderedLine) {
-        const bmTargetTitle = analysis.blackmoney?.isRiskyCounterTrade
-          ? analysis.setupDirection === 'SHORT'
+        const bmTargetTitle =
+          analysis.extraFibonacci &&
+          analysis.blackmoney?.formingUpperBand !== null &&
+          Math.abs(analysis.primaryTarget - analysis.blackmoney.formingUpperBand) <=
+            Math.max(analysis.primaryTarget * 0.005, 1e-12)
+            ? 'Form High'
+            : analysis.extraFibonacci &&
+              analysis.blackmoney?.formingLowerBand !== null &&
+              Math.abs(analysis.primaryTarget - analysis.blackmoney.formingLowerBand) <=
+                Math.max(analysis.primaryTarget * 0.005, 1e-12)
+            ? 'Form Low'
+            : analysis.blackmoney?.isRiskyCounterTrade
+            ? analysis.setupDirection === 'SHORT'
+              ? 'Buy / Cover'
+              : 'Sell / Cover'
+            : analysis.setupDirection === 'SHORT'
             ? 'Buy / Cover'
-            : 'Sell / Cover'
-          : analysis.setupDirection === 'SHORT'
-          ? 'Buy / Cover'
-          : 'Sell / Peak';
+            : 'Sell / Peak';
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.primaryTarget,
@@ -871,33 +907,71 @@ export function ChartEngine({
             title: bmTargetTitle,
           })
         );
+        plottedPrices.push(analysis.primaryTarget);
       }
 
-      const counterBandPrice = analysis.blackmoney?.counterTargetPrice ?? null;
-      const counterBandMatchesTarget =
-        counterBandPrice !== null &&
-        analysis.primaryTarget !== null &&
-        Math.abs(counterBandPrice - analysis.primaryTarget) <= Math.max(counterBandPrice * 0.0005, 1e-12);
-      if (counterBandPrice !== null && !counterBandMatchesTarget) {
-        const isLowerBand = analysis.trend === 'BEARISH';
-        const bandTitle =
-          analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BULL_WATCH'
-            ? 'Bull Rev Zone'
-            : analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH'
-            ? 'Bear Rev Zone'
-            : isLowerBand
-            ? 'Form Sup'
-            : 'Form Res';
-        priceLinesRef.current.push(
-          candleSeries.createPriceLine({
-            price: counterBandPrice,
-            color: '#0284C7',
-            lineWidth: 1,
-            lineStyle: LineStyle.Dotted,
-            axisLabelVisible: true,
-            title: bandTitle,
-          })
-        );
+      if (analysis.extraFibonacci) {
+        const htfUpper = analysis.blackmoney?.formingUpperBand ?? null;
+        const htfLower = analysis.blackmoney?.formingLowerBand ?? null;
+        if (htfUpper !== null && !matchesPlottedPrice(htfUpper)) {
+          priceLinesRef.current.push(
+            candleSeries.createPriceLine({
+              price: htfUpper,
+              color: '#0284C7',
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              axisLabelVisible: true,
+              title:
+                analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH'
+                  ? 'Bear Rev Zone'
+                  : 'Form Res',
+            })
+          );
+          plottedPrices.push(htfUpper);
+        }
+        if (htfLower !== null && !matchesPlottedPrice(htfLower)) {
+          priceLinesRef.current.push(
+            candleSeries.createPriceLine({
+              price: htfLower,
+              color: '#0284C7',
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              axisLabelVisible: true,
+              title:
+                analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BULL_WATCH'
+                  ? 'Bull Rev Zone'
+                  : 'Form Sup',
+            })
+          );
+          plottedPrices.push(htfLower);
+        }
+      } else {
+        const counterBandPrice = analysis.blackmoney?.counterTargetPrice ?? null;
+        const counterBandMatchesTarget =
+          counterBandPrice !== null &&
+          analysis.primaryTarget !== null &&
+          Math.abs(counterBandPrice - analysis.primaryTarget) <= Math.max(counterBandPrice * 0.0005, 1e-12);
+        if (counterBandPrice !== null && !counterBandMatchesTarget) {
+          const isLowerBand = analysis.trend === 'BEARISH';
+          const bandTitle =
+            analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BULL_WATCH'
+              ? 'Bull Rev Zone'
+              : analysis.blackmoney?.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH'
+              ? 'Bear Rev Zone'
+              : isLowerBand
+              ? 'Form Sup'
+              : 'Form Res';
+          priceLinesRef.current.push(
+            candleSeries.createPriceLine({
+              price: counterBandPrice,
+              color: '#0284C7',
+              lineWidth: 1,
+              lineStyle: LineStyle.Dotted,
+              axisLabelVisible: true,
+              title: bandTitle,
+            })
+          );
+        }
       }
 
       if (analysis.suggestedStopLoss !== null && analysis.setupDirection !== 'NONE') {

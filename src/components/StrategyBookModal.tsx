@@ -252,16 +252,12 @@ function renderGuideBlock(block: GuideBlock, idx: number) {
 function GuideChapterSheet({ chapter }: { chapter: GuideChapter }) {
   return (
     <article className="rounded-xl border border-[#2B3139] bg-[#14181F] p-5 sm:p-7 space-y-4 shadow-lg">
-      <header className="pb-2.5 border-b border-[#2B3139] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#848E9C]">
-        <span>{chapter.partLabel}</span>
-        <span className="text-[#B7BDC6]">
-          Chapter {chapter.number} of {TOTAL_GUIDE_CHAPTERS}
-        </span>
-      </header>
-
       <div className="space-y-1.5">
-        <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-[#F0B90B]">
-          {chapter.kicker}
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#848E9C]">
+          <span className="font-bold uppercase tracking-wider text-[#F0B90B]">{chapter.partLabel}</span>
+          <span>
+            {chapter.number} / {TOTAL_GUIDE_CHAPTERS}
+          </span>
         </div>
         <h2 className="font-display font-bold text-xl sm:text-2xl text-[#EAECEF] tracking-tight leading-snug">
           {chapter.title}
@@ -278,16 +274,6 @@ function GuideChapterSheet({ chapter }: { chapter: GuideChapter }) {
       <div className="space-y-3.5">
         {chapter.blocks.map((block, idx) => renderGuideBlock(block, idx))}
       </div>
-
-      <footer className="pt-3 border-t border-[#2B3139] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11.5px]">
-        <div className="text-[#848E9C] leading-relaxed">
-          <strong className="font-mono text-[#F0B90B] uppercase mr-1.5">Key Takeaway:</strong>
-          {renderRichText(chapter.keyTakeaway)}
-        </div>
-        <div className="font-mono tabular-nums font-bold text-[#EAECEF] shrink-0">
-          {chapter.number} / {TOTAL_GUIDE_CHAPTERS}
-        </div>
-      </footer>
     </article>
   );
 }
@@ -382,13 +368,8 @@ export function StrategyBookModal({ open, onClose }: StrategyBookModalProps) {
               <List className="w-4 h-4 text-[#F0B90B]" />
             </button>
             <BookOpen className="w-4 h-4 text-[#F0B90B] shrink-0" />
-            <div className="min-w-0">
-              <div className="font-display font-bold text-sm text-[#EAECEF] truncate">
-                BLACK<span className="text-[#F0B90B]">MONEY</span> · Platform &amp; Trading Guide
-              </div>
-              <div className="text-[11px] font-mono text-[#848E9C] truncate">
-                How to Use the Platform · How to Read Signals · How to Trade Decisions
-              </div>
+            <div className="font-display font-bold text-sm text-[#EAECEF] truncate">
+              BLACK<span className="text-[#F0B90B]">MONEY</span> · Trading Guide
             </div>
           </div>
 
@@ -452,6 +433,14 @@ export function StrategyBookModal({ open, onClose }: StrategyBookModalProps) {
 
         {/* Body */}
         <div className="strategy-book-body flex-1 flex min-h-0 overflow-hidden relative">
+          {tocOpenMobile && (
+            <button
+              type="button"
+              aria-label="Close chapters menu"
+              onClick={() => setTocOpenMobile(false)}
+              className="lg:hidden absolute inset-0 z-20 bg-black/60 backdrop-blur-[1px]"
+            />
+          )}
           {/* Chapter Sidebar */}
           <aside
             className={`strategy-book-sidebar ${
@@ -550,13 +539,13 @@ export function StrategyBookModal({ open, onClose }: StrategyBookModalProps) {
             className="tactile-key h-8 px-3 rounded-lg text-[#EAECEF] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 whitespace-nowrap"
           >
             <ChevronLeft className="w-3.5 h-3.5 text-[#F0B90B]" />
-            <span>Prev Chapter</span>
+            <span>Prev</span>
           </button>
 
-          <div className="font-mono text-[11px] text-[#848E9C] truncate">
+          <div className="font-mono text-[11px] text-[#848E9C] tabular-nums">
             {readerMode === 'FULL_GUIDE'
-              ? `Viewing All ${TOTAL_GUIDE_CHAPTERS} Chapters`
-              : `Chapter ${activeChapter.number} of ${TOTAL_GUIDE_CHAPTERS} · ${activeChapter.title}`}
+              ? `${TOTAL_GUIDE_CHAPTERS} Chapters`
+              : `${activeChapter.number} / ${TOTAL_GUIDE_CHAPTERS}`}
           </div>
 
           <button
@@ -565,7 +554,7 @@ export function StrategyBookModal({ open, onClose }: StrategyBookModalProps) {
             onClick={() => goToChapter(chapterIndex + 1)}
             className="tactile-key h-8 px-3 rounded-lg text-[#EAECEF] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 whitespace-nowrap"
           >
-            <span>Next Chapter</span>
+            <span>Next</span>
             <ChevronRight className="w-3.5 h-3.5 text-[#F0B90B]" />
           </button>
         </footer>

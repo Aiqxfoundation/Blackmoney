@@ -292,35 +292,37 @@ export function TradeCalculatorCard({
       aria-label="Position and Leverage Calculator"
       className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
     >
-      {/* Calculator Header */}
-      <div className="px-4 sm:px-5 py-3 bg-[#181D25] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <Calculator className="w-4 h-4 text-[#F0B90B] shrink-0" />
-          <h2 className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF]">
-            Position &amp; Leverage Calculator
-          </h2>
-          <span aria-hidden="true" className="text-[#363D47] hidden sm:inline">·</span>
-          <span className="text-[11px] font-mono text-[#848E9C] hidden sm:inline">
+      {/* Calculator Header (Fixed non-wrapping title + hardcoded fixed button bar) */}
+      <div className="bg-[#181D25] divide-y divide-[#2B3139]">
+        <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Calculator className="w-4 h-4 text-[#F0B90B] shrink-0" />
+            <h2 className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap truncate">
+              Position &amp; Leverage Calculator
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono text-[#848E9C] whitespace-nowrap truncate max-w-[200px] text-right">
             {strategyRules.ruleSourceLabel}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Direction Toggle */}
-          <div className="recessed-well p-1 rounded-lg inline-flex items-center gap-0.5 text-[11px] font-semibold">
+        {/* Hardcoded Button Toolbar — fixed positions, zero wrapping or shifting */}
+        <div className="px-4 py-2 bg-[#14181F] grid grid-cols-[152px_1fr_76px] items-center gap-2">
+          {/* Direction Toggle (Fixed Left) */}
+          <div className="recessed-well p-1 rounded-lg grid grid-cols-2 gap-0.5 text-[11px] font-semibold">
             <button
               type="button"
               onClick={() => {
                 setDirection('LONG');
                 setIsCustomEdited(true);
               }}
-              className={`h-7 px-2.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
+              className={`h-7 px-2 rounded-md inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
                 direction === 'LONG'
                   ? 'tactile-key text-[#0ECB81]'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
-              <ArrowUp className="w-3 h-3" />
+              <ArrowUp className="w-3 h-3 shrink-0" />
               <span>LONG</span>
             </button>
             <button
@@ -329,25 +331,25 @@ export function TradeCalculatorCard({
                 setDirection('SHORT');
                 setIsCustomEdited(true);
               }}
-              className={`h-7 px-2.5 rounded-md inline-flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
+              className={`h-7 px-2 rounded-md inline-flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
                 direction === 'SHORT'
                   ? 'tactile-key text-[#F6465D]'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
-              <ArrowDown className="w-3 h-3" />
+              <ArrowDown className="w-3 h-3 shrink-0" />
               <span>SHORT</span>
             </button>
           </div>
 
-          {/* Entry Source Toggle */}
-          <div className="recessed-well p-1 rounded-lg inline-flex items-center gap-0.5 text-[11px] font-medium">
+          {/* Entry Source Toggle (Fixed Center) */}
+          <div className="recessed-well p-1 rounded-lg grid grid-cols-2 gap-0.5 text-[11px] font-semibold">
             <button
               type="button"
               onClick={() => handleToggleEntrySource('STRATEGY')}
-              className={`h-7 px-2.5 rounded-md cursor-pointer transition-all whitespace-nowrap ${
+              className={`h-7 px-2 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors whitespace-nowrap ${
                 entrySource === 'STRATEGY'
-                  ? 'tactile-key text-[#F0B90B] font-semibold'
+                  ? 'tactile-key text-[#F0B90B]'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
@@ -357,9 +359,9 @@ export function TradeCalculatorCard({
               type="button"
               onClick={() => handleToggleEntrySource('LIVE')}
               disabled={!liveMarketPrice}
-              className={`h-7 px-2.5 rounded-md cursor-pointer transition-all disabled:opacity-40 whitespace-nowrap ${
+              className={`h-7 px-2 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors disabled:opacity-40 whitespace-nowrap ${
                 entrySource === 'LIVE'
-                  ? 'tactile-key text-[#F0B90B] font-semibold'
+                  ? 'tactile-key text-[#F0B90B]'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
@@ -367,16 +369,20 @@ export function TradeCalculatorCard({
             </button>
           </div>
 
-          {isCustomEdited && (
-            <button
-              type="button"
-              onClick={handleResetToRules}
-              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#EAECEF] hover:text-[#F0B90B] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-3 h-3 text-[#F0B90B]" />
-              <span>Reset</span>
-            </button>
-          )}
+          {/* Reset Button (Fixed Right — always mounted in place) */}
+          <button
+            type="button"
+            onClick={handleResetToRules}
+            disabled={!isCustomEdited}
+            className={`tactile-key h-9 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors ${
+              isCustomEdited
+                ? 'text-[#EAECEF] hover:text-[#F0B90B] cursor-pointer'
+                : 'text-[#5E6673] opacity-45 cursor-not-allowed'
+            }`}
+          >
+            <RotateCcw className={`w-3 h-3 shrink-0 ${isCustomEdited ? 'text-[#F0B90B]' : 'text-[#5E6673]'}`} />
+            <span>Reset</span>
+          </button>
         </div>
       </div>
 
@@ -410,8 +416,8 @@ export function TradeCalculatorCard({
                 key={preset}
                 type="button"
                 onClick={() => setAmountInput(String(preset))}
-                className={`py-1 rounded-md text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
-                  Number(amountInput) === preset
+                className={`h-7 flex items-center justify-center rounded-md text-[10px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                  amount === preset
                     ? 'bg-[#F0B90B] text-[#0B0E11]'
                     : 'bg-[#1E2329] hover:bg-[#2B3139] text-[#EAECEF]'
                 }`}
@@ -462,7 +468,7 @@ export function TradeCalculatorCard({
                 key={lev}
                 type="button"
                 onClick={() => setLeverage(lev)}
-                className={`py-1 rounded-md text-[10px] font-mono font-semibold cursor-pointer transition-colors ${
+                className={`h-7 flex items-center justify-center rounded-md text-[10px] font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                   safeLeverage === lev
                     ? 'bg-[#F0B90B] text-[#0B0E11]'
                     : 'bg-[#1E2329] hover:bg-[#2B3139] text-[#EAECEF]'

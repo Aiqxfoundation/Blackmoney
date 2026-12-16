@@ -138,6 +138,28 @@ export function formatTruePricePosition(analysis: SingleTimeframeAnalysis): stri
     mainPos = 'Neutral Range';
   }
 
+  if (analysis.extraFibonacci) {
+    const xFib = analysis.extraFibonacci;
+    const bm = analysis.blackmoney;
+    const fLow = bm.formingLowerBand;
+    const fHigh = bm.formingUpperBand;
+    if (bm.phase === 'COUNTER_TARGET_HIT_BULL_WATCH') {
+      return `${mainPos} · At Form Lower Band`;
+    }
+    if (bm.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH') {
+      return `${mainPos} · At Form Upper Band`;
+    }
+    if (fLow !== null && price < fLow) {
+      return `${mainPos} · Below Form Lower`;
+    }
+    if (fHigh !== null && price > fHigh) {
+      return `${mainPos} · Above Form Upper`;
+    }
+    return price >= xFib.fib2361
+      ? `${mainPos} · Above Extra 23.61%`
+      : `${mainPos} · Below Extra 23.61%`;
+  }
+
   if (formFib) {
     return price < formFib.fib2361
       ? `${mainPos} · Below Forming Trigger`
@@ -186,20 +208,33 @@ export function evaluateLiveStrategyAlert(params: {
   const zoneLow = fib?.fib2361ZoneLow ?? null;
   const zoneHigh = fib?.fib2361ZoneHigh ?? null;
 
+  const xFib = analysis.extraFibonacci;
+  const xTriggerStr = xFib ? `$${formatPrice(xFib.fib2361)}` : null;
+
   const triggerStr = mainEntry !== null ? `$${formatPrice(mainEntry)}` : '—';
-  const formTriggerStr = formFib ? `$${formatPrice(formFib.fib2361)}` : triggerStr;
+  const formTriggerStr = xTriggerStr ?? (formFib ? `$${formatPrice(formFib.fib2361)}` : triggerStr);
   const fLowerPrice =
-    analysis.trend === 'BEARISH' && bm.counterTargetPrice !== null
+    xFib && bm.formingLowerBand !== null
+      ? bm.formingLowerBand
+      : analysis.trend === 'BEARISH' && bm.counterTargetPrice !== null
       ? bm.counterTargetPrice
       : bm.formingLowerBand ?? (formFib ? formFib.bottomPrice : null);
   const fUpperPrice =
-    analysis.trend === 'BULLISH' && bm.counterTargetPrice !== null
+    xFib && bm.formingUpperBand !== null
+      ? bm.formingUpperBand
+      : analysis.trend === 'BULLISH' && bm.counterTargetPrice !== null
       ? bm.counterTargetPrice
       : bm.formingUpperBand ?? (formFib ? formFib.topPrice : null);
   const fLowerStr = fLowerPrice !== null ? `$${formatPrice(fLowerPrice)}` : '—';
   const fUpperStr = fUpperPrice !== null ? `$${formatPrice(fUpperPrice)}` : '—';
   const mainExtremeStr = fib ? `$${formatPrice(fib.fib0)}` : '—';
   const mainOriginTargetStr = fib ? `$${formatPrice(fib.fib100)}` : '—';
+  const mainPeakStr = fib
+    ? `$${formatPrice(fib.channelDirection === 'BEARISH' ? fib.fib100 : fib.fib0)}`
+    : '—';
+  const mainBottomStr = fib
+    ? `$${formatPrice(fib.channelDirection === 'BEARISH' ? fib.fib0 : fib.fib100)}`
+    : '—';
   const resumeTriggerStr =
     analysis.potentialEntry !== null ? `$${formatPrice(analysis.potentialEntry)}` : formTriggerStr;
 
@@ -222,6 +257,12 @@ export function evaluateLiveStrategyAlert(params: {
   const closedBelowMainEntry = Boolean(
     fib && (lastClosed ? lastClosed.close <= fib.fib2361 : analysis.currentPrice <= fib.fib2361)
   );
+  const closedAboveExtra2361 = Boolean(
+    xFib && (lastClosed ? lastClosed.close >= xFib.fib2361 : analysis.currentPrice >= xFib.fib2361)
+  );
+  const closedBelowExtra2361 = Boolean(
+    xFib && (lastClosed ? lastClosed.close <= xFib.fib2361 : analysis.currentPrice <= xFib.fib2361)
+  );
   const closedAboveFormTrigger = Boolean(
     formFib &&
       (lastClosed ? lastClosed.close >= formFib.fib2361 : analysis.currentPrice >= formFib.fib2361)
@@ -232,25 +273,51 @@ export function evaluateLiveStrategyAlert(params: {
   );
   const formFibIsTopZero = Boolean(formFib && formFib.fib0 > formFib.fib100);
   const formFibIsBotZero = Boolean(formFib && formFib.fib100 > formFib.fib0);
-  const closedBeyondEntry =
-    dir === 'LONG'
-      ? closedAboveMainEntry || Boolean(formFibIsTopZero && closedAboveFormTrigger)
+  const closedBeyondEntry = xFib
+    ? bm.phase === 'FORMING_BREAK_BULLISH_REVIVED'
+      ? Boolean(
+          fUpperPrice !== null &&
+            (lastClosed ? lastClosed.close >= fUpperPrice : analysis.currentPrice >= fUpperPrice)
+        )
+      : bm.phase === 'FORMING_BREAK_BEARISH_REVIVED'
+      ? Boolean(
+          fLowerPrice !== null &&
+            (lastClosed ? lastClosed.close <= fLowerPrice : analysis.currentPrice <= fLowerPrice)
+        )
+      : dir === 'LONG'
+      ? closedAboveExtra2361
       : dir === 'SHORT'
-      ? closedBelowMainEntry || Boolean(formFibIsBotZero && closedBelowFormTrigger)
-      : false;
+      ? closedBelowExtra2361
+      : false
+    : dir === 'LONG'
+    ? closedAboveMainEntry || Boolean(formFibIsTopZero && closedAboveFormTrigger)
+    : dir === 'SHORT'
+    ? closedBelowMainEntry || Boolean(formFibIsBotZero && closedBelowFormTrigger)
+    : false;
 
-  const invalidationLabel =
-    dir === 'LONG'
-      ? zoneLow !== null
-        ? `Candle < $${formatPrice(zoneLow)}`
-        : `Below ${stopPriceStr}`
+  const invalidationLabel = xFib
+    ? bm.phase === 'FORMING_BREAK_BULLISH_REVIVED'
+      ? `Candle < ${fUpperStr}`
+      : bm.phase === 'FORMING_BREAK_BEARISH_REVIVED'
+      ? `Candle > ${fLowerStr}`
+      : dir === 'LONG'
+      ? `Candle < $${formatPrice(xFib.fib2361ZoneLow)}`
       : dir === 'SHORT'
-      ? zoneHigh !== null
-        ? `Candle > $${formatPrice(zoneHigh)}`
-        : `Above ${stopPriceStr}`
+      ? `Candle > $${formatPrice(xFib.fib2361ZoneHigh)}`
       : fib
       ? `Main Band ${mainExtremeStr}`
-      : '—';
+      : '—'
+    : dir === 'LONG'
+    ? zoneLow !== null
+      ? `Candle < $${formatPrice(zoneLow)}`
+      : `Below ${stopPriceStr}`
+    : dir === 'SHORT'
+    ? zoneHigh !== null
+      ? `Candle > $${formatPrice(zoneHigh)}`
+      : `Above ${stopPriceStr}`
+    : fib
+    ? `Main Band ${mainExtremeStr}`
+    : '—';
 
   const progressInt = Math.round(bm.moveProgressPct);
 
@@ -544,6 +611,55 @@ export function evaluateLiveStrategyAlert(params: {
 
   // 6. COUNTER-TRADE COMPLETED AT FORMING LOWER BAND -> LOOK FOR BULLISH REVERSAL OR BREAKDOWN
   if (bm.phase === 'COUNTER_TARGET_HIT_BULL_WATCH') {
+    if (xFib) {
+      return {
+        code: 'COUNTER_TARGET_HIT_BULL_WATCH',
+        severity: 'TRAP',
+        stateKey: `HTF_LOWER_REACHED_BULL_WATCH:${fLowerStr}:${xTriggerStr}`,
+        chartDirection: 'WAIT',
+        decisionLabel: 'WATCH REVERSAL',
+        publicDecisionLabel: 'WATCH REVERSAL',
+        chartVerdictTitle: 'LOWER BAND REACHED · Watch Reversal',
+        chartMarkerLabel: 'WATCH REVERSAL',
+        chartEntryLabel: 'Reclaim >',
+        chartTargetLabel: 'Form High Tgt',
+        badgeHint: 'Lower Band Hit · No Short Chase',
+        advanceHeadline: `Forming Lower Band Reached (${fLowerStr}) · Reversal Zone — Avoid Shorting`,
+        publicHeadline: 'Forming Lower Band Reached · Watch for Bullish Reversal',
+        advanceBrief: `Price reached the lower band (${fLowerStr}) of the forming bearish channel. Avoid new short suggestions — reversal may start from this zone. Reclaiming Extra 23.61% (${xTriggerStr}) targets Forming Upper (${fUpperStr}); crossing ${fUpperStr} with volume targets Main ${triggerStr} & Peak ${mainPeakStr}.`,
+        publicBrief: `Forming channel lower support reached on ${tfLabel}. Avoid shorting into support; watch for a reversal reclaim or volume breakdown.`,
+        entryActionTitle: 'Reclaim / Breakdown',
+        entryPriceLabel: `Reclaim > ${xTriggerStr} · Break < ${fLowerStr}`,
+        invalidationLabel: `Break < ${fLowerStr} + Net Sell`,
+        targetColumnTitle: 'Reclaim Target (Form High)',
+        targetLabel: `${fUpperStr} · Main ${triggerStr}`,
+        stopRowLabel: 'Breakdown Threshold',
+        stopLabel: fLowerStr,
+        closedBeyondEntry: false,
+        poolMet70: poolMet70ForLong,
+        hasGoldenBoost,
+        missedEntry: true,
+        moveProgressPct: bm.moveProgressPct,
+        isRiskyCounterTrade: false,
+        guidelines: [
+          {
+            title: 'Lower Band Reached',
+            detail: `Forming lower band (${fLowerStr}) is reached. Stop short suggestions here — price action may start reversing from support.`,
+          },
+          {
+            title: 'Extra 23.61% Reclaim',
+            detail: `Reclaiming ${xTriggerStr} signals short-term bullish momentum toward Forming Upper (${fUpperStr}); crossing ${fUpperStr} with volume revives bull targets (${triggerStr} → ${mainPeakStr}).`,
+          },
+          {
+            title: 'Breakdown Continuation',
+            detail: `Bearish channel continues only if ${fLowerStr} breaks cleanly on selling volume.`,
+          },
+        ],
+        toastTitle: `Lower Band Reached · ${tfLabel}`,
+        toastMessage: `${fLowerStr} reached — avoid shorting. Watch Extra 23.61% reclaim (${xTriggerStr}) or volume breakdown.`,
+      };
+    }
+
     return {
       code: 'COUNTER_TARGET_HIT_BULL_WATCH',
       severity: 'TRAP',
@@ -594,6 +710,55 @@ export function evaluateLiveStrategyAlert(params: {
 
   // 7. MIRROR: COUNTER-TRADE COMPLETED AT FORMING UPPER BAND -> LOOK FOR BEARISH REVERSAL OR BREAKOUT
   if (bm.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH') {
+    if (xFib) {
+      return {
+        code: 'COUNTER_TARGET_HIT_BEAR_WATCH',
+        severity: 'TRAP',
+        stateKey: `HTF_UPPER_REACHED_BEAR_WATCH:${fUpperStr}:${xTriggerStr}`,
+        chartDirection: 'WAIT',
+        decisionLabel: 'WATCH REVERSAL',
+        publicDecisionLabel: 'WATCH REVERSAL',
+        chartVerdictTitle: 'UPPER BAND REACHED · Watch Reversal',
+        chartMarkerLabel: 'WATCH REVERSAL',
+        chartEntryLabel: 'Reject <',
+        chartTargetLabel: 'Form Low Tgt',
+        badgeHint: 'Upper Band Hit · No Long Chase',
+        advanceHeadline: `Forming Upper Band Reached (${fUpperStr}) · Reversal Zone — Avoid Longing`,
+        publicHeadline: 'Forming Upper Band Reached · Watch for Bearish Reversal',
+        advanceBrief: `Price reached the upper band (${fUpperStr}) of the forming bullish channel. Avoid new long suggestions — rejection may start from this zone. Losing Extra 23.61% (${xTriggerStr}) targets Forming Lower (${fLowerStr}); breaking ${fLowerStr} with volume targets Main ${triggerStr} & Low ${mainBottomStr}.`,
+        publicBrief: `Forming channel upper resistance reached on ${tfLabel}. Avoid longing into resistance; watch for a reversal rejection or volume breakout.`,
+        entryActionTitle: 'Breakdown / Breakout',
+        entryPriceLabel: `Reject < ${xTriggerStr} · Break > ${fUpperStr}`,
+        invalidationLabel: `Break > ${fUpperStr} + Net Buy`,
+        targetColumnTitle: 'Pullback Target (Form Low)',
+        targetLabel: `${fLowerStr} · Main ${triggerStr}`,
+        stopRowLabel: 'Breakout Threshold',
+        stopLabel: fUpperStr,
+        closedBeyondEntry: false,
+        poolMet70: poolMet70ForShort,
+        hasGoldenBoost,
+        missedEntry: true,
+        moveProgressPct: bm.moveProgressPct,
+        isRiskyCounterTrade: false,
+        guidelines: [
+          {
+            title: 'Upper Band Reached',
+            detail: `Forming upper band (${fUpperStr}) is reached. Stop long suggestions here — price action may reverse from resistance.`,
+          },
+          {
+            title: 'Extra 23.61% Breakdown',
+            detail: `Closing below ${xTriggerStr} shifts short-term momentum toward Forming Lower (${fLowerStr}); breaking ${fLowerStr} with volume targets Main ${triggerStr}.`,
+          },
+          {
+            title: 'Breakout Continuation',
+            detail: `Bullish channel continues only if ${fUpperStr} clears cleanly on buying volume.`,
+          },
+        ],
+        toastTitle: `Upper Band Reached · ${tfLabel}`,
+        toastMessage: `${fUpperStr} reached — avoid longing. Watch Extra 23.61% loss (${xTriggerStr}) or volume breakout.`,
+      };
+    }
+
     return {
       code: 'COUNTER_TARGET_HIT_BEAR_WATCH',
       severity: 'TRAP',
@@ -645,10 +810,11 @@ export function evaluateLiveStrategyAlert(params: {
   // 8. FORMING LOWER BAND BROKEN + NET SELL LEADING -> LONG INVALID UNTIL BUYERS LEAD; BEARISH REVIVED
   if (bm.phase === 'FORMING_BREAK_BEARISH_REVIVED') {
     const isMissed = bm.missedEntry;
+    const breakTargetLabel = xFib ? targetPriceStr : mainExtremeStr;
     return {
       code: 'FORMING_BREAK_BEARISH_REVIVED',
       severity: isMissed ? 'TRAP' : 'CONFIRMED',
-      stateKey: `FORMING_BREAK_BEARISH:${fLowerStr}:${isMissed ? 'MISSED' : 'ACTIVE'}`,
+      stateKey: `FORMING_BREAK_BEARISH:${fLowerStr}:${breakTargetLabel}:${isMissed ? 'MISSED' : 'ACTIVE'}`,
       chartDirection: isMissed ? 'WAIT' : 'DOWN',
       decisionLabel: isMissed ? 'MISSED ENTRY' : 'SHORT',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'SHORT',
@@ -662,24 +828,24 @@ export function evaluateLiveStrategyAlert(params: {
         ? `Bearish Revived · ${progressInt}% Moved`
         : 'Long Invalid · Bearish Revived',
       advanceHeadline: isMissed
-        ? `Missed Breakdown Short · ${progressInt}% to Main Bottom (${mainExtremeStr}) · Long Invalid`
-        : `Bearish Momentum Revived · Support (${fLowerStr}) Broken with Net Sell`,
+        ? `Missed Breakdown Short · ${progressInt}% to Target (${breakTargetLabel}) · Long Invalid`
+        : `Bearish Momentum Revived · Support (${fLowerStr}) Broken with Volume`,
       publicHeadline: isMissed
         ? 'Bearish Breakdown Extended · Avoid Chasing Near Bottom'
         : 'Bearish Momentum Revived · Prior Long Invalidated',
-      advanceBrief: `Forming Lower Band (${fLowerStr}) broke down with Net Sell leading — Long remains invalid until buyers regain control. ${
+      advanceBrief: `Forming Lower Band (${fLowerStr}) broke down with selling volume — Long remains invalid until buyers regain control. ${
         isMissed
-          ? `Move is already ${progressInt}% toward Main Bottom (${mainExtremeStr}); avoid late entries.`
-          : `Bearish continuation resumed targeting Main Bottom (${mainExtremeStr}).`
+          ? `Move is already ${progressInt}% toward Target (${breakTargetLabel}); avoid late entries.`
+          : `Bearish continuation resumed targeting ${breakTargetLabel}.`
       }`,
       publicBrief: isMissed
         ? `Bearish breakdown is already extended on ${tfLabel}. Long stays invalid until buyers regain control.`
         : `Support broke with sellers leading on ${tfLabel}. Long is invalid; bearish continuation resumed.`,
       entryActionTitle: isMissed ? 'Shorted From (Missed)' : 'Shorted From (Breakdown)',
       entryPriceLabel: `Short < ${fLowerStr}`,
-      invalidationLabel: 'Long Invalid Until Buyers Lead',
-      targetColumnTitle: 'Buy / Cover Target (Main Low)',
-      targetLabel: mainExtremeStr,
+      invalidationLabel: xFib ? `Candle > ${fLowerStr}` : 'Long Invalid Until Buyers Lead',
+      targetColumnTitle: xFib ? 'Buy / Cover Target' : 'Buy / Cover Target (Main Low)',
+      targetLabel: breakTargetLabel,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
       closedBeyondEntry: true,
@@ -692,8 +858,8 @@ export function evaluateLiveStrategyAlert(params: {
         {
           title: 'Breakdown Status',
           detail: isMissed
-            ? `Move reached ${progressInt}% toward ${mainExtremeStr}. Wait for a clean retest of ${fLowerStr}.`
-            : `Short continuation confirmed below ${fLowerStr} targeting ${mainExtremeStr}.`,
+            ? `Move reached ${progressInt}% toward ${breakTargetLabel}. Wait for a clean retest of ${fLowerStr}.`
+            : `Short continuation confirmed below ${fLowerStr} targeting ${breakTargetLabel}.`,
         },
         {
           title: 'Order Flow Control',
@@ -705,17 +871,24 @@ export function evaluateLiveStrategyAlert(params: {
         },
       ],
       toastTitle: `Bearish Momentum Revived · ${tfLabel}`,
-      toastMessage: `Support ${fLowerStr} broke with Net Sell leading. Long invalid until buyers lead.`,
+      toastMessage: `Support ${fLowerStr} broke with Net Sell leading. Target: ${breakTargetLabel}.`,
     };
   }
 
   // 9. MIRROR: FORMING UPPER BAND BROKEN + NET BUY LEADING -> SHORT INVALID UNTIL SELLERS LEAD; BULLISH REVIVED
   if (bm.phase === 'FORMING_BREAK_BULLISH_REVIVED') {
     const isMissed = bm.missedEntry;
+    const breakTargetLabel = xFib ? targetPriceStr : mainExtremeStr;
+    const isTargetingMainZone = Boolean(
+      xFib &&
+        fib &&
+        analysis.primaryTarget !== null &&
+        Math.abs(analysis.primaryTarget - fib.fib2361) <= Math.max(fib.fib2361 * 0.015, 1)
+    );
     return {
       code: 'FORMING_BREAK_BULLISH_REVIVED',
       severity: isMissed ? 'TRAP' : 'CONFIRMED',
-      stateKey: `FORMING_BREAK_BULLISH:${fUpperStr}:${isMissed ? 'MISSED' : 'ACTIVE'}`,
+      stateKey: `FORMING_BREAK_BULLISH:${fUpperStr}:${breakTargetLabel}:${isMissed ? 'MISSED' : 'ACTIVE'}`,
       chartDirection: isMissed ? 'WAIT' : 'UP',
       decisionLabel: isMissed ? 'MISSED ENTRY' : 'LONG',
       publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'LONG',
@@ -724,29 +897,31 @@ export function evaluateLiveStrategyAlert(params: {
         : 'LONG BUY · Bullish Breakout Revived',
       chartMarkerLabel: isMissed ? 'MISSED LONG' : 'LONG BUY',
       chartEntryLabel: 'Long From',
-      chartTargetLabel: 'Sell / Peak Tgt',
+      chartTargetLabel: isTargetingMainZone ? 'Main Zone Tgt' : 'Sell / Peak Tgt',
       badgeHint: isMissed
         ? `Bullish Revived · ${progressInt}% Moved`
         : 'Short Invalid · Bullish Revived',
       advanceHeadline: isMissed
-        ? `Missed Breakout Long · ${progressInt}% to Main Peak (${mainExtremeStr}) · Short Invalid`
-        : `Bullish Momentum Revived · Resistance (${fUpperStr}) Broken with Net Buy`,
+        ? `Missed Breakout Long · ${progressInt}% to Target (${breakTargetLabel}) · Short Invalid`
+        : `Bullish Momentum Revived · Resistance (${fUpperStr}) Crossed with Volume`,
       publicHeadline: isMissed
         ? 'Bullish Breakout Extended · Avoid Chasing Near Peak'
         : 'Bullish Momentum Revived · Prior Short Invalidated',
-      advanceBrief: `Forming Upper Band (${fUpperStr}) broke upward with Net Buy leading — Short remains invalid until sellers regain control. ${
-        isMissed
-          ? `Move is already ${progressInt}% toward Main Peak (${mainExtremeStr}); avoid late entries.`
-          : `Bullish continuation resumed targeting Main Peak (${mainExtremeStr}).`
-      }`,
+      advanceBrief: `Forming Upper Band (${fUpperStr}) crossed upward with buying volume — bullish momentum revived${
+        isTargetingMainZone
+          ? ` toward Main 23.61% Short Zone (${breakTargetLabel}), with Peak (${mainPeakStr}) above.`
+          : ` targeting ${breakTargetLabel}.`
+      }${isMissed ? ` Move is already ${progressInt}% extended; watch retest.` : ''}`,
       publicBrief: isMissed
         ? `Bullish breakout is already extended on ${tfLabel}. Short stays invalid until sellers regain control.`
-        : `Resistance broke with buyers leading on ${tfLabel}. Short is invalid; bullish continuation resumed.`,
+        : `Forming resistance crossed with volume on ${tfLabel}. Bullish momentum revived toward key higher targets.`,
       entryActionTitle: isMissed ? 'Long From (Missed)' : 'Long From (Breakout)',
       entryPriceLabel: `Long > ${fUpperStr}`,
-      invalidationLabel: 'Short Invalid Until Sellers Lead',
-      targetColumnTitle: 'Sell / Peak Target (Main Peak)',
-      targetLabel: mainExtremeStr,
+      invalidationLabel: xFib ? `Candle < ${fUpperStr}` : 'Short Invalid Until Sellers Lead',
+      targetColumnTitle: isTargetingMainZone
+        ? 'Main Short Zone Target'
+        : 'Sell / Peak Target (Main Peak)',
+      targetLabel: breakTargetLabel,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
       closedBeyondEntry: true,
@@ -759,8 +934,10 @@ export function evaluateLiveStrategyAlert(params: {
         {
           title: 'Breakout Status',
           detail: isMissed
-            ? `Move reached ${progressInt}% toward ${mainExtremeStr}. Wait for a clean retest of ${fUpperStr}.`
-            : `Long continuation confirmed above ${fUpperStr} targeting ${mainExtremeStr}.`,
+            ? `Move reached ${progressInt}% toward ${breakTargetLabel}. Wait for a clean retest of ${fUpperStr}.`
+            : isTargetingMainZone
+            ? `Crossing ${fUpperStr} with volume targets Main 23.61% zone (${breakTargetLabel}) first, then Main Peak (${mainPeakStr}).`
+            : `Long continuation confirmed above ${fUpperStr} targeting ${breakTargetLabel}.`,
         },
         {
           title: 'Order Flow Control',
@@ -772,7 +949,7 @@ export function evaluateLiveStrategyAlert(params: {
         },
       ],
       toastTitle: `Bullish Momentum Revived · ${tfLabel}`,
-      toastMessage: `Resistance ${fUpperStr} broke with Net Buy leading. Short invalid until sellers lead.`,
+      toastMessage: `Resistance ${fUpperStr} crossed with volume. Target: ${breakTargetLabel}.`,
     };
   }
 
@@ -848,10 +1025,18 @@ export function evaluateLiveStrategyAlert(params: {
     const isMissed = bm.missedEntry;
     const isConfirmed =
       analysis.signalStatus === 'CONFIRMED' || (closedBeyondEntry && poolMet70ForLong);
-    const activeLongTrigger =
-      formFib && formFibIsTopZero && formFib.fib2361 > (mainEntry ?? 0)
-        ? `$${formatPrice(formFib.fib2361)}`
-        : triggerStr;
+    const activeLongTrigger = xTriggerStr
+      ? xTriggerStr
+      : formFib && formFibIsTopZero && formFib.fib2361 > (mainEntry ?? 0)
+      ? `$${formatPrice(formFib.fib2361)}`
+      : triggerStr;
+    const isTargetingFormHigh = Boolean(
+      xFib &&
+        bm.formingUpperBand !== null &&
+        analysis.primaryTarget !== null &&
+        Math.abs(analysis.primaryTarget - bm.formingUpperBand) <=
+          Math.max(bm.formingUpperBand * 0.015, 1)
+    );
 
     return {
       code: isMissed ? 'MISSED_ENTRY' : isConfirmed ? 'CONFIRMED_LONG' : 'WATCH_LONG',
@@ -863,11 +1048,13 @@ export function evaluateLiveStrategyAlert(params: {
       chartVerdictTitle: isMissed
         ? 'MISSED LONG · Bullish Move Extended'
         : isConfirmed
-        ? 'LONG BUY · Bullish Continuation'
+        ? isTargetingFormHigh
+          ? 'LONG BUY · Reclaimed Extra 23.61%'
+          : 'LONG BUY · Bullish Continuation'
         : 'BULLISH BIAS · Watch Long Trigger',
       chartMarkerLabel: isMissed ? 'MISSED LONG' : isConfirmed ? 'LONG BUY' : 'BULLISH WATCH',
       chartEntryLabel: isConfirmed || isMissed ? 'Long From' : 'Long Trigger >',
-      chartTargetLabel: 'Sell / Peak Tgt',
+      chartTargetLabel: isTargetingFormHigh ? 'Form High Tgt' : 'Sell / Peak Tgt',
       badgeHint: isMissed
         ? `Missed Entry · ${progressInt}% Moved`
         : isConfirmed
@@ -876,7 +1063,9 @@ export function evaluateLiveStrategyAlert(params: {
       advanceHeadline: isMissed
         ? `Missed Long Entry · ${progressInt}% to Target (${targetPriceStr}) — Avoid Chasing`
         : isConfirmed
-        ? `Confirmed Long Above ${activeLongTrigger} · Target ${targetPriceStr}`
+        ? isTargetingFormHigh
+          ? `Reclaimed Extra 23.61% (${activeLongTrigger}) · Target Form High (${targetPriceStr})`
+          : `Confirmed Long Above ${activeLongTrigger} · Target ${targetPriceStr}`
         : `Watch Long Above ${activeLongTrigger} · Building Confirmation (Pool ${poolPctStr})`,
       publicHeadline: isMissed
         ? `Missed Long Entry · Move Already ${progressInt}% Extended`
@@ -885,6 +1074,8 @@ export function evaluateLiveStrategyAlert(params: {
         : 'Bullish Bias Active · Avoid Short',
       advanceBrief: isMissed
         ? `Long move from ${activeLongTrigger} is already ${progressInt}% toward ${targetPriceStr}. Avoid chasing extended candles; wait for a pullback retest near ${activeLongTrigger}.`
+        : isTargetingFormHigh
+        ? `Reclaimed Extra 23.61% (${activeLongTrigger}) — short-term momentum targets Forming Upper Band (${targetPriceStr}). Crossing ${targetPriceStr} with volume targets Main ${triggerStr} & Peak ${mainPeakStr}.`
         : `Holding above ${activeLongTrigger} with ${poolPctStr} buying pool${
             hasGoldenBoost ? ' and Golden Volume' : ''
           } — Long targets ${targetPriceStr}; avoid shorting while above ${triggerStr}.`,
@@ -898,7 +1089,9 @@ export function evaluateLiveStrategyAlert(params: {
         : 'Long Trigger Above',
       entryPriceLabel: `Long > ${activeLongTrigger}`,
       invalidationLabel,
-      targetColumnTitle: 'Sell / Peak Target',
+      targetColumnTitle: isTargetingFormHigh
+        ? 'Momentum Target (Form High)'
+        : 'Sell / Peak Target',
       targetLabel: targetPriceStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -913,6 +1106,8 @@ export function evaluateLiveStrategyAlert(params: {
           title: 'Entry Execution',
           detail: isMissed
             ? `Already ${progressInt}% toward ${targetPriceStr}. Wait for a pullback retest near ${activeLongTrigger}.`
+            : isTargetingFormHigh
+            ? `Above Extra 23.61% (${activeLongTrigger}), target Forming Upper (${targetPriceStr}) first; volume breakout opens Main ${triggerStr}.`
             : isConfirmed
             ? `Long confirmed above ${activeLongTrigger}. Enter on confirmation targeting ${targetPriceStr}.`
             : `Bullish bias above ${activeLongTrigger}. Await candle close plus 70% pool for full confirmation.`,
@@ -921,6 +1116,8 @@ export function evaluateLiveStrategyAlert(params: {
           title: 'Pool Health Check',
           detail: poolMet70ForLong
             ? `Strong buying absorption (${poolPctStr} ≥ 70%) supports upward continuation.`
+            : xFib && pool.targetDirection === 'BEARISH_DISTRIBUTION'
+            ? `Move Demand Pool shows ${poolPctStr} sell distribution (${pool.healthLabel}).`
             : `Buying pool stands at ${poolPctStr}, building toward the 70% confirmation threshold.`,
         },
         {
@@ -940,10 +1137,18 @@ export function evaluateLiveStrategyAlert(params: {
     const isMissed = bm.missedEntry;
     const isConfirmed =
       analysis.signalStatus === 'CONFIRMED' || (closedBeyondEntry && poolMet70ForShort);
-    const activeShortTrigger =
-      formFib && formFibIsBotZero && formFib.fib2361 < (mainEntry ?? Infinity)
-        ? `$${formatPrice(formFib.fib2361)}`
-        : triggerStr;
+    const activeShortTrigger = xTriggerStr
+      ? xTriggerStr
+      : formFib && formFibIsBotZero && formFib.fib2361 < (mainEntry ?? Infinity)
+      ? `$${formatPrice(formFib.fib2361)}`
+      : triggerStr;
+    const isTargetingFormLow = Boolean(
+      xFib &&
+        bm.formingLowerBand !== null &&
+        analysis.primaryTarget !== null &&
+        Math.abs(analysis.primaryTarget - bm.formingLowerBand) <=
+          Math.max(bm.formingLowerBand * 0.015, 1)
+    );
 
     return {
       code: isMissed ? 'MISSED_ENTRY' : isConfirmed ? 'CONFIRMED_SHORT' : 'WATCH_SHORT',
@@ -959,7 +1164,7 @@ export function evaluateLiveStrategyAlert(params: {
         : 'BEARISH BIAS · Watch Short Trigger',
       chartMarkerLabel: isMissed ? 'MISSED SHORT' : isConfirmed ? 'SHORT SELL' : 'BEARISH WATCH',
       chartEntryLabel: isConfirmed || isMissed ? 'Shorted From' : 'Short Trigger <',
-      chartTargetLabel: 'Buy / Cover Tgt',
+      chartTargetLabel: isTargetingFormLow ? 'Form Low Tgt' : 'Buy / Cover Tgt',
       badgeHint: isMissed
         ? `Missed Entry · ${progressInt}% Moved`
         : isConfirmed
@@ -988,7 +1193,7 @@ export function evaluateLiveStrategyAlert(params: {
         : 'Short Trigger Below',
       entryPriceLabel: `Short < ${activeShortTrigger}`,
       invalidationLabel,
-      targetColumnTitle: 'Buy / Cover Target',
+      targetColumnTitle: isTargetingFormLow ? 'Target (Form Lower)' : 'Buy / Cover Target',
       targetLabel: targetPriceStr,
       stopRowLabel: 'Stop-Loss',
       stopLabel: stopPriceStr,
@@ -1011,6 +1216,8 @@ export function evaluateLiveStrategyAlert(params: {
           title: 'Pool Health Check',
           detail: poolMet70ForShort
             ? `Strong selling distribution (${poolPctStr} ≥ 70%) supports downside continuation.`
+            : xFib && pool.targetDirection === 'BULLISH_ABSORPTION'
+            ? `Move Supply Pool shows ${poolPctStr} buyer absorption (${pool.healthLabel}); sellers remain in control below ${activeShortTrigger}.`
             : `Selling pool stands at ${poolPctStr}; sellers control while price stays below ${activeShortTrigger}.`,
         },
         {

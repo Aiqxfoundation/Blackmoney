@@ -18,6 +18,7 @@ export interface HighlightOverlayData {
   showFibZone: boolean;
   formingChannel: DetectedChannel | null;
   formingFibonacci: FibonacciResult | null;
+  extraFibonacci?: FibonacciResult | null;
   showFormingFib: boolean;
   formingActionTag?: string | null;
   formingActionTone?: 'SHORT' | 'LONG' | 'NEUTRAL';
@@ -155,48 +156,61 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
               }
             }
 
-            // Crisp highlighted origin marker tag at channel start
-            const label = `MAIN · ${ch.direction}`;
-            const mainFont = `600 ${Math.round(10 * vRatio)}px "JetBrains Mono", monospace`;
-            ctx.font = mainFont;
-            const textWidth = this.measureCached(ctx, mainFont, label);
-            const padX = 6 * hRatio;
-            const boxH = 16 * vRatio;
-            const boxW = textWidth + padX * 2;
-            const labelX = Math.max(
-              4 * hRatio,
-              Math.min(bitmapSize.width - boxW - 4 * hRatio, sx + 4 * hRatio)
-            );
-            const labelY = Math.max(
-              6 * vRatio,
-              Math.min(bitmapSize.height - boxH - 4 * vRatio, uyS - boxH - 5 * vRatio)
-            );
+            // Crisp highlighted origin marker tag at channel start (only when main channel overlaps viewport)
+            if (ex > 0 && sx < bitmapSize.width) {
+              const label = `MAIN · ${ch.direction}`;
+              const mainFont = `600 ${Math.round(10 * vRatio)}px "JetBrains Mono", monospace`;
+              ctx.font = mainFont;
+              const textWidth = this.measureCached(ctx, mainFont, label);
+              const padX = 6 * hRatio;
+              const boxH = 16 * vRatio;
+              const boxW = textWidth + padX * 2;
+              const labelX = Math.max(
+                4 * hRatio,
+                Math.min(bitmapSize.width - boxW - 4 * hRatio, sx + 4 * hRatio)
+              );
+              const labelY = Math.max(
+                6 * vRatio,
+                Math.min(bitmapSize.height - boxH - 4 * vRatio, uyS - boxH - 5 * vRatio)
+              );
 
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-            ctx.strokeStyle = strokeAccent;
-            ctx.lineWidth = Math.max(1, vRatio);
-            ctx.beginPath();
-            ctx.roundRect(labelX, labelY, boxW, boxH, 4 * vRatio);
-            ctx.fill();
-            ctx.stroke();
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+              ctx.strokeStyle = strokeAccent;
+              ctx.lineWidth = Math.max(1, vRatio);
+              ctx.beginPath();
+              ctx.roundRect(labelX, labelY, boxW, boxH, 4 * vRatio);
+              ctx.fill();
+              ctx.stroke();
 
-            ctx.fillStyle = tagTextColor;
-            ctx.textBaseline = 'middle';
-            ctx.fillText(label, labelX + padX, labelY + boxH / 2);
+              ctx.fillStyle = tagTextColor;
+              ctx.textBaseline = 'middle';
+              ctx.fillText(label, labelX + padX, labelY + boxH / 2);
+            }
 
             ctx.restore();
           }
         }
       }
 
-      // 3. Single clean Forming Entry trigger line (keeps Forming chart uncluttered, hides Fib ratios)
-      if (data.showFormingFib && data.formingFibonacci && data.formingChannel) {
-        const fFib = data.formingFibonacci;
-        const fCh = data.formingChannel;
-        const fStartXRaw = timeScale.timeToCoordinate(fCh.startTime as UTCTimestamp);
+      // 3. Single clean Forming / Extra Entry trigger line (keeps Forming chart uncluttered, hides clutter)
+      const activeFormFib = data.extraFibonacci ?? data.formingFibonacci;
+      const fallbackStartTime =
+        data.extraFibonacci?.anchorHighTime ??
+        data.extraFibonacci?.anchorLowTime ??
+        data.formingChannel?.startTime ??
+        data.mainChannel?.startTime ??
+        null;
+      if (data.showFormingFib && activeFormFib && (data.formingChannel || data.extraFibonacci) && fallbackStartTime !== null) {
+        const fFib = activeFormFib;
+        const xFib = data.extraFibonacci ?? null;
+        const anchorStartTime =
+          xFib && xFib.anchorHighTime && xFib.anchorLowTime
+            ? Math.min(xFib.anchorHighTime, xFib.anchorLowTime)
+            : fallbackStartTime;
+        const fStartXRaw = timeScale.timeToCoordinate(anchorStartTime as UTCTimestamp);
         const startX =
           fStartXRaw !== null && Number.isFinite(fStartXRaw)
-            ? Math.max(0, Math.min(bitmapSize.width * 0.82, fStartXRaw * hRatio))
+            ? Math.max(0, Math.min(bitmapSize.width * 0.85, fStartXRaw * hRatio))
             : bitmapSize.width * 0.55;
         const endX = bitmapSize.width;
         const fTone = data.formingActionTone ?? 'NEUTRAL';
@@ -221,7 +235,53 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
         const tagText =
           fTone === 'SHORT' ? '#BE123C' : fTone === 'LONG' ? '#047857' : '#0E7490';
 
-        // Subtle band around the Forming Trigger inside Forming span
+        // On 1D/4H Extra Fib leg: draw subtle anchor High & Low dotted lines from most recent touch
+        if (xFib) {
+          const highXRaw = xFib.anchorHighTime
+            ? timeScale.timeToCoordinate(xFib.anchorHighTime as UTCTimestamp)
+            : null;
+          const lowXRaw = xFib.anchorLowTime
+            ? timeScale.timeToCoordinate(xFib.anchorLowTime as UTCTimestamp)
+            : null;
+          const highYRaw = series.priceToCoordinate(xFib.topPrice);
+          const lowYRaw = series.priceToCoordinate(xFib.bottomPrice);
+
+          ctx.save();
+          ctx.lineWidth = Math.max(1, vRatio);
+          ctx.setLineDash([3 * hRatio, 4 * hRatio]);
+          ctx.strokeStyle = 'rgba(14, 116, 144, 0.38)';
+
+          if (highYRaw !== null && Number.isFinite(highYRaw)) {
+            const hy = highYRaw * vRatio;
+            const hx =
+              highXRaw !== null && Number.isFinite(highXRaw)
+                ? Math.max(0, Math.min(bitmapSize.width * 0.92, highXRaw * hRatio))
+                : startX;
+            if (hy >= 4 * vRatio && hy <= bitmapSize.height - 4 * vRatio) {
+              ctx.beginPath();
+              ctx.moveTo(hx, hy);
+              ctx.lineTo(endX, hy);
+              ctx.stroke();
+            }
+          }
+
+          if (lowYRaw !== null && Number.isFinite(lowYRaw)) {
+            const ly = lowYRaw * vRatio;
+            const lx =
+              lowXRaw !== null && Number.isFinite(lowXRaw)
+                ? Math.max(0, Math.min(bitmapSize.width * 0.92, lowXRaw * hRatio))
+                : startX;
+            if (ly >= 4 * vRatio && ly <= bitmapSize.height - 4 * vRatio) {
+              ctx.beginPath();
+              ctx.moveTo(lx, ly);
+              ctx.lineTo(endX, ly);
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
+
+        // Subtle band around the Forming / Extra Trigger inside Forming span
         const fyH = series.priceToCoordinate(fFib.fib2361ZoneHigh);
         const fyL = series.priceToCoordinate(fFib.fib2361ZoneLow);
         if (fyH !== null && fyL !== null && Number.isFinite(fyH) && Number.isFinite(fyL)) {
@@ -249,7 +309,8 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             ctx.lineTo(endX, y);
             ctx.stroke();
 
-            const tag = `${data.formingActionTag || 'Form Trigger'} · $${formatPrice(fFib.fib2361)}`;
+            const defaultTag = xFib ? 'Extra 23.61%' : 'Form Trigger';
+            const tag = `${data.formingActionTag || defaultTag} · $${formatPrice(fFib.fib2361)}`;
             const textW = this.measureCached(ctx, formFont, tag);
             const padX = 6 * hRatio;
             const boxH = 15 * vRatio;
