@@ -5,6 +5,7 @@ import type {
   ChannelTier,
   ChannelTouchPoint,
   DetectedChannel,
+  Timeframe,
 } from '../types/market';
 
 interface SwingPivot {
@@ -12,6 +13,15 @@ interface SwingPivot {
   price: number;
   type: 'H' | 'L';
 }
+
+const TIMEFRAME_LOOKBACK_BARS: Record<Timeframe, number> = {
+  '1d': 800,
+  '4h': 3500,
+  '1h': 2400,
+  '15m': 3500,
+  '5m': 1500,
+  '1m': 1800,
+};
 
 function linearRegressionSlope(values: number[]): number {
   const n = values.length;
@@ -64,10 +74,14 @@ function quantile(sorted: number[], q: number): number {
 }
 
 /**
- * Finds structural ZigZag swing pivots strictly on candle closes.
+ * Finds structural ZigZag swing pivots strictly on candle closes using symmetric
+ * logarithmic return thresholds so extreme multi-cycle assets and ultra-low-vol pairs
+ * both form clean up/down structural legs.
  */
-function findClosePivots(candles: Candle[], pctThreshold: number): SwingPivot[] {
+function findClosePivots(candles: Candle[], logThreshold: number): SwingPivot[] {
   if (candles.length < 10) return [];
+  const upFactor = Math.exp(logThreshold);
+  const downFactor = Math.exp(-logThreshold);
   const pivots: SwingPivot[] = [];
   let dir: 0 | 1 | -1 = 0;
   let extHighIdx = 0;
@@ -79,6 +93,8 @@ function findClosePivots(candles: Candle[], pctThreshold: number): SwingPivot[] 
 
   for (let i = 1; i < candles.length; i++) {
     const p = candles[i].close;
+    if (!Number.isFinite(p) || p <= 0) continue;
+
     if (dir === 0) {
       if (p > extHigh) {
         extHigh = p;
@@ -88,12 +104,12 @@ function findClosePivots(candles: Candle[], pctThreshold: number): SwingPivot[] 
         extLow = p;
         extLowIdx = i;
       }
-      if (p >= extLow * (1 + pctThreshold) && extLowIdx < i) {
+      if (p >= extLow * upFactor && extLowIdx < i) {
         pivots.push({ idx: extLowIdx, price: extLow, type: 'L' });
         dir = 1;
         extIdx = i;
         extPrice = p;
-      } else if (p <= extHigh * (1 - pctThreshold) && extHighIdx < i) {
+      } else if (p <= extHigh * downFactor && extHighIdx < i) {
         pivots.push({ idx: extHighIdx, price: extHigh, type: 'H' });
         dir = -1;
         extIdx = i;
@@ -103,7 +119,7 @@ function findClosePivots(candles: Candle[], pctThreshold: number): SwingPivot[] 
       if (p > extPrice) {
         extIdx = i;
         extPrice = p;
-      } else if (p <= extPrice * (1 - pctThreshold)) {
+      } else if (p <= extPrice * downFactor) {
         pivots.push({ idx: extIdx, price: extPrice, type: 'H' });
         dir = -1;
         extIdx = i;
@@ -113,7 +129,7 @@ function findClosePivots(candles: Candle[], pctThreshold: number): SwingPivot[] 
       if (p < extPrice) {
         extIdx = i;
         extPrice = p;
-      } else if (p >= extPrice * (1 + pctThreshold)) {
+      } else if (p >= extPrice * upFactor) {
         pivots.push({ idx: extIdx, price: extPrice, type: 'L' });
         dir = 1;
         extIdx = i;
@@ -126,6 +142,12 @@ function findClosePivots(candles: Candle[], pctThreshold: number): SwingPivot[] 
     pivots.push({ idx: extIdx, price: extPrice, type: dir === 1 ? 'H' : 'L' });
   }
   return pivots;
+}
+
+function resolveIndexInCandles(candles: Candle[], targetTime: number, fallback: number): number {
+  if (candles.length === 0) return fallback;
+  const idx = candles.findIndex((c) => c.time >= targetTime);
+  return idx >= 0 ? idx : Math.max(0, Math.min(candles.length - 1, fallback));
 }
 
 export class ChannelDetectionEngine {
@@ -168,22 +190,30 @@ export class ChannelDetectionEngine {
     const sliceHigh = Math.max(...slice.map((c) => c.high));
     const sliceLow = Math.min(...slice.map((c) => c.low));
 
+    const globalStartIdx = resolveIndexInCandles(allCandles, slice[0].time, clampedStart);
+    const globalEndIdx = resolveIndexInCandles(allCandles, slice[slice.length - 1].time, clampedEnd);
+    const maxProjectedEndIndex = Math.max(globalEndIdx, allCandles.length - 1);
+    const maxProjectedSpan = Math.max(1, maxProjectedEndIndex - globalStartIdx);
+
     const endToEndSlope = (closes[closes.length - 1] - closes[0]) / Math.max(1, closes.length - 1);
     const qSpan = Math.max(4, Math.floor(closes.length * 0.12));
     const earlyMean = closes.slice(0, qSpan).reduce((a, b) => a + b, 0) / qSpan;
     const lateMean = closes.slice(-qSpan).reduce((a, b) => a + b, 0) / qSpan;
     const quartileSlope = (lateMean - earlyMean) / Math.max(1, closes.length - qSpan);
 
-    const candidateSlopes = Array.from(
-      new Set([
-        linearRegressionSlope(closes),
-        theilSenSlope(closes),
-        endToEndSlope,
-        quartileSlope,
-      ])
-    ).filter((s) => Number.isFinite(s));
+    const rawSlopes = [
+      linearRegressionSlope(closes),
+      theilSenSlope(closes),
+      endToEndSlope,
+      quartileSlope,
+    ];
+    if (!forcedDirection || forcedDirection === 'SIDEWAYS') {
+      rawSlopes.push(0);
+    }
 
-    let bestResult: {
+    const candidateSlopes = Array.from(new Set(rawSlopes)).filter((s) => Number.isFinite(s));
+
+    interface FitCandidate {
       slope: number;
       bUpper: number;
       bLower: number;
@@ -191,7 +221,10 @@ export class ChannelDetectionEngine {
       lowerTouches: ChannelTouchPoint[];
       containmentRatio: number;
       score: number;
-    } | null = null;
+    }
+
+    let bestPositive: FitCandidate | null = null;
+    let bestFallback: FitCandidate | null = null;
 
     for (const slope of candidateSlopes) {
       if (forcedDirection === 'BEARISH' && slope > 0) continue;
@@ -208,9 +241,9 @@ export class ChannelDetectionEngine {
 
       for (const [bUpper, bLower] of envelopes) {
         const width = bUpper - bLower;
-        if (width <= meanClose * 0.0004) continue;
+        if (width <= meanClose * 0.00012) continue;
 
-        const tol = Math.max(width * 0.1, meanClose * 0.0008);
+        const tol = Math.max(width * 0.1, meanClose * 0.00025);
         let contained = 0;
         const upperTouches: ChannelTouchPoint[] = [];
         const lowerTouches: ChannelTouchPoint[] = [];
@@ -230,7 +263,7 @@ export class ChannelDetectionEngine {
                 time: slice[i].time,
                 price: close,
                 boundary: 'UPPER',
-                index: clampedStart + i,
+                index: globalStartIdx + i,
               });
               lastUpperIdx = i;
             }
@@ -242,7 +275,7 @@ export class ChannelDetectionEngine {
                 time: slice[i].time,
                 price: close,
                 boundary: 'LOWER',
-                index: clampedStart + i,
+                index: globalStartIdx + i,
               });
               lastLowerIdx = i;
             }
@@ -253,48 +286,65 @@ export class ChannelDetectionEngine {
         const totalTouches = upperTouches.length + lowerTouches.length;
         const balanceBonus = upperTouches.length >= 1 && lowerTouches.length >= 1 ? 3 : -3;
         const widthPct = (width / meanClose) * 100;
-        const widthEfficiency = widthPct > 0 ? Math.min(4.5, 9 / Math.max(widthPct, 0.4)) : 0;
+        const widthEfficiency = widthPct > 0 ? Math.min(4.5, 9 / Math.max(widthPct, 0.25)) : 0;
 
         const upperAtEnd = slope * (closes.length - 1) + bUpper;
         const lowerAtEnd = slope * (closes.length - 1) + bLower;
+        const lowerAtProjectedEnd = slope * maxProjectedSpan + bLower;
         const topExcess = Math.max(0, Math.max(bUpper, upperAtEnd) - sliceHigh);
         const botExcess = Math.max(0, sliceLow - Math.min(bLower, lowerAtEnd));
-        const overshootPenalty = ((topExcess + botExcess) / Math.max(width, meanClose * 0.001)) * 12;
+        const overshootPenalty = ((topExcess + botExcess) / Math.max(width, meanClose * 0.0005)) * 12;
+        const negativeProjPenalty = lowerAtProjectedEnd <= 0 ? 12 : 0;
 
         const score =
           Math.min(18, totalTouches * 1.1) +
           containmentRatio * 14 +
           balanceBonus +
           widthEfficiency -
-          overshootPenalty;
+          overshootPenalty -
+          negativeProjPenalty;
 
-        if (!bestResult || score > bestResult.score) {
-          bestResult = {
-            slope,
-            bUpper,
-            bLower,
-            upperTouches,
-            lowerTouches,
-            containmentRatio,
-            score,
-          };
+        const candidate: FitCandidate = {
+          slope,
+          bUpper,
+          bLower,
+          upperTouches,
+          lowerTouches,
+          containmentRatio,
+          score,
+        };
+
+        const strictlyPositiveInImpulse = bLower > 0 && lowerAtEnd > 0 && bUpper > bLower;
+        if (strictlyPositiveInImpulse) {
+          if (!bestPositive || score > bestPositive.score) {
+            bestPositive = candidate;
+          }
+        } else if (!bestFallback || score > bestFallback.score) {
+          bestFallback = candidate;
         }
       }
     }
 
+    const bestResult = bestPositive ?? bestFallback;
     if (!bestResult && forcedDirection) {
       return this.fitChannelOnRange(source, allCandles, clampedStart, clampedEnd, tier, undefined, fibBounds);
     }
     if (!bestResult) return null;
 
     const { slope, bUpper, bLower, upperTouches, lowerTouches, containmentRatio } = bestResult;
-    const projectedEndIndex = allCandles.length - 1;
-    const projectedSpan = Math.max(1, projectedEndIndex - clampedStart);
+
+    const minPositivePrice = Math.max(1e-12, sliceLow * 0.05);
+    let projectedSpan = maxProjectedSpan;
+    if (slope < 0 && slope * projectedSpan + bLower < minPositivePrice) {
+      const safeSpan = Math.floor((minPositivePrice - bLower) / slope);
+      projectedSpan = Math.max(globalEndIdx - globalStartIdx, safeSpan);
+    }
+    const projectedEndIndex = Math.min(maxProjectedEndIndex, globalStartIdx + projectedSpan);
 
     const upperStartPrice = bUpper;
-    const lowerStartPrice = bLower;
-    const upperEndPrice = slope * projectedSpan + bUpper;
-    const lowerEndPrice = slope * projectedSpan + bLower;
+    const lowerStartPrice = Math.max(minPositivePrice, bLower);
+    const upperEndPrice = Math.max(minPositivePrice, slope * projectedSpan + bUpper);
+    const lowerEndPrice = Math.max(minPositivePrice, slope * projectedSpan + bLower);
     const widthPrice = upperStartPrice - lowerStartPrice;
     const widthPct = (widthPrice / meanClose) * 100;
     const slopePctPerBar = (slope / meanClose) * 100;
@@ -307,7 +357,7 @@ export class ChannelDetectionEngine {
 
     const impulseSpan = Math.max(1, clampedEnd - clampedStart);
     const netSlopeMove = slope * impulseSpan;
-    const slopeVsWidth = netSlopeMove / Math.max(widthPrice, meanClose * 0.0005);
+    const slopeVsWidth = netSlopeMove / Math.max(widthPrice, meanClose * 0.00025);
     let direction: ChannelDirection = forcedDirection ?? 'SIDEWAYS';
     if (!forcedDirection) {
       if (slopeVsWidth > 0.35) direction = 'BULLISH';
@@ -336,12 +386,12 @@ export class ChannelDetectionEngine {
       tier,
       direction,
       quality,
-      startIndex: clampedStart,
-      endIndex: clampedEnd,
+      startIndex: globalStartIdx,
+      endIndex: globalEndIdx,
       projectedEndIndex,
       startTime: slice[0].time,
       endTime: slice[slice.length - 1].time,
-      projectedEndTime: allCandles[projectedEndIndex].time,
+      projectedEndTime: allCandles[projectedEndIndex]?.time ?? slice[slice.length - 1].time,
       slopePerBar: slope,
       slopePctPerBar,
       upperStartPrice,
@@ -369,17 +419,29 @@ export class ChannelDetectionEngine {
    * 1. Always identify and keep the OLD MAIN CHANNEL from Peak to Bottom (`mainChannel`),
    *    even after price breaks out of it into a newer recovery/forming channel.
    * 2. A newer leg only replaces the Old Main Channel once it completes a move >= 72% of
-   *    the largest Peak-to-Bottom leg AND begins turning back (>= 10% counter-move).
+   *    the largest Peak-to-Bottom leg AND begins turning back (>= 4-10% counter-move).
    * 3. Everything after the Old Main Channel is exposed separately in `secondaryChannel`
    *    (Forming / Broken counter-channel) and `minorChannel`.
    */
-  static detectAllChannels(candles: Candle[]): {
+  static detectAllChannels(
+    candles: Candle[],
+    timeframe?: Timeframe
+  ): {
     mainChannel: DetectedChannel | null; // Old Main Channel (Peak -> Bottom anchor)
     secondaryChannel: DetectedChannel | null; // Current Forming / Counter Channel
     minorChannel: DetectedChannel | null;
   } {
     const closed = candles.filter((c) => c.isClosed);
-    const source = closed.length >= 20 ? closed : candles;
+    const baseSource = closed.length >= 20 ? closed : candles;
+    if (baseSource.length < 20) {
+      return { mainChannel: null, secondaryChannel: null, minorChannel: null };
+    }
+
+    // Apply timeframe-appropriate cycle window so ancient years (1d) or multi-day opening noise (5m/1m)
+    // do not skew structural channel anchoring while keeping full-cycle visibility.
+    const maxLookback = timeframe ? TIMEFRAME_LOOKBACK_BARS[timeframe] : baseSource.length;
+    const windowOffset = Math.max(0, baseSource.length - maxLookback);
+    const source = windowOffset > 0 ? baseSource.slice(windowOffset) : baseSource;
     const count = source.length;
     if (count < 20) {
       return { mainChannel: null, secondaryChannel: null, minorChannel: null };
@@ -388,9 +450,9 @@ export class ChannelDetectionEngine {
     const closes = source.map((c) => c.close);
     const minC = Math.min(...closes);
     const maxC = Math.max(...closes);
-    const rangePct = minC > 0 ? (maxC - minC) / minC : 0.02;
+    const logRange = minC > 0 && maxC > minC ? Math.log(maxC / minC) : 0.02;
 
-    // Locate global Peak and Bottom on candle closes + true high/low extremes
+    // Locate global Peak and Bottom on candle closes + true high/low extremes inside active window
     let globalMaxIdx = 0;
     let globalMinIdx = 0;
     let globalMaxHighIdx = 0;
@@ -402,86 +464,129 @@ export class ChannelDetectionEngine {
       if (source[i].low <= source[globalMinLowIdx].low) globalMinLowIdx = i;
     }
 
-    // Find structural pivots favoring major Peak-to-Bottom directional legs
+    // Find structural pivots favoring major Peak-to-Bottom directional legs via symmetric log thresholds
     let pivots: SwingPivot[] = [];
-    for (const mult of [0.22, 0.16, 0.1, 0.05]) {
-      const thresh = Math.max(0.003, rangePct * mult);
-      const found = findClosePivots(source, thresh);
-      if (found.length >= 3 || (found.length >= 2 && found[1].idx - found[0].idx >= 15)) {
+    for (const mult of [0.22, 0.16, 0.1, 0.055, 0.03]) {
+      const logThresh = Math.max(0.0002, Math.min(0.32, logRange * mult));
+      const found = findClosePivots(source, logThresh);
+      if (found.length >= 3 || (found.length >= 2 && found[1].idx - found[0].idx >= 12)) {
         pivots = found;
         break;
       }
     }
+    if (pivots.length < 2) {
+      pivots = findClosePivots(source, Math.max(0.00015, logRange * 0.02));
+    }
 
+    interface PivotLeg {
+      startIdx: number;
+      endIdx: number;
+      move: number;
+      logMove: number;
+      bars: number;
+      dir: ChannelDirection;
+    }
+
+    const candidateLegs: PivotLeg[] = [];
     let prevStart = 0;
     let prevEnd = count - 1;
     let prevDir: ChannelDirection | undefined;
     let formingStart = Math.max(0, count - 30);
     let formingDir: ChannelDirection | undefined;
+    let chosen: PivotLeg | null = null;
 
     if (pivots.length >= 2) {
-      interface PivotLeg {
-        startIdx: number;
-        endIdx: number;
-        move: number;
-        bars: number;
-        dir: ChannelDirection;
-      }
-
-      const candidateLegs: PivotLeg[] = [];
       for (let i = 0; i < pivots.length - 1; i++) {
         const a = pivots[i];
         const b = pivots[i + 1];
         const move = Math.abs(b.price - a.price);
+        const logMove = a.price > 0 && b.price > 0 ? Math.abs(Math.log(b.price / a.price)) : 0;
         const bars = Math.max(1, b.idx - a.idx);
         const dir: ChannelDirection = a.type === 'H' && b.type === 'L' ? 'BEARISH' : 'BULLISH';
 
         const isLastLeg = i === pivots.length - 2;
         if (!isLastLeg) {
-          candidateLegs.push({ startIdx: a.idx, endIdx: b.idx, move, bars, dir });
+          candidateLegs.push({ startIdx: a.idx, endIdx: b.idx, move, logMove, bars, dir });
         } else {
-          // Only treat the most recent pivot leg as completed if price already counter-bounced cleanly
+          // Accept the most recent pivot leg if price counter-bounced OR enough bars elapsed since pivot end
           const barsAfter = count - 1 - b.idx;
           const bounceAfter =
             b.type === 'L' ? closes[count - 1] - b.price : b.price - closes[count - 1];
           const bounceRatio = move > 0 ? bounceAfter / move : 0;
-          const priorMax = candidateLegs.reduce((m, l) => Math.max(m, l.move), 0);
-          const eclipsesPrior = priorMax > 0 && move / priorMax >= 0.72;
+          const logBounce =
+            b.price > 0 && closes[count - 1] > 0
+              ? b.type === 'L'
+                ? Math.log(closes[count - 1] / b.price)
+                : Math.log(b.price / closes[count - 1])
+              : 0;
+          const logBounceRatio = logMove > 0 ? logBounce / logMove : 0;
+          const effBounceRatio = Math.max(bounceRatio, logBounceRatio);
+
+          const priorMaxLog = candidateLegs.reduce((m, l) => Math.max(m, l.logMove), 0);
+          const eclipsesPrior = priorMaxLog > 0 && logMove / priorMaxLog >= 0.72;
 
           if (
             pivots.length === 2 ||
-            (barsAfter >= 8 && bounceRatio >= 0.12) ||
-            (eclipsesPrior && barsAfter >= 3 && bounceRatio >= 0.1)
+            (barsAfter >= 8 && effBounceRatio >= 0.12) ||
+            (eclipsesPrior && barsAfter >= 3 && effBounceRatio >= 0.04) ||
+            (bars >= 10 && barsAfter >= 10)
           ) {
-            candidateLegs.push({ startIdx: a.idx, endIdx: b.idx, move, bars, dir });
+            candidateLegs.push({ startIdx: a.idx, endIdx: b.idx, move, logMove, bars, dir });
           }
         }
       }
 
       if (candidateLegs.length > 0) {
-        const maxMove = Math.max(...candidateLegs.map((l) => l.move));
-        // Always keep the most recent major Peak-to-Bottom leg (>= 72% of the largest leg in history)
+        const maxLogMove = Math.max(...candidateLegs.map((l) => l.logMove));
+        // Always keep the most recent major Peak-to-Bottom leg (>= 72% of the largest leg in log space)
         // so smaller broken recovery bounces never erase the Old Main Channel!
-        const majorLegs = candidateLegs.filter((l) => l.move >= maxMove * 0.72 && l.bars >= 10);
-        let chosen =
-          majorLegs[majorLegs.length - 1] ??
-          candidateLegs.reduce((best, cur) => (cur.move > best.move ? cur : best), candidateLegs[0]);
+        const majorLegs = candidateLegs.filter((l) => l.logMove >= maxLogMove * 0.72 && l.bars >= 10);
+        const fallbackMajor =
+          majorLegs.length > 0
+            ? majorLegs
+            : candidateLegs.filter((l) => l.logMove >= maxLogMove * 0.55 && l.bars >= 6);
+        chosen =
+          fallbackMajor[fallbackMajor.length - 1] ??
+          candidateLegs.reduce(
+            (best, cur) => (cur.logMove > best.logMove ? cur : best),
+            candidateLegs[0]
+          );
+
+        // If the selected major leg ended far back in history (> 65% of bars ago) while a fresher
+        // structural cycle finished recently, prefer the recent cycle so rails stay cycle-relevant.
+        if (count - 1 - chosen.endIdx > count * 0.65) {
+          const recentLegs = candidateLegs.filter(
+            (l) =>
+              l.bars >= 10 &&
+              count - 1 - l.endIdx <= count * 0.55 &&
+              l.logMove >= maxLogMove * 0.45
+          );
+          if (recentLegs.length > 0) {
+            chosen = recentLegs[recentLegs.length - 1];
+          }
+        }
 
         // Also check if the full global [Bottom -> Peak] or [Peak -> Bottom] span forms a clean unified
-        // macro channel (e.g. 15m Bottom->Peak across intermediate pauses) larger than a single sub-leg.
+        // macro channel larger than a single sub-leg, without regressing to an older completed peak.
         const macroStart = Math.min(globalMaxIdx, globalMinIdx);
         let macroEnd = Math.max(globalMaxIdx, globalMinIdx);
         let macroMove = Math.abs(closes[macroEnd] - closes[macroStart]);
+        let macroLogMove =
+          closes[macroEnd] > 0 && closes[macroStart] > 0
+            ? Math.abs(Math.log(closes[macroEnd] / closes[macroStart]))
+            : 0;
         const macroDir: ChannelDirection = globalMaxIdx < globalMinIdx ? 'BEARISH' : 'BULLISH';
 
-        // For Bullish Main channels, prevent post-peak sideways chop from dragging macroEnd past the true peak high
+        // Scale-invariant climax trim on Bullish macro spans so post-peak chop doesn't dilute the Peak
         if (
           macroDir === 'BULLISH' &&
           globalMaxHighIdx >= macroStart + 20 &&
           ((globalMaxHighIdx < macroEnd - 15 &&
-            source[globalMaxHighIdx].high > source[macroEnd].high * 1.02) ||
+            source[globalMaxHighIdx].high >
+              source[macroEnd].high + Math.max(macroMove * 0.02, source[macroEnd].high * 0.0005)) ||
             (globalMaxHighIdx > macroEnd &&
-              source[globalMaxHighIdx].high > source[macroEnd].high * 1.01))
+              source[globalMaxHighIdx].high >
+                source[macroEnd].high + Math.max(macroMove * 0.01, source[macroEnd].high * 0.0003)))
         ) {
           const climaxFit = this.fitChannelOnRange(
             source,
@@ -494,18 +599,25 @@ export class ChannelDetectionEngine {
           if (
             climaxFit &&
             climaxFit.quality !== 'REJECTED' &&
+            climaxFit.lowerEndPrice > 0 &&
             climaxFit.widthPrice <= macroMove * 0.85 &&
             climaxFit.containmentRatio >= 0.72
           ) {
             macroEnd = globalMaxHighIdx;
             macroMove = Math.abs(closes[macroEnd] - closes[macroStart]);
+            macroLogMove =
+              closes[macroEnd] > 0 && closes[macroStart] > 0
+                ? Math.abs(Math.log(closes[macroEnd] / closes[macroStart]))
+                : 0;
           }
         }
 
         if (
           macroEnd - macroStart >= 24 &&
-          (macroMove >= chosen.move * 1.05 ||
-            (macroEnd > chosen.endIdx && macroMove >= chosen.move * 0.92)) &&
+          macroEnd >= chosen.endIdx &&
+          count - 1 - macroEnd <= count * 0.6 &&
+          (macroLogMove >= chosen.logMove * 1.05 ||
+            (macroEnd > chosen.endIdx && macroLogMove >= chosen.logMove * 0.92)) &&
           (chosen.startIdx !== macroStart || chosen.endIdx !== macroEnd)
         ) {
           const macroFit = this.fitChannelOnRange(
@@ -519,6 +631,8 @@ export class ChannelDetectionEngine {
           if (
             macroFit &&
             macroFit.quality !== 'REJECTED' &&
+            macroFit.lowerEndPrice > 0 &&
+            macroFit.upperEndPrice > 0 &&
             macroFit.widthPrice <= macroMove * 0.85 &&
             macroFit.containmentRatio >= 0.76
           ) {
@@ -526,6 +640,7 @@ export class ChannelDetectionEngine {
               startIdx: macroStart,
               endIdx: macroEnd,
               move: macroMove,
+              logMove: macroLogMove,
               bars: macroEnd - macroStart,
               dir: macroDir,
             };
@@ -536,7 +651,9 @@ export class ChannelDetectionEngine {
           chosen.dir === 'BULLISH' &&
           globalMaxHighIdx >= chosen.startIdx + 20 &&
           globalMaxHighIdx < chosen.endIdx - 15 &&
-          source[globalMaxHighIdx].high > source[chosen.endIdx].high * 1.02
+          source[globalMaxHighIdx].high >
+            source[chosen.endIdx].high +
+              Math.max(chosen.move * 0.02, source[chosen.endIdx].high * 0.0005)
         ) {
           const trimFit = this.fitChannelOnRange(
             source,
@@ -549,6 +666,7 @@ export class ChannelDetectionEngine {
           if (
             trimFit &&
             trimFit.quality !== 'REJECTED' &&
+            trimFit.lowerEndPrice > 0 &&
             trimFit.widthPrice <= chosen.move * 0.85 &&
             trimFit.containmentRatio >= 0.72
           ) {
@@ -556,9 +674,62 @@ export class ChannelDetectionEngine {
               startIdx: chosen.startIdx,
               endIdx: globalMaxHighIdx,
               move: Math.abs(closes[globalMaxHighIdx] - closes[chosen.startIdx]),
+              logMove:
+                closes[globalMaxHighIdx] > 0 && closes[chosen.startIdx] > 0
+                  ? Math.abs(Math.log(closes[globalMaxHighIdx] / closes[chosen.startIdx]))
+                  : chosen.logMove,
               bars: globalMaxHighIdx - chosen.startIdx,
               dir: 'BULLISH',
             };
+          }
+        }
+
+        // For parabolic vertical pumps after a long flat sideways base (+100%+ move where pre-launch flat
+        // consolidation prevents any clean channel fit), trim only the flat base prefix up to launch inflection.
+        if (chosen.dir === 'BULLISH' && chosen.bars >= 40 && chosen.logMove >= 0.7) {
+          const baseFit = this.fitChannelOnRange(
+            source,
+            candles,
+            chosen.startIdx,
+            chosen.endIdx,
+            'PREVIOUS',
+            chosen.dir
+          );
+          if (!baseFit || baseFit.quality === 'REJECTED' || baseFit.containmentRatio < 0.7 || baseFit.lowerEndPrice <= 0) {
+            const startClose = closes[chosen.startIdx];
+            const launchCutoff = startClose * Math.exp(chosen.logMove * 0.14);
+            let launchIdx = chosen.startIdx;
+            for (let i = chosen.startIdx + 1; i <= chosen.endIdx - 14; i++) {
+              if (closes[i] >= launchCutoff) {
+                launchIdx = Math.max(chosen.startIdx, i - 4);
+                break;
+              }
+            }
+            if (launchIdx - chosen.startIdx >= Math.floor(chosen.bars * 0.25) && chosen.endIdx - launchIdx >= 14) {
+              const trimmedLaunchFit = this.fitChannelOnRange(
+                source,
+                candles,
+                launchIdx,
+                chosen.endIdx,
+                'PREVIOUS',
+                'BULLISH',
+                { startIdx: chosen.startIdx, endIdx: chosen.endIdx }
+              );
+              if (
+                trimmedLaunchFit &&
+                trimmedLaunchFit.lowerEndPrice > 0 &&
+                trimmedLaunchFit.containmentRatio >= (baseFit?.containmentRatio ?? 0) + 0.08
+              ) {
+                chosen = {
+                  startIdx: launchIdx,
+                  endIdx: chosen.endIdx,
+                  move: Math.abs(closes[chosen.endIdx] - closes[launchIdx]),
+                  logMove: chosen.logMove,
+                  bars: chosen.endIdx - launchIdx,
+                  dir: 'BULLISH',
+                };
+              }
+            }
           }
         }
 
@@ -717,3 +888,4 @@ export class ChannelDetectionEngine {
     };
   }
 }
+

@@ -25,12 +25,13 @@ async function requestJson<T>(url: string, token: string, init: RequestInit): Pr
   }
 
   if (!res.ok) {
-    const body = parsed as { error?: unknown } | null;
+    const body = parsed as { error?: unknown; code?: unknown } | null;
     const message =
       typeof body?.error === 'string' && body.error.trim().length > 0
         ? body.error
         : `History request failed (${res.status})`;
-    throw new AuthRequestError(message, res.status);
+    const code = typeof body?.code === 'string' ? body.code : undefined;
+    throw new AuthRequestError(message, res.status, code);
   }
 
   if (!parsed || typeof parsed !== 'object') {

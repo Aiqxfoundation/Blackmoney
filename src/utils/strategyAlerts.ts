@@ -135,7 +135,12 @@ export function formatTruePricePosition(analysis: SingleTimeframeAnalysis): stri
       mainPos = 'Below Main Entry';
     }
   } else {
-    mainPos = 'Neutral Range';
+    const pos = (price - fib.bottomPrice) / span;
+    if (pos > 1.01) mainPos = 'Above Range Resistance';
+    else if (pos < -0.01) mainPos = 'Below Range Support';
+    else if (pos >= 0.72) mainPos = 'Near Range High';
+    else if (pos <= 0.28) mainPos = 'Near Range Low';
+    else mainPos = 'Mid Horizontal Range';
   }
 
   if (analysis.extraFibonacci) {
@@ -883,7 +888,7 @@ export function evaluateLiveStrategyAlert(params: {
       xFib &&
         fib &&
         analysis.primaryTarget !== null &&
-        Math.abs(analysis.primaryTarget - fib.fib2361) <= Math.max(fib.fib2361 * 0.015, 1)
+        Math.abs(analysis.primaryTarget - fib.fib2361) <= Math.max(fib.fib2361 * 0.015, 1e-12)
     );
     return {
       code: 'FORMING_BREAK_BULLISH_REVIVED',
@@ -1035,7 +1040,7 @@ export function evaluateLiveStrategyAlert(params: {
         bm.formingUpperBand !== null &&
         analysis.primaryTarget !== null &&
         Math.abs(analysis.primaryTarget - bm.formingUpperBand) <=
-          Math.max(bm.formingUpperBand * 0.015, 1)
+          Math.max(bm.formingUpperBand * 0.015, 1e-12)
     );
 
     return {
@@ -1147,7 +1152,7 @@ export function evaluateLiveStrategyAlert(params: {
         bm.formingLowerBand !== null &&
         analysis.primaryTarget !== null &&
         Math.abs(analysis.primaryTarget - bm.formingLowerBand) <=
-          Math.max(bm.formingLowerBand * 0.015, 1)
+          Math.max(bm.formingLowerBand * 0.015, 1e-12)
     );
 
     return {

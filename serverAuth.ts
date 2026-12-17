@@ -7,6 +7,28 @@ import type { TrackedAnalysisRecord, TrackedAnalysisStatus } from './src/types/m
 const HARDCODED_ADMIN_USERNAME_LOWER = 'bilawal';
 const HARDCODED_ADMIN_PHONE = '+923166695606';
 const HARDCODED_ADMIN_DIGITS = '923166695606';
+const VERIFICATION_ADMIN_WHATSAPP_NUMBER = '+923166698983';
+const VERIFICATION_REQUEST_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+export type VerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
+
+export interface UserCreditLedgerItem {
+  id: string;
+  delta: number;
+  reason: string;
+  createdAt: number;
+}
+
+export interface UserTaskState {
+  claimed: boolean;
+  claimedAt: number | null;
+}
+
+export interface UserTasksMap {
+  followWhatsapp: UserTaskState;
+  followX: UserTaskState;
+  inviteThree: UserTaskState;
+}
 
 export interface PublicAuthUser {
   id: string;
@@ -15,6 +37,15 @@ export interface PublicAuthUser {
   premiumActive: boolean;
   isAdmin: boolean;
   twoFactorEnabled?: boolean;
+  credits: number;
+  unlimitedAccess: boolean;
+  referralCode: string;
+  verificationStatus: VerificationStatus;
+  isVerified: boolean;
+  verificationRequestedAt: number | null;
+  verifiedAt: number | null;
+  verificationNote: string | null;
+  dailyLockedPairs: string[];
 }
 
 interface StoredUser {
@@ -27,6 +58,23 @@ interface StoredUser {
   isAdmin?: boolean;
   createdAt: number;
   activatedAt: number | null;
+  referralCode?: string;
+  referredByUserId?: string | null;
+  referredByUsername?: string | null;
+  credits?: number;
+  lastCheckinDay?: string | null;
+  lastCheckinAt?: number | null;
+  checkinStreak?: number;
+  verificationStatus?: VerificationStatus;
+  verificationRequestedAt?: number | null;
+  verifiedAt?: number | null;
+  verificationSubmittedUsername?: string | null;
+  verificationSubmittedPhone?: string | null;
+  verificationNote?: string | null;
+  tasks?: Partial<UserTasksMap>;
+  creditLedger?: UserCreditLedgerItem[];
+  dailyLockDay?: string;
+  dailyLockedPairs?: string[];
 }
 
 export type AccessCodeStatus = 'UNUSED' | 'REDEEMED' | 'REVOKED';
@@ -89,11 +137,13 @@ const usedTotpSteps = new Map<string, number>();
 
 function checkAuthRateLimit(req: Request, res: Response, maxAttempts = 25): boolean {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const bucket = req.path || 'auth';
+  const key = `${bucket}:${ip}`;
   const now = Date.now();
-  const existing = authAttempts.get(ip);
+  const existing = authAttempts.get(key);
   if (!existing || now > existing.resetAt) {
     if (authAttempts.size > 500) authAttempts.clear();
-    authAttempts.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    authAttempts.set(key, { count: 1, resetAt: now + 5 * 60 * 1000 });
     return true;
   }
   if (existing.count >= maxAttempts) {
@@ -416,15 +466,129 @@ function generateRecoveryCodes(count = 6): { plaintext: string[]; hashes: string
   return { plaintext, hashes };
 }
 
+const WELCOME_CREDITS = 3;
+const DAILY_CHECKIN_REWARD = 3;
+const WHATSAPP_TASK_REWARD = 3;
+const REFERRAL_SIGNUP_REWARD = 2;
+const INVITE_THREE_BONUS = 10;
+const REFERRAL_CODE_REGEX = /^[A-Z0-9]{4,16}$/;
+const VALID_VERIFICATION_STATUSES = new Set<VerificationStatus>([
+  'UNVERIFIED',
+  'PENDING',
+  'VERIFIED',
+  'REJECTED',
+]);
+
+function resolveVerificationStatus(u: StoredUser): VerificationStatus {
+  if (isHardcodedAdminIdentity(u.username, u.phoneNormalized) || u.premiumActive) {
+    return 'VERIFIED';
+  }
+  if (u.verificationStatus && VALID_VERIFICATION_STATUSES.has(u.verificationStatus)) {
+    return u.verificationStatus;
+  }
+  return 'UNVERIFIED';
+}
+
+function isUserVerified(u: StoredUser): boolean {
+  return resolveVerificationStatus(u) === 'VERIFIED';
+}
+
+function getUtcDayKey(ts = Date.now()): string {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+function getPreviousUtcDayKey(dayKey: string): string {
+  const date = new Date(`${dayKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function generateUniqueReferralCode(existingCodes: Set<string>): string {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const bytes = crypto.randomBytes(6);
+    let suffix = '';
+    for (const b of bytes) {
+      suffix += CODE_ALPHABET[b % CODE_ALPHABET.length];
+    }
+    const candidate = `BM${suffix}`;
+    if (!existingCodes.has(candidate)) {
+      existingCodes.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = `BM${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  existingCodes.add(fallback);
+  return fallback;
+}
+
+function normalizeUserTasks(raw?: Partial<UserTasksMap>): UserTasksMap {
+  return {
+    followWhatsapp: {
+      claimed: Boolean(raw?.followWhatsapp?.claimed),
+      claimedAt: typeof raw?.followWhatsapp?.claimedAt === 'number' ? raw.followWhatsapp.claimedAt : null,
+    },
+    followX: {
+      claimed: Boolean(raw?.followX?.claimed),
+      claimedAt: typeof raw?.followX?.claimedAt === 'number' ? raw.followX.claimedAt : null,
+    },
+    inviteThree: {
+      claimed: Boolean(raw?.inviteThree?.claimed),
+      claimedAt: typeof raw?.inviteThree?.claimedAt === 'number' ? raw.inviteThree.claimedAt : null,
+    },
+  };
+}
+
+function appendUserLedger(
+  existing: UserCreditLedgerItem[] | undefined,
+  delta: number,
+  reason: string,
+  createdAt = Date.now()
+): UserCreditLedgerItem[] {
+  const list = Array.isArray(existing) ? existing : [];
+  const next: UserCreditLedgerItem = {
+    id: crypto.randomUUID(),
+    delta,
+    reason: reason.slice(0, 96),
+    createdAt,
+  };
+  return [next, ...list].slice(0, 40);
+}
+
+function getUserDailyLockedPairs(u: StoredUser, todayUtc = getUtcDayKey()): string[] {
+  if (u.dailyLockDay !== todayUtc || !Array.isArray(u.dailyLockedPairs)) {
+    return [];
+  }
+  return u.dailyLockedPairs
+    .filter((entry): entry is string => typeof entry === 'string' && entry.includes(':'))
+    .map((entry) => entry.trim());
+}
+
 function toPublicUser(u: StoredUser, twoFactorEnabled = false): PublicAuthUser {
   const admin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
+  const premium = admin ? true : u.premiumActive;
+  const verificationStatus = resolveVerificationStatus(u);
   return {
     id: u.id,
     username: u.username,
     phoneMasked: maskPhone(u.phoneNormalized),
-    premiumActive: admin ? true : u.premiumActive,
+    premiumActive: premium,
     isAdmin: admin,
     ...(admin ? { twoFactorEnabled } : {}),
+    credits: typeof u.credits === 'number' && Number.isFinite(u.credits) ? Math.max(0, Math.floor(u.credits)) : WELCOME_CREDITS,
+    unlimitedAccess: premium,
+    referralCode: typeof u.referralCode === 'string' && u.referralCode ? u.referralCode : '',
+    verificationStatus,
+    isVerified: verificationStatus === 'VERIFIED',
+    verificationRequestedAt:
+      typeof u.verificationRequestedAt === 'number' ? u.verificationRequestedAt : null,
+    verifiedAt:
+      verificationStatus === 'VERIFIED'
+        ? typeof u.verifiedAt === 'number'
+          ? u.verifiedAt
+          : u.activatedAt ?? u.createdAt
+        : null,
+    verificationNote: typeof u.verificationNote === 'string' && u.verificationNote ? u.verificationNote : null,
+    dailyLockedPairs: getUserDailyLockedPairs(u),
   };
 }
 
@@ -588,22 +752,89 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       };
 
       let mutated = false;
+      const usedReferralCodes = new Set<string>(
+        users
+          .map((u) => (typeof u.referralCode === 'string' ? u.referralCode.trim().toUpperCase() : ''))
+          .filter((code) => REFERRAL_CODE_REGEX.test(code))
+      );
+
       const normalizedUsers = users.map((u) => {
         const shouldBeAdmin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
         const nextIsAdmin = shouldBeAdmin;
         const nextPremium = shouldBeAdmin ? true : Boolean(u.premiumActive);
         const nextActivatedAt = shouldBeAdmin ? u.activatedAt ?? Date.now() : u.activatedAt ?? null;
+        const hasValidReferralCode =
+          typeof u.referralCode === 'string' && REFERRAL_CODE_REGEX.test(u.referralCode.trim().toUpperCase());
+        const nextReferralCode = hasValidReferralCode
+          ? u.referralCode!.trim().toUpperCase()
+          : generateUniqueReferralCode(usedReferralCodes);
+        const nextCredits =
+          typeof u.credits === 'number' && Number.isFinite(u.credits)
+            ? Math.max(0, Math.floor(u.credits))
+            : WELCOME_CREDITS;
+        const nextTasks = normalizeUserTasks(u.tasks);
+        const nextLedger = Array.isArray(u.creditLedger) ? u.creditLedger : [];
+        const nextStreak =
+          typeof u.checkinStreak === 'number' && Number.isFinite(u.checkinStreak)
+            ? Math.max(0, Math.floor(u.checkinStreak))
+            : 0;
+        const nextLastCheckinDay = typeof u.lastCheckinDay === 'string' ? u.lastCheckinDay : null;
+        const nextLastCheckinAt = typeof u.lastCheckinAt === 'number' ? u.lastCheckinAt : null;
+        const nextVerificationStatus: VerificationStatus = shouldBeAdmin || nextPremium
+          ? 'VERIFIED'
+          : u.verificationStatus && VALID_VERIFICATION_STATUSES.has(u.verificationStatus)
+            ? u.verificationStatus
+            : 'UNVERIFIED';
+        const nextVerificationRequestedAt =
+          typeof u.verificationRequestedAt === 'number' ? u.verificationRequestedAt : null;
+        const nextVerifiedAt =
+          nextVerificationStatus === 'VERIFIED'
+            ? typeof u.verifiedAt === 'number'
+              ? u.verifiedAt
+              : nextActivatedAt ?? u.createdAt
+            : null;
+        const nextSubmittedUsername =
+          typeof u.verificationSubmittedUsername === 'string' ? u.verificationSubmittedUsername : null;
+        const nextSubmittedPhone =
+          typeof u.verificationSubmittedPhone === 'string' ? u.verificationSubmittedPhone : null;
+        const nextVerificationNote =
+          typeof u.verificationNote === 'string' ? u.verificationNote : null;
+        const hasLegacyBinanceUid = Object.prototype.hasOwnProperty.call(u, 'binanceUid');
+
         if (
           u.isAdmin !== nextIsAdmin ||
           u.premiumActive !== nextPremium ||
-          u.activatedAt !== nextActivatedAt
+          u.activatedAt !== nextActivatedAt ||
+          u.referralCode !== nextReferralCode ||
+          u.credits !== nextCredits ||
+          u.verificationStatus !== nextVerificationStatus ||
+          hasLegacyBinanceUid ||
+          !u.tasks ||
+          !Array.isArray(u.creditLedger)
         ) {
           mutated = true;
+          const rest = { ...u } as Record<string, unknown>;
+          delete rest.binanceUid;
           return {
-            ...u,
+            ...(rest as unknown as StoredUser),
             isAdmin: nextIsAdmin,
             premiumActive: nextPremium,
             activatedAt: nextActivatedAt,
+            referralCode: nextReferralCode,
+            referredByUserId: u.referredByUserId ?? null,
+            referredByUsername: u.referredByUsername ?? null,
+            credits: nextCredits,
+            lastCheckinDay: nextLastCheckinDay,
+            lastCheckinAt: nextLastCheckinAt,
+            checkinStreak: nextStreak,
+            verificationStatus: nextVerificationStatus,
+            verificationRequestedAt: nextVerificationRequestedAt,
+            verifiedAt: nextVerifiedAt,
+            verificationSubmittedUsername: nextSubmittedUsername,
+            verificationSubmittedPhone: nextSubmittedPhone,
+            verificationNote: nextVerificationNote,
+            tasks: nextTasks,
+            creditLedger: nextLedger,
           };
         }
         return u;
@@ -750,10 +981,18 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       const raw = fs.readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(raw) as unknown;
       if (!Array.isArray(parsed)) return [];
-      return parsed
+      const todayUtc = getUtcDayKey();
+      const sanitized = parsed
         .map((item) => sanitizeHistoryRecord(item, item as TrackedAnalysisRecord))
         .filter((x): x is TrackedAnalysisRecord => x !== null)
         .sort((a, b) => b.updatedAt - a.updatedAt);
+
+      // Automatically expire positions from previous UTC days once the new UTC day begins
+      const activeToday = sanitized.filter((rec) => getUtcDayKey(rec.lockedAt) === todayUtc);
+      if (activeToday.length !== sanitized.length) {
+        writeUserHistory(userId, activeToday);
+      }
+      return activeToday;
     } catch {
       return [];
     }
@@ -872,12 +1111,15 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       username?: unknown;
       phone?: unknown;
       password?: unknown;
+      referralCode?: unknown;
     };
 
     const usernameRaw = typeof body?.username === 'string' ? body.username : '';
     const phoneRaw = typeof body?.phone === 'string' ? body.phone : '';
     const phoneNormalized = normalizePhone(phoneRaw);
     const password = typeof body?.password === 'string' ? body.password.trim() : '';
+    const referralCodeInput =
+      typeof body?.referralCode === 'string' ? body.referralCode.trim().toUpperCase() : '';
 
     if (/\s/.test(usernameRaw)) {
       res.status(400).json({
@@ -953,9 +1195,25 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
 
     const isAdmin = isHardcodedAdminIdentity(username, phoneNormalized);
     const now = Date.now();
+    const existingReferralCodes = new Set<string>(
+      store.users
+        .map((u) => (typeof u.referralCode === 'string' ? u.referralCode.trim().toUpperCase() : ''))
+        .filter(Boolean)
+    );
+
+    let referrerIdx = -1;
+    if (referralCodeInput && REFERRAL_CODE_REGEX.test(referralCodeInput)) {
+      referrerIdx = store.users.findIndex(
+        (u) => (u.referralCode || '').toUpperCase() === referralCodeInput
+      );
+    }
+
+    const referrer = referrerIdx >= 0 ? store.users[referrerIdx] : null;
+    const newUserId = crypto.randomUUID();
+    const startingLedger = appendUserLedger([], WELCOME_CREDITS, 'Welcome bonus credits', now);
 
     const newUser: StoredUser = {
-      id: crypto.randomUUID(),
+      id: newUserId,
       username,
       usernameLower,
       phoneNormalized,
@@ -964,7 +1222,39 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       isAdmin,
       createdAt: now,
       activatedAt: isAdmin ? now : null,
+      referralCode: generateUniqueReferralCode(existingReferralCodes),
+      referredByUserId: referrer ? referrer.id : null,
+      referredByUsername: referrer ? referrer.username : null,
+      credits: WELCOME_CREDITS,
+      lastCheckinDay: null,
+      lastCheckinAt: null,
+      checkinStreak: 0,
+      verificationStatus: isAdmin ? 'VERIFIED' : 'UNVERIFIED',
+      verificationRequestedAt: null,
+      verifiedAt: isAdmin ? now : null,
+      verificationSubmittedUsername: null,
+      verificationSubmittedPhone: null,
+      verificationNote: null,
+      tasks: normalizeUserTasks(),
+      creditLedger: startingLedger,
     };
+
+    if (referrerIdx >= 0 && referrer) {
+      const currentReferrerCredits =
+        typeof referrer.credits === 'number' && Number.isFinite(referrer.credits)
+          ? referrer.credits
+          : WELCOME_CREDITS;
+      store.users[referrerIdx] = {
+        ...referrer,
+        credits: currentReferrerCredits + REFERRAL_SIGNUP_REWARD,
+        creditLedger: appendUserLedger(
+          referrer.creditLedger,
+          REFERRAL_SIGNUP_REWARD,
+          `Referral signup · ${username}`,
+          now
+        ),
+      };
+    }
 
     const secret = getSessionSecret(store);
     store.users.push(newUser);
@@ -1081,6 +1371,9 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         ...targetUser,
         premiumActive: true,
         activatedAt: targetUser.activatedAt ?? now,
+        verificationStatus: 'VERIFIED',
+        verifiedAt: targetUser.verifiedAt ?? now,
+        verificationNote: null,
       };
       const secret = getSessionSecret(store);
       writeStore(store);
@@ -1118,6 +1411,9 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         ...store.users[userIndex],
         premiumActive: true,
         activatedAt: store.users[userIndex].activatedAt ?? now,
+        verificationStatus: 'VERIFIED',
+        verifiedAt: store.users[userIndex].verifiedAt ?? now,
+        verificationNote: null,
       };
       const secret = getSessionSecret(store);
       writeStore(store);
@@ -1286,23 +1582,39 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     res.json({ locked: true });
   });
 
+  function toAdminManagedUser(u: StoredUser) {
+    const isAdmin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
+    const verificationStatus = resolveVerificationStatus(u);
+    return {
+      id: u.id,
+      username: u.username,
+      phone: u.phoneNormalized,
+      phoneMasked: maskPhone(u.phoneNormalized),
+      premiumActive: isAdmin ? true : u.premiumActive,
+      isAdmin,
+      createdAt: u.createdAt,
+      activatedAt: u.activatedAt,
+      verificationStatus,
+      isVerified: verificationStatus === 'VERIFIED',
+      verificationRequestedAt:
+        typeof u.verificationRequestedAt === 'number' ? u.verificationRequestedAt : null,
+      verifiedAt:
+        verificationStatus === 'VERIFIED'
+          ? typeof u.verifiedAt === 'number'
+            ? u.verifiedAt
+            : u.activatedAt ?? u.createdAt
+          : null,
+      verificationSubmittedUsername: u.verificationSubmittedUsername ?? null,
+      verificationSubmittedPhone: u.verificationSubmittedPhone ?? null,
+      verificationNote: u.verificationNote ?? null,
+    };
+  }
+
   app.get('/api/admin/overview', requireAdminAuth, requireAdmin2FA, (_req, res) => {
     const store = readStore();
     const users = [...store.users]
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((u) => {
-        const isAdmin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
-        return {
-          id: u.id,
-          username: u.username,
-          phone: u.phoneNormalized,
-          phoneMasked: maskPhone(u.phoneNormalized),
-          premiumActive: isAdmin ? true : u.premiumActive,
-          isAdmin,
-          createdAt: u.createdAt,
-          activatedAt: u.activatedAt,
-        };
-      });
+      .map((u) => toAdminManagedUser(u));
 
     const accessCodes = [...store.accessCodes]
       .sort((a, b) => b.createdAt - a.createdAt)
@@ -1323,11 +1635,14 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         totalUsers: users.length,
         premiumUsers: users.filter((u) => u.premiumActive).length,
         pendingUsers: users.filter((u) => !u.premiumActive).length,
+        pendingVerifications: users.filter((u) => u.verificationStatus === 'PENDING').length,
+        verifiedUsers: users.filter((u) => u.verificationStatus === 'VERIFIED').length,
         unusedCodes: accessCodes.filter((c) => c.status === 'UNUSED').length,
         redeemedCodes: accessCodes.filter((c) => c.status === 'REDEEMED').length,
         revokedCodes: accessCodes.filter((c) => c.status === 'REVOKED').length,
         adminUsername: 'Bilawal',
         adminPhone: HARDCODED_ADMIN_PHONE,
+        adminVerificationWhatsapp: VERIFICATION_ADMIN_WHATSAPP_NUMBER,
         remainingRecoveryCodes: store.adminTwoFactor.recoveryCodesHashes.length,
       },
       accessCodeConfig: {
@@ -1454,25 +1769,73 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     const nextPremium = body.premiumActive;
+    const now = Date.now();
     store.users[idx] = {
       ...store.users[idx],
       premiumActive: nextPremium,
-      activatedAt: nextPremium ? store.users[idx].activatedAt ?? Date.now() : null,
+      activatedAt: nextPremium ? store.users[idx].activatedAt ?? now : null,
+      ...(nextPremium
+        ? {
+            verificationStatus: 'VERIFIED' as const,
+            verifiedAt: store.users[idx].verifiedAt ?? now,
+            verificationNote: null,
+          }
+        : {}),
     };
     writeStore(store);
 
-    const updated = store.users[idx];
     res.json({
-      user: {
-        id: updated.id,
-        username: updated.username,
-        phone: updated.phoneNormalized,
-        phoneMasked: maskPhone(updated.phoneNormalized),
-        premiumActive: updated.premiumActive,
-        isAdmin: false,
-        createdAt: updated.createdAt,
-        activatedAt: updated.activatedAt,
-      },
+      user: toAdminManagedUser(store.users[idx]),
+    });
+  });
+
+  app.post('/api/admin/users/:userId/verification', requireAdminAuth, requireAdmin2FA, (req, res) => {
+    const { userId } = req.params;
+    if (!SAFE_USER_ID_REGEX.test(userId)) {
+      res.status(400).json({ error: 'Invalid user identifier.' });
+      return;
+    }
+    const body = req.body as { action?: unknown; reason?: unknown };
+    const action = typeof body?.action === 'string' ? body.action.trim().toUpperCase() : '';
+    if (action !== 'APPROVE' && action !== 'REJECT') {
+      res.status(400).json({ error: 'Verification action must be APPROVE or REJECT.' });
+      return;
+    }
+
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === userId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+    if (isHardcodedAdminIdentity(store.users[idx].username, store.users[idx].phoneNormalized)) {
+      res.status(400).json({ error: 'Primary administrator verification status cannot be altered.' });
+      return;
+    }
+
+    const now = Date.now();
+    if (action === 'APPROVE') {
+      store.users[idx] = {
+        ...store.users[idx],
+        verificationStatus: 'VERIFIED',
+        verifiedAt: now,
+        verificationNote: null,
+      };
+    } else {
+      const reasonRaw = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 140) : '';
+      store.users[idx] = {
+        ...store.users[idx],
+        verificationStatus: 'REJECTED',
+        verifiedAt: null,
+        verificationNote:
+          reasonRaw ||
+          'Submitted username or phone number did not match your WhatsApp verification message.',
+      };
+    }
+    writeStore(store);
+
+    res.json({
+      user: toAdminManagedUser(store.users[idx]),
     });
   });
 
@@ -1608,6 +1971,29 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       return;
     }
 
+    const todayUtc = getUtcDayKey();
+    if (getUtcDayKey(clean.lockedAt) !== todayUtc) {
+      res.status(400).json({ error: 'Expired UTC day analysis records cannot be saved.' });
+      return;
+    }
+
+    if (!existing && clean.status !== 'ARCHIVED') {
+      const alreadyActiveToday = records.some(
+        (item) =>
+          item.id !== clean.id &&
+          item.symbol === clean.symbol &&
+          item.timeframe === clean.timeframe &&
+          item.status !== 'ARCHIVED'
+      );
+      if (alreadyActiveToday) {
+        res.status(409).json({
+          error: `${clean.symbol} (${clean.timeframe.toUpperCase()}) is already analyzed & locked until 00:00 UTC reset.`,
+          code: 'UTC_DAY_LOCKED',
+        });
+        return;
+      }
+    }
+
     let updatedRecords = [...records];
 
     // Ensure at most one active/locked record per (symbol, timeframe) when starting/updating active tracking
@@ -1718,6 +2104,448 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     res.json({
       deletedId: recordId,
       records: readUserHistory(userId),
+    });
+  });
+
+  // =========================================================================
+  // Profile, Tasks, Daily Check-In, Referral Team, WhatsApp Verification & Credits
+  // =========================================================================
+
+  function buildProfilePayload(store: AuthStoreData, u: StoredUser) {
+    const todayUtc = getUtcDayKey();
+    const invitedTeam = store.users
+      .filter((member) => member.referredByUserId === u.id)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((member) => ({
+        id: member.id,
+        username: member.username,
+        phoneMasked: maskPhone(member.phoneNormalized),
+        joinedAt: member.createdAt,
+        premiumActive: Boolean(
+          member.premiumActive || isHardcodedAdminIdentity(member.username, member.phoneNormalized)
+        ),
+      }));
+
+    const tasks = normalizeUserTasks(u.tasks);
+    const lastDay = typeof u.lastCheckinDay === 'string' ? u.lastCheckinDay : null;
+    const yesterdayUtc = getPreviousUtcDayKey(todayUtc);
+    const effectiveStreak =
+      lastDay === todayUtc || lastDay === yesterdayUtc
+        ? Math.max(0, Math.floor(u.checkinStreak ?? 0))
+        : 0;
+    const verificationStatus = resolveVerificationStatus(u);
+
+    return {
+      user: toPublicUser(u, store.adminTwoFactor.enabled),
+      profile: {
+        credits:
+          typeof u.credits === 'number' && Number.isFinite(u.credits)
+            ? Math.max(0, Math.floor(u.credits))
+            : WELCOME_CREDITS,
+        unlimitedAccess: Boolean(
+          u.premiumActive || isHardcodedAdminIdentity(u.username, u.phoneNormalized)
+        ),
+        referralCode: u.referralCode || '',
+        referredByUsername: u.referredByUsername ?? null,
+        verification: {
+          status: verificationStatus,
+          isVerified: verificationStatus === 'VERIFIED',
+          adminWhatsappNumber: VERIFICATION_ADMIN_WHATSAPP_NUMBER,
+          requestedAt:
+            typeof u.verificationRequestedAt === 'number' ? u.verificationRequestedAt : null,
+          cooldownEndsAt:
+            verificationStatus === 'PENDING' && typeof u.verificationRequestedAt === 'number'
+              ? u.verificationRequestedAt + VERIFICATION_REQUEST_COOLDOWN_MS
+              : null,
+          verifiedAt:
+            verificationStatus === 'VERIFIED'
+              ? typeof u.verifiedAt === 'number'
+                ? u.verifiedAt
+                : u.activatedAt ?? u.createdAt
+              : null,
+          submittedUsername:
+            typeof u.verificationSubmittedUsername === 'string'
+              ? u.verificationSubmittedUsername
+              : null,
+          submittedPhone:
+            typeof u.verificationSubmittedPhone === 'string'
+              ? u.verificationSubmittedPhone
+              : null,
+          registeredPhone: u.phoneNormalized,
+          note: typeof u.verificationNote === 'string' ? u.verificationNote : null,
+        },
+        dailyCheckin: {
+          todayUtc,
+          claimedToday: lastDay === todayUtc,
+          lastCheckinAt: typeof u.lastCheckinAt === 'number' ? u.lastCheckinAt : null,
+          streak: effectiveStreak,
+          rewardPerDay: DAILY_CHECKIN_REWARD,
+        },
+        tasks: {
+          followWhatsapp: {
+            ...tasks.followWhatsapp,
+            reward: WHATSAPP_TASK_REWARD,
+          },
+          followX: {
+            ...tasks.followX,
+            enabled: false,
+          },
+          inviteThree: {
+            ...tasks.inviteThree,
+            progress: invitedTeam.length,
+            target: 3,
+            reward: INVITE_THREE_BONUS,
+          },
+        },
+      },
+      invitedTeam,
+      ledger: Array.isArray(u.creditLedger) ? u.creditLedger.slice(0, 30) : [],
+    };
+  }
+
+  app.get('/api/user/profile', requireAuth, (req: AuthenticatedRequest, res) => {
+    const store = readStore();
+    const user = store.users.find((u) => u.id === req.authUser!.id);
+    if (!user) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+    res.json(buildProfilePayload(store, user));
+  });
+
+  app.post('/api/user/profile/verification/request', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 20)) return;
+    const body = (req.body ?? {}) as { username?: unknown; phone?: unknown };
+    const usernameInput = typeof body?.username === 'string' ? body.username.trim() : '';
+    const phoneInputRaw = typeof body?.phone === 'string' ? body.phone.trim() : '';
+
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === req.authUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    const user = store.users[idx];
+    if (isUserVerified(user)) {
+      res.status(409).json({ error: 'Your account is already verified.' });
+      return;
+    }
+
+    const now = Date.now();
+    if (
+      user.verificationStatus === 'PENDING' &&
+      typeof user.verificationRequestedAt === 'number' &&
+      now < user.verificationRequestedAt + VERIFICATION_REQUEST_COOLDOWN_MS
+    ) {
+      const cooldownEndsAt = user.verificationRequestedAt + VERIFICATION_REQUEST_COOLDOWN_MS;
+      const remainingMs = Math.max(0, cooldownEndsAt - now);
+      const totalMins = Math.max(1, Math.ceil(remainingMs / 60_000));
+      const hours = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      const remainingLabel = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+      res.status(429).json({
+        error: `Verification request already submitted. You may submit a new request after ${remainingLabel}.`,
+        cooldownEndsAt,
+      });
+      return;
+    }
+
+    if (usernameInput || phoneInputRaw) {
+      const phoneInputNormalized = normalizePhone(phoneInputRaw);
+      if (!usernameInput || !phoneInputRaw || !PHONE_REGEX.test(phoneInputNormalized)) {
+        res.status(400).json({
+          error: 'Enter both your exact registered username and registered phone number.',
+        });
+        return;
+      }
+
+      const usernameMatches = usernameInput.toLowerCase() === user.usernameLower;
+      const phoneMatches =
+        phoneCanonicalDigits(phoneInputNormalized) === phoneCanonicalDigits(user.phoneNormalized);
+
+      if (!usernameMatches || !phoneMatches) {
+        res.status(400).json({
+          error:
+            'Username and exact phone number must match the account registered with BLACKMONEY.',
+        });
+        return;
+      }
+    }
+
+    store.users[idx] = {
+      ...user,
+      verificationStatus: 'PENDING',
+      verificationRequestedAt: now,
+      verificationSubmittedUsername: user.username,
+      verificationSubmittedPhone: user.phoneNormalized,
+      verificationNote: null,
+    };
+    writeStore(store);
+
+    res.json(buildProfilePayload(store, store.users[idx]));
+  });
+
+  app.post('/api/user/profile/checkin', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 30)) return;
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === req.authUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    const user = store.users[idx];
+    if (!isUserVerified(user)) {
+      res.status(403).json({
+        error:
+          'Account verification is required before claiming Daily Check-In. Complete ownership verification in your Profile.',
+        code: 'VERIFICATION_REQUIRED',
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const todayUtc = getUtcDayKey(now);
+    const yesterdayUtc = getPreviousUtcDayKey(todayUtc);
+
+    if (user.lastCheckinDay === todayUtc) {
+      res.status(409).json({
+        error: 'Daily check-in already claimed today. Come back tomorrow UTC for +3 free credits.',
+      });
+      return;
+    }
+
+    const currentCredits =
+      typeof user.credits === 'number' && Number.isFinite(user.credits)
+        ? Math.max(0, Math.floor(user.credits))
+        : WELCOME_CREDITS;
+    const nextStreak =
+      user.lastCheckinDay === yesterdayUtc
+        ? Math.max(1, Math.floor(user.checkinStreak ?? 0) + 1)
+        : 1;
+
+    store.users[idx] = {
+      ...user,
+      credits: currentCredits + DAILY_CHECKIN_REWARD,
+      lastCheckinDay: todayUtc,
+      lastCheckinAt: now,
+      checkinStreak: nextStreak,
+      creditLedger: appendUserLedger(
+        user.creditLedger,
+        DAILY_CHECKIN_REWARD,
+        `Daily Check-In (${todayUtc} UTC)`,
+        now
+      ),
+    };
+    writeStore(store);
+
+    res.json({
+      awarded: DAILY_CHECKIN_REWARD,
+      ...buildProfilePayload(store, store.users[idx]),
+    });
+  });
+
+  app.post('/api/user/profile/tasks/claim', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 30)) return;
+    const body = req.body as { taskId?: unknown };
+    const taskId = typeof body?.taskId === 'string' ? body.taskId.trim() : '';
+
+    if (taskId === 'x_account') {
+      res.status(403).json({
+        error: 'Follow X task is currently turned off until the official X link is added.',
+      });
+      return;
+    }
+
+    if (taskId !== 'whatsapp' && taskId !== 'invite_3') {
+      res.status(400).json({ error: 'Unknown profile task identifier.' });
+      return;
+    }
+
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === req.authUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    const user = store.users[idx];
+    if (!isUserVerified(user)) {
+      res.status(403).json({
+        error:
+          'Account verification is required before claiming rewards. Complete ownership verification in your Profile.',
+        code: 'VERIFICATION_REQUIRED',
+      });
+      return;
+    }
+
+    const tasks = normalizeUserTasks(user.tasks);
+    const now = Date.now();
+    const currentCredits =
+      typeof user.credits === 'number' && Number.isFinite(user.credits)
+        ? Math.max(0, Math.floor(user.credits))
+        : WELCOME_CREDITS;
+
+    if (taskId === 'whatsapp') {
+      if (tasks.followWhatsapp.claimed) {
+        res.status(409).json({ error: 'WhatsApp channel task reward has already been claimed.' });
+        return;
+      }
+      store.users[idx] = {
+        ...user,
+        credits: currentCredits + WHATSAPP_TASK_REWARD,
+        tasks: {
+          ...tasks,
+          followWhatsapp: { claimed: true, claimedAt: now },
+        },
+        creditLedger: appendUserLedger(
+          user.creditLedger,
+          WHATSAPP_TASK_REWARD,
+          'Task completed · Follow WhatsApp',
+          now
+        ),
+      };
+      writeStore(store);
+      res.json({
+        awarded: WHATSAPP_TASK_REWARD,
+        ...buildProfilePayload(store, store.users[idx]),
+      });
+      return;
+    }
+
+    // invite_3 milestone
+    if (tasks.inviteThree.claimed) {
+      res.status(409).json({ error: 'Invite 3 Users milestone reward has already been claimed.' });
+      return;
+    }
+    const invitedCount = store.users.filter((member) => member.referredByUserId === user.id).length;
+    if (invitedCount < 3) {
+      res.status(400).json({
+        error: `Invite ${3 - invitedCount} more user${3 - invitedCount === 1 ? '' : 's'} to unlock this +${INVITE_THREE_BONUS} credits reward.`,
+      });
+      return;
+    }
+
+    store.users[idx] = {
+      ...user,
+      credits: currentCredits + INVITE_THREE_BONUS,
+      tasks: {
+        ...tasks,
+        inviteThree: { claimed: true, claimedAt: now },
+      },
+      creditLedger: appendUserLedger(
+        user.creditLedger,
+        INVITE_THREE_BONUS,
+        'Task completed · Invite 3 Users',
+        now
+      ),
+    };
+    writeStore(store);
+    res.json({
+      awarded: INVITE_THREE_BONUS,
+      ...buildProfilePayload(store, store.users[idx]),
+    });
+  });
+
+  app.post('/api/user/credits/consume', requireAuth, (req: AuthenticatedRequest, res) => {
+    const body = req.body as { symbol?: unknown; timeframe?: unknown };
+    const symbol =
+      typeof body?.symbol === 'string' && SYMBOL_REGEX.test(body.symbol.trim().toUpperCase())
+        ? body.symbol.trim().toUpperCase()
+        : '';
+    const tfLower =
+      typeof body?.timeframe === 'string' && VALID_TIMEFRAMES.has(body.timeframe.trim().toLowerCase())
+        ? body.timeframe.trim().toLowerCase()
+        : '';
+    const timeframe = tfLower.toUpperCase();
+
+    if (!symbol || !tfLower) {
+      res.status(400).json({ error: 'Valid symbol and timeframe are required to run Analysis.' });
+      return;
+    }
+
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === req.authUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    const user = store.users[idx];
+    if (!isUserVerified(user)) {
+      res.status(403).json({
+        error:
+          'Account verification is required before running analysis. Complete ownership verification in your Profile using your registered mobile number.',
+        code: 'VERIFICATION_REQUIRED',
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const todayUtc = getUtcDayKey(now);
+    const pairKey = `${symbol}:${tfLower}`;
+    const existingLockedPairs = getUserDailyLockedPairs(user, todayUtc);
+    const hasActiveHistoryToday = readUserHistory(user.id).some(
+      (r) => r.symbol === symbol && r.timeframe === tfLower && r.status !== 'ARCHIVED'
+    );
+
+    if (existingLockedPairs.includes(pairKey) || hasActiveHistoryToday) {
+      res.status(409).json({
+        error: `${symbol} (${timeframe}) is already analyzed & locked until 00:00 UTC reset.`,
+        code: 'UTC_DAY_LOCKED',
+      });
+      return;
+    }
+
+    const nextLockedPairs = Array.from(new Set([...existingLockedPairs, pairKey]));
+    const isAdmin = isHardcodedAdminIdentity(user.username, user.phoneNormalized);
+    const hasUnlimited = isAdmin || Boolean(user.premiumActive);
+
+    if (hasUnlimited) {
+      store.users[idx] = {
+        ...user,
+        dailyLockDay: todayUtc,
+        dailyLockedPairs: nextLockedPairs,
+      };
+      writeStore(store);
+      res.json({
+        ok: true,
+        unlimited: true,
+        deducted: 0,
+        user: toPublicUser(store.users[idx], store.adminTwoFactor.enabled),
+      });
+      return;
+    }
+
+    const currentCredits =
+      typeof user.credits === 'number' && Number.isFinite(user.credits)
+        ? Math.max(0, Math.floor(user.credits))
+        : WELCOME_CREDITS;
+
+    if (currentCredits < 1) {
+      res.status(402).json({
+        error:
+          'Not enough credits (0 remaining). Claim +3 free daily credits in Profile → Balance or get Premium for unlimited analyses.',
+      });
+      return;
+    }
+
+    const reason = `Analyze · ${symbol} · ${timeframe}`;
+    store.users[idx] = {
+      ...user,
+      credits: currentCredits - 1,
+      creditLedger: appendUserLedger(user.creditLedger, -1, reason, now),
+      dailyLockDay: todayUtc,
+      dailyLockedPairs: nextLockedPairs,
+    };
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      unlimited: false,
+      deducted: 1,
+      user: toPublicUser(store.users[idx], store.adminTwoFactor.enabled),
     });
   });
 

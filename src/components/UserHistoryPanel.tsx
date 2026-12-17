@@ -7,6 +7,7 @@ interface UserHistoryPanelProps {
   records: TrackedAnalysisRecord[];
   effectiveAdvanceMode: boolean;
   loading: boolean;
+  utcResetLabel?: string;
   onOpenRecord: (symbol: string, timeframe: Timeframe) => void;
   onDeleteRecord: (recordId: string) => void;
 }
@@ -31,6 +32,7 @@ export function UserHistoryPanel({
   records,
   effectiveAdvanceMode,
   loading,
+  utcResetLabel,
   onOpenRecord,
   onDeleteRecord,
 }: UserHistoryPanelProps) {
@@ -57,36 +59,73 @@ export function UserHistoryPanel({
   return (
     <section
       aria-label="Saved Analysis History"
-      className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
+      className="w-full min-w-0 slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
     >
-      {/* Header & Inline Filters */}
-      <div className="px-4 sm:px-5 py-3 bg-[#181D25] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-[#F0B90B] shrink-0" />
-            <h2 className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap">
-              Saved History
-            </h2>
-            <span className="text-[11px] font-mono tabular-nums text-[#848E9C] whitespace-nowrap">
-              · {records.length} saved
-            </span>
-          </div>
+      {/* Row 1: Fixed Title + Search */}
+      <div className="px-4 h-12 bg-[#181D25] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <History className="w-4 h-4 text-[#F0B90B] shrink-0" />
+          <h2 className="text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap">
+            Saved History
+          </h2>
+          <span className="text-[11px] font-mono tabular-nums text-[#848E9C] whitespace-nowrap">
+            · {records.length} saved
+          </span>
+        </div>
 
-          <div className="flex items-center recessed-well p-1 rounded-lg">
+        <div className="relative shrink-0">
+          <Search className="w-3.5 h-3.5 text-[#848E9C] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter coin or timeframe..."
+            className="desk-input h-8 w-48 pl-8 pr-2.5 text-xs rounded-lg placeholder-[#5E6673]"
+          />
+        </div>
+      </div>
+
+      {/* Row 2: Hardcoded Non-Wrapping Filter Bar */}
+      <div className="px-4 h-11 bg-[#14181F] flex items-center justify-between gap-2">
+        <div className="flex items-center recessed-well p-0.5 rounded-lg gap-0.5 shrink-0">
+          {(
+            [
+              ['ALL', 'All'],
+              ['ACTIVE', 'Active'],
+              ['TARGET_REACHED', 'Target Hit'],
+              ['ARCHIVE', 'Archive'],
+            ] as Array<[StatusFilter, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setStatusFilter(key)}
+              className={`h-7 px-2 text-[11px] font-medium rounded-md cursor-pointer transition-colors whitespace-nowrap inline-flex items-center ${
+                statusFilter === key
+                  ? 'tactile-key text-[#F0B90B] font-semibold'
+                  : 'text-[#848E9C] hover:text-[#EAECEF]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {effectiveAdvanceMode && (
+          <div className="flex items-center recessed-well p-0.5 rounded-lg gap-0.5 shrink-0">
             {(
               [
                 ['ALL', 'All'],
-                ['ACTIVE', 'Active'],
-                ['TARGET_REACHED', 'Target Hit'],
-                ['ARCHIVE', 'Archive'],
-              ] as Array<[StatusFilter, string]>
+                ['LONG_TERM', 'Long'],
+                ['SHORT_TERM', 'Short'],
+              ] as Array<[ModeFilter, string]>
             ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
-                onClick={() => setStatusFilter(key)}
-                className={`h-7 px-2.5 text-[11px] font-medium rounded-md cursor-pointer transition-all whitespace-nowrap inline-flex items-center ${
-                  statusFilter === key
+                onClick={() => setModeFilter(key)}
+                className={`h-7 px-2 text-[11px] font-medium rounded-md cursor-pointer transition-colors whitespace-nowrap inline-flex items-center ${
+                  modeFilter === key
                     ? 'tactile-key text-[#F0B90B] font-semibold'
                     : 'text-[#848E9C] hover:text-[#EAECEF]'
                 }`}
@@ -95,43 +134,7 @@ export function UserHistoryPanel({
               </button>
             ))}
           </div>
-
-          {effectiveAdvanceMode && (
-            <div className="hidden sm:flex items-center recessed-well p-1 rounded-lg">
-              {(
-                [
-                  ['ALL', 'All'],
-                  ['LONG_TERM', 'Long-Term'],
-                  ['SHORT_TERM', 'Short-Term'],
-                ] as Array<[ModeFilter, string]>
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setModeFilter(key)}
-                  className={`h-7 px-2.5 text-[11px] font-medium rounded-md cursor-pointer transition-all whitespace-nowrap inline-flex items-center ${
-                    modeFilter === key
-                      ? 'tactile-key text-[#F0B90B] font-semibold'
-                      : 'text-[#848E9C] hover:text-[#EAECEF]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-[#848E9C] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter coin or timeframe..."
-            className="desk-input h-8 w-44 sm:w-52 pl-8 pr-2.5 text-xs rounded-lg placeholder-[#5E6673]"
-          />
-        </div>
+        )}
       </div>
 
       {/* Compact History List */}
@@ -139,18 +142,18 @@ export function UserHistoryPanel({
         {loading && records.length === 0 ? (
           <div className="p-3 space-y-2">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-14 bg-[#1E2329] rounded-lg animate-pulse" />
+              <div key={i} className="h-14 bg-[#181D25] rounded-lg" />
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="py-9 px-4 text-center space-y-1">
+          <div className="py-10 px-4 text-center space-y-1">
             <div className="text-xs font-semibold text-[#EAECEF]">
               {records.length > 0 ? 'No Matching Saved Setups' : 'No Saved Analyses Yet'}
             </div>
             <p className="text-xs text-[#848E9C]">
               {records.length > 0
                 ? 'Clear the search box or adjust the status filter above.'
-                : 'Open any pair on Chart & Desk and click Analyze to track setups here.'}
+                : 'Open any pair on Chart and click Analyze to track setups here.'}
             </p>
           </div>
         ) : (
@@ -170,7 +173,7 @@ export function UserHistoryPanel({
                     </span>
                     <span className={st.tone}>{st.label}</span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                  <div className="flex items-center gap-1.5 text-[11px] truncate">
                     <span
                       className={`font-semibold ${
                         rec.setupDirection === 'LONG'
@@ -212,7 +215,7 @@ export function UserHistoryPanel({
                   <button
                     type="button"
                     onClick={() => onOpenRecord(rec.symbol, rec.timeframe)}
-                    className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#F0B90B] hover:text-[#FCD535] inline-flex items-center gap-1 cursor-pointer"
+                    className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#F0B90B] hover:text-[#FCD535] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <span>Open</span>
                     <ArrowUpRight className="w-3 h-3" />
@@ -221,7 +224,7 @@ export function UserHistoryPanel({
                     type="button"
                     onClick={() => onDeleteRecord(rec.id)}
                     aria-label={`Delete ${rec.symbol} ${rec.timeframe} record`}
-                    className="p-1.5 rounded text-[#848E9C] hover:text-[#F6465D] hover:bg-[#F6465D]/10 cursor-pointer transition-colors"
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[#848E9C] hover:text-[#F6465D] hover:bg-[#F6465D]/10 cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -233,9 +236,12 @@ export function UserHistoryPanel({
       </div>
 
       {records.length > 0 && (
-        <div className="px-4 sm:px-5 py-2.5 bg-[#10141B] text-[11px] font-mono tabular-nums text-[#848E9C] flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 bg-[#10141B] text-[11px] font-mono tabular-nums text-[#848E9C] flex items-center justify-between gap-2">
           <span>
             Showing {filtered.length} of {records.length} saved setups
+          </span>
+          <span className="text-[#B7BDC6] whitespace-nowrap">
+            Resets 00:00 UTC{utcResetLabel ? ` · ${utcResetLabel}` : ''}
           </span>
         </div>
       )}

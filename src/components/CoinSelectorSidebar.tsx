@@ -213,7 +213,7 @@ export function CoinSelectorSidebar({
               key={tab}
               type="button"
               onClick={() => setActiveTab(tab)}
-              className={`h-7 text-[11px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+              className={`h-7 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === tab
                   ? 'tactile-key text-[#F0B90B] font-semibold'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
@@ -232,7 +232,7 @@ export function CoinSelectorSidebar({
               type="button"
               onClick={() => void handleTriggerLookup(query)}
               disabled={isResolvingQuery}
-              className="w-full px-2.5 py-2 rounded-lg bg-[#F0B90B]/10 hover:bg-[#F0B90B]/15 border border-[#F0B90B]/30 text-left transition-all cursor-pointer disabled:opacity-60 flex items-center justify-between gap-2"
+              className="w-full px-2.5 py-2 rounded-lg bg-[#F0B90B]/10 hover:bg-[#F0B90B]/15 border border-[#F0B90B]/30 text-left transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-between gap-2"
             >
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#FCD535] truncate">
@@ -242,7 +242,7 @@ export function CoinSelectorSidebar({
                   Fetch live exchange market feed
                 </div>
               </div>
-              {isResolvingQuery && <Loader2 className="w-3.5 h-3.5 text-[#F0B90B] animate-spin shrink-0" />}
+              {isResolvingQuery && <Loader2 className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />}
             </button>
             {resolveError && (
               <p className="mt-1 px-1 text-[11px] text-[#F6465D]">{resolveError}</p>
@@ -253,7 +253,7 @@ export function CoinSelectorSidebar({
         {isLoadingSymbols && symbols.length === 0 ? (
           <div className="p-2.5 space-y-2">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="h-11 bg-[#1E2329] rounded-lg animate-pulse" />
+              <div key={i} className="h-11 bg-[#181D25] rounded-lg" />
             ))}
           </div>
         ) : symbolError && symbols.length === 0 ? (
@@ -296,7 +296,7 @@ export function CoinSelectorSidebar({
                     onCloseMobile();
                   }
                 }}
-                className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${
+                className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
                   isSelected
                     ? 'bg-[#F0B90B]/10 border border-[#F0B90B]/40'
                     : 'hover:bg-[#1E2329] border border-transparent'

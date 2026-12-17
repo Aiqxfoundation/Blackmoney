@@ -104,9 +104,23 @@ function buildChannelLinePoints(
 
   const rawPoints: Array<{ time: UTCTimestamp; value: number }> = [];
   for (let i = effectiveStart; i < candles.length; i++) {
-    const val = startPrice + channel.slopePerBar * (i - effectiveStart);
-    if (!Number.isFinite(val) || val <= 0) break;
-    if (i > impulseEnd && (val < priceBounds.min || val > priceBounds.max)) {
+    const rel = i - effectiveStart;
+    const upperVal = channel.upperStartPrice + channel.slopePerBar * rel;
+    const lowerVal = channel.lowerStartPrice + channel.slopePerBar * rel;
+    const val = startPrice + channel.slopePerBar * rel;
+    if (
+      !Number.isFinite(val) ||
+      !Number.isFinite(upperVal) ||
+      !Number.isFinite(lowerVal) ||
+      val <= 0 ||
+      lowerVal <= 0
+    ) {
+      break;
+    }
+    if (
+      i > impulseEnd &&
+      (upperVal < priceBounds.min * 0.25 || lowerVal > priceBounds.max * 4)
+    ) {
       break;
     }
     rawPoints.push({
@@ -386,40 +400,45 @@ export function ChartEngine({
     chart.timeScale().subscribeVisibleLogicalRangeChange(rangeHandler);
 
     let resizeRafId = 0;
+    let wasHidden = false;
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
-        if (width > 50 && height > 100) {
-          const nextW = Math.floor(width);
-          const nextH = Math.floor(height);
-          const prevW = containerWidthRef.current;
-          const prevH = containerHeightRef.current;
-          containerWidthRef.current = nextW;
-          containerHeightRef.current = nextH;
-          chart.applyOptions({
-            width: nextW,
-            height: nextH,
-            layout: { fontSize: nextW < 640 ? 10 : 11 },
-          });
+        if (width <= 50 || height <= 100) {
+          wasHidden = true;
+          continue;
+        }
+        const resumedFromHidden = wasHidden;
+        wasHidden = false;
+        const nextW = Math.floor(width);
+        const nextH = Math.floor(height);
+        const prevW = containerWidthRef.current;
+        const prevH = containerHeightRef.current;
+        containerWidthRef.current = nextW;
+        containerHeightRef.current = nextH;
+        chart.applyOptions({
+          width: nextW,
+          height: nextH,
+          layout: { fontSize: nextW < 640 ? 10 : 11 },
+        });
 
-          if (
-            !userAdjustedViewRef.current &&
-            targetLogicalRangeRef.current &&
-            (Math.abs(nextW - prevW) >= 2 || Math.abs(nextH - prevH) >= 2)
-          ) {
-            if (resizeRafId) cancelAnimationFrame(resizeRafId);
-            resizeRafId = requestAnimationFrame(() => {
-              const target = targetLogicalRangeRef.current;
-              if (!target || userAdjustedViewRef.current) return;
-              isProgrammaticRangeRef.current = true;
-              lastViewChangeAtRef.current = Date.now();
-              chart.priceScale('right').applyOptions({ autoScale: true });
-              chart.timeScale().setVisibleLogicalRange(target);
-              requestAnimationFrame(() => {
-                isProgrammaticRangeRef.current = false;
-              });
+        if (
+          !userAdjustedViewRef.current &&
+          targetLogicalRangeRef.current &&
+          (resumedFromHidden || Math.abs(nextW - prevW) >= 2 || Math.abs(nextH - prevH) >= 2)
+        ) {
+          if (resizeRafId) cancelAnimationFrame(resizeRafId);
+          resizeRafId = requestAnimationFrame(() => {
+            const target = targetLogicalRangeRef.current;
+            if (!target || userAdjustedViewRef.current) return;
+            isProgrammaticRangeRef.current = true;
+            lastViewChangeAtRef.current = Date.now();
+            chart.priceScale('right').applyOptions({ autoScale: true });
+            chart.timeScale().setVisibleLogicalRange(target);
+            requestAnimationFrame(() => {
+              isProgrammaticRangeRef.current = false;
             });
-          }
+          });
         }
       }
     });

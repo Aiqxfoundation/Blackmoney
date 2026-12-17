@@ -79,7 +79,8 @@ export class FibonacciEngine {
     let crossCandleTime: number | null = null;
 
     // Scan from the end of the previous channel up to latest closed candle to see active 23.61% cross
-    const scanStart = Math.max(1, previousChannel.endIndex);
+    const closedEndIdx = closed.findIndex((c) => c.time >= previousChannel.endTime);
+    const scanStart = Math.max(1, closedEndIdx >= 0 ? closedEndIdx : previousChannel.endIndex);
     for (let i = scanStart; i < closed.length; i++) {
       const prevClose = closed[i - 1].close;
       const currClose = closed[i].close;
@@ -146,8 +147,12 @@ export class FibonacciEngine {
     const closed = candles.filter((c) => c.isClosed);
     const source = closed.length >= 20 ? closed : candles;
     const n = source.length;
-    const startIdx = Math.max(0, Math.min(n - 5, formingChannel.startIndex));
-    const width = Math.max(formingChannel.widthPrice, source[n - 1].close * 0.01);
+    const matchedStart = source.findIndex((c) => c.time >= formingChannel.startTime);
+    const startIdx = Math.max(
+      0,
+      Math.min(n - 5, matchedStart >= 0 ? matchedStart : formingChannel.startIndex)
+    );
+    const width = Math.max(formingChannel.widthPrice, source[n - 1].close * 0.005);
 
     let topPrice = formingChannel.channelSwingHigh;
     let bottomPrice = formingChannel.channelSwingLow;
@@ -191,7 +196,11 @@ export class FibonacciEngine {
             subLow = candles[candles.length - 1].low;
           }
 
-          if (n - 1 - peakIdx >= 3 && peakHigh > subLow * 1.04) {
+          const minBearSwing = Math.min(
+            subLow * 0.04,
+            Math.max(subLow * 0.006, formingChannel.widthPrice * 0.18)
+          );
+          if (n - 1 - peakIdx >= 3 && peakHigh - subLow >= minBearSwing) {
             return peakIdx;
           }
         }
@@ -267,7 +276,11 @@ export class FibonacciEngine {
             subHigh = candles[candles.length - 1].high;
           }
 
-          if (n - 1 - troughIdx >= 3 && subHigh > troughLow * 1.04) {
+          const minBullSwing = Math.min(
+            troughLow * 0.04,
+            Math.max(troughLow * 0.006, formingChannel.widthPrice * 0.18)
+          );
+          if (n - 1 - troughIdx >= 3 && subHigh - troughLow >= minBullSwing) {
             return troughIdx;
           }
         }

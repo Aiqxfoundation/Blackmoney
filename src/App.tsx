@@ -13,17 +13,21 @@ import {
   History,
   KeyRound,
   Layers,
-  LogOut,
+  Lock,
   MapPin,
   Maximize2,
   Menu,
+  MessageCircle,
   Minimize2,
   Percent,
   Play,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Split,
   TrendingUp,
+  User,
+  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -58,13 +62,15 @@ import {
 } from './components/CoinSelectorSidebar';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { MarketSummaryBox } from './components/MarketSummaryBox';
-import { PublicDecisionCard } from './components/PublicDecisionCard';
 import { TradeCalculatorCard } from './components/TradeCalculatorCard';
 import { TargetLifecycleBanner } from './components/TargetLifecycleBanner';
 import { PoolScanner15mPanel } from './components/PoolScanner15mPanel';
 import { UserHistoryPanel } from './components/UserHistoryPanel';
+import { ProfilePage, type ProfileTab } from './components/ProfilePage';
+import { AdvanceModePage } from './components/AdvanceModePage';
 import { LiveAlertToasts, type LiveAlertToastItem } from './components/LiveAlertToasts';
 import { AdvanceAccessModal } from './components/AdvanceAccessModal';
+import { CreditsDepletedModal } from './components/CreditsDepletedModal';
 import { SecretAdminPanel } from './components/SecretAdminPanel';
 import { StrategyBookModal } from './components/StrategyBookModal';
 import {
@@ -72,6 +78,7 @@ import {
   AuthService,
   type AuthSessionResponse,
   type PublicAuthUser,
+  type UserProfileResponse,
 } from './services/AuthService';
 import { UserHistoryService } from './services/UserHistoryService';
 import { PoolScannerService } from './services/PoolScannerService';
@@ -81,7 +88,13 @@ import {
   isNewReversalReady,
 } from './utils/targetLifecycle';
 import { evaluateLiveStrategyAlert } from './utils/strategyAlerts';
-import { formatPrice, formatTimestampUTC } from './utils/formatters';
+import {
+  formatPrice,
+  formatTimestampUTC,
+  formatUtcResetCountdown,
+  getMsUntilNextUtcReset,
+  getUtcDayKey,
+} from './utils/formatters';
 
 const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
   mainChannel: false,
@@ -92,6 +105,15 @@ const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
   volume: false,
 };
 
+const DEFAULT_ANALYZED_OVERLAYS: OverlayVisibility = {
+  mainChannel: true,
+  secondaryChannel: true,
+  fibonacci: true,
+  formingFibonacci: true,
+  markers: true,
+  volume: true,
+};
+
 const DESIGN_APP_WIDTH = 600;
 
 export default function App() {
@@ -99,25 +121,23 @@ export default function App() {
     typeof window === 'undefined'
       ? { width: DESIGN_APP_WIDTH, height: 800 }
       : {
-          width: document.documentElement.clientWidth || window.innerWidth,
-          height: document.documentElement.clientHeight || window.innerHeight,
+          width: window.innerWidth || document.documentElement.clientWidth,
+          height: window.innerHeight || document.documentElement.clientHeight,
         }
   );
 
   useEffect(() => {
     const syncViewport = () => {
-      const width = document.documentElement.clientWidth || window.innerWidth;
-      const height = document.documentElement.clientHeight || window.innerHeight;
+      const width = window.innerWidth || document.documentElement.clientWidth;
+      const height = window.innerHeight || document.documentElement.clientHeight;
       setViewportSize((prev) =>
         prev.width === width && prev.height === height ? prev : { width, height }
       );
     };
     syncViewport();
     window.addEventListener('resize', syncViewport);
-    window.visualViewport?.addEventListener('resize', syncViewport);
     return () => {
       window.removeEventListener('resize', syncViewport);
-      window.visualViewport?.removeEventListener('resize', syncViewport);
     };
   }, []);
 
@@ -181,6 +201,17 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<PublicAuthUser | null>(null);
   const [accessModalOpen, setAccessModalOpen] = useState<boolean>(false);
+  const [accessModalTab, setAccessModalTab] = useState<'login' | 'signup'>('login');
+  const [referralCodeFromUrl] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const ref = params.get('ref') || '';
+      return ref.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+    } catch {
+      return '';
+    }
+  });
   const [strategyBookOpen, setStrategyBookOpen] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'PUBLIC' | 'ADVANCE'>('PUBLIC');
 
@@ -190,17 +221,29 @@ export default function App() {
   const brandTapCountRef = useRef<number>(0);
   const brandTapTimerRef = useRef<number | null>(null);
 
-  // Per-Timeframe Analyze-on-Demand, Target Lock History & 15M Pool Scanner State
+  // Per-Timeframe Analyze-on-Demand, Target Lock History, Profile & 15M Pool Scanner State
   const [trackedHistory, setTrackedHistory] = useState<TrackedAnalysisRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
   const [scannerData, setScannerData] = useState<PoolScannerResponse | null>(null);
   const [scannerLoading, setScannerLoading] = useState<boolean>(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
-  const [workspaceView, setWorkspaceView] = useState<'CHART' | 'OPPORTUNITIES' | 'HISTORY'>('CHART');
+  const [workspaceView, setWorkspaceView] = useState<
+    'CHART' | 'OPPORTUNITIES' | 'HISTORY' | 'PROFILE' | 'ADVANCE'
+  >('CHART');
+  const [profileTab, setProfileTab] = useState<ProfileTab>('TASKS');
+  const [profileData, setProfileData] = useState<UserProfileResponse | null>(null);
+  const [profileLoading, setProfileLoading] = useState<boolean>(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [creditsModalOpen, setCreditsModalOpen] = useState<boolean>(false);
+  const [verificationModalOpen, setVerificationModalOpen] = useState<boolean>(false);
   const pendingAutoAnalyzeRef = useRef<{ symbol: string; timeframe: Timeframe } | null>(null);
   const lastLiveHistorySyncRef = useRef<number>(0);
   const [liveAlertToasts, setLiveAlertToasts] = useState<LiveAlertToastItem[]>([]);
   const lastAlertSignatureByPairRef = useRef<Record<string, string>>({});
+  const [currentUtcDay, setCurrentUtcDay] = useState<string>(() => getUtcDayKey());
+  const [utcResetCountdown, setUtcResetCountdown] = useState<string>(() =>
+    formatUtcResetCountdown(getMsUntilNextUtcReset())
+  );
 
   const effectiveAdvanceMode = Boolean(authUser?.premiumActive && viewMode === 'ADVANCE');
 
@@ -215,13 +258,16 @@ export default function App() {
           if (res.user.premiumActive) {
             setViewMode('ADVANCE');
           }
+        } else if (referralCodeFromUrl) {
+          setAccessModalTab('signup');
+          setAccessModalOpen(true);
         }
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, []);
+  }, [referralCodeFromUrl]);
 
   useEffect(() => {
     return () => {
@@ -229,6 +275,14 @@ export default function App() {
         window.clearTimeout(brandTapTimerRef.current);
       }
     };
+  }, []);
+
+  const handleCloseAccessModal = useCallback(() => {
+    setAccessModalOpen(false);
+  }, []);
+
+  const handleCloseCreditsModal = useCallback(() => {
+    setCreditsModalOpen(false);
   }, []);
 
   const handleSessionUpdated = useCallback((res: AuthSessionResponse) => {
@@ -255,6 +309,10 @@ export default function App() {
     brandTapCountRef.current = 0;
     setViewMode('PUBLIC');
     setWorkspaceView('CHART');
+    setProfileTab('TASKS');
+    setProfileData(null);
+    setProfileError(null);
+    setCreditsModalOpen(false);
     setTrackedHistory([]);
     setScannerData(null);
     setScannerError(null);
@@ -617,12 +675,98 @@ export default function App() {
     [handleSessionExpired]
   );
 
+  const loadUserProfile = useCallback(
+    async (token: string) => {
+      setProfileLoading(true);
+      setProfileError(null);
+      try {
+        const res = await AuthService.getProfile(token);
+        setProfileData(res);
+        setAuthUser(res.user);
+      } catch (err) {
+        if (err instanceof AuthRequestError && err.status === 401) {
+          handleSessionExpired();
+          return;
+        }
+        setProfileError(err instanceof Error ? err.message : 'Unable to load profile data.');
+      } finally {
+        setProfileLoading(false);
+      }
+    },
+    [handleSessionExpired]
+  );
+
+  const handleDailyCheckin = useCallback(async () => {
+    if (!authToken) return;
+    const res = await AuthService.dailyCheckin(authToken);
+    setProfileData(res);
+    setAuthUser(res.user);
+  }, [authToken]);
+
+  const handleClaimProfileTask = useCallback(
+    async (taskId: 'whatsapp' | 'invite_3') => {
+      if (!authToken) return;
+      const res = await AuthService.claimProfileTask(authToken, taskId);
+      setProfileData(res);
+      setAuthUser(res.user);
+    },
+    [authToken]
+  );
+
+  const handleRequestVerification = useCallback(
+    async (params?: { username?: string; phone?: string }) => {
+      if (!authToken) {
+        throw new Error('Authentication required.');
+      }
+      const res = await AuthService.requestWhatsappVerification(authToken, params);
+      setProfileData(res);
+      setAuthUser(res.user);
+      return res;
+    },
+    [authToken]
+  );
+
   useEffect(() => {
     if (!authToken) {
       return;
     }
     void loadUserHistory(authToken);
-  }, [authToken, loadUserHistory]);
+    void loadUserProfile(authToken);
+  }, [authToken, loadUserHistory, loadUserProfile]);
+
+  // Live UTC midnight reset watcher + minute-level countdown (avoids per-second chart re-renders)
+  useEffect(() => {
+    const syncUtcClock = () => {
+      const nextDay = getUtcDayKey();
+      setCurrentUtcDay((prev) => (prev === nextDay ? prev : nextDay));
+      setUtcResetCountdown(formatUtcResetCountdown(getMsUntilNextUtcReset()));
+    };
+
+    syncUtcClock();
+    const intervalId = window.setInterval(syncUtcClock, 30_000);
+    const msUntilReset = getMsUntilNextUtcReset();
+    const rolloverDelay = Math.min(21_600_000, msUntilReset + 200);
+    const timeoutId = window.setTimeout(syncUtcClock, rolloverDelay);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.clearTimeout(timeoutId);
+    };
+  }, [currentUtcDay]);
+
+  // Automatically remove expired positions from History & re-enable Analyze right when a new UTC day begins
+  const prevUtcDayRef = useRef<string>(currentUtcDay);
+  useEffect(() => {
+    if (prevUtcDayRef.current === currentUtcDay) return;
+    prevUtcDayRef.current = currentUtcDay;
+
+    setTrackedHistory((prev) => prev.filter((r) => getUtcDayKey(r.lockedAt) === currentUtcDay));
+    setAuthUser((prev) => (prev ? { ...prev, dailyLockedPairs: [] } : prev));
+    if (authToken) {
+      void loadUserHistory(authToken);
+      void loadUserProfile(authToken);
+    }
+  }, [currentUtcDay, authToken, loadUserHistory, loadUserProfile]);
 
   // Full BLACKMONEY Analysis workflow (MTF)
   const handleAnalyze = useCallback(
@@ -739,26 +883,63 @@ export default function App() {
           setCandles((prev) => {
             if (prev.length === 0) return [liveCandle];
             const last = prev[prev.length - 1];
-            if (last.time === liveCandle.time) {
+            const mergedIncoming: Candle =
+              liveCandle.takerBuyBaseVolume !== null || last.time !== liveCandle.time
+                ? liveCandle
+                : { ...liveCandle, takerBuyBaseVolume: last.takerBuyBaseVolume };
+
+            if (last.time === mergedIncoming.time) {
               if (
-                last.open === liveCandle.open &&
-                last.high === liveCandle.high &&
-                last.low === liveCandle.low &&
-                last.close === liveCandle.close &&
-                last.volume === liveCandle.volume &&
-                last.isClosed === liveCandle.isClosed
+                last.open === mergedIncoming.open &&
+                last.high === mergedIncoming.high &&
+                last.low === mergedIncoming.low &&
+                last.close === mergedIncoming.close &&
+                last.volume === mergedIncoming.volume &&
+                last.isClosed === mergedIncoming.isClosed &&
+                last.takerBuyBaseVolume === mergedIncoming.takerBuyBaseVolume
               ) {
                 return prev;
               }
               const copy = prev.slice();
-              copy[copy.length - 1] = liveCandle;
+              copy[copy.length - 1] = mergedIncoming;
               return copy;
             }
-            if (liveCandle.time > last.time) {
+            if (mergedIncoming.time > last.time) {
               const copy = prev.slice();
               copy[copy.length - 1] = { ...last, isClosed: true };
-              copy.push(liveCandle);
+              copy.push(mergedIncoming);
               return copy.length > 5000 ? copy.slice(copy.length - 5000) : copy;
+            }
+
+            // Reconnect / REST catch-up can emit a trailing closed bar with time < latest live candle.
+            const searchFloor = Math.max(0, prev.length - 20);
+            for (let i = prev.length - 2; i >= searchFloor; i--) {
+              const existing = prev[i];
+              if (existing.time === liveCandle.time) {
+                const updated: Candle =
+                  liveCandle.takerBuyBaseVolume !== null
+                    ? liveCandle
+                    : { ...liveCandle, takerBuyBaseVolume: existing.takerBuyBaseVolume };
+                if (
+                  existing.open === updated.open &&
+                  existing.high === updated.high &&
+                  existing.low === updated.low &&
+                  existing.close === updated.close &&
+                  existing.volume === updated.volume &&
+                  existing.isClosed === updated.isClosed &&
+                  existing.takerBuyBaseVolume === updated.takerBuyBaseVolume
+                ) {
+                  return prev;
+                }
+                const copy = prev.slice();
+                copy[i] = updated;
+                return copy;
+              }
+              if (existing.time < liveCandle.time) {
+                const copy = prev.slice();
+                copy.splice(i + 1, 0, liveCandle);
+                return copy.length > 5000 ? copy.slice(copy.length - 5000) : copy;
+              }
             }
             return prev;
           });
@@ -843,16 +1024,43 @@ export default function App() {
     };
   }, [selectedSymbol, timeframe]);
 
+  const todayHistoryRecords = useMemo(
+    () => trackedHistory.filter((r) => getUtcDayKey(r.lockedAt) === currentUtcDay),
+    [trackedHistory, currentUtcDay]
+  );
+
   // Active locked / tracked state for the current (selectedSymbol, timeframe)
   const activeTrackedRecord = useMemo<TrackedAnalysisRecord | null>(
     () =>
-      trackedHistory.find(
+      todayHistoryRecords.find(
         (r) =>
           r.symbol === selectedSymbol &&
           r.timeframe === timeframe &&
           r.status !== 'ARCHIVED'
       ) ?? null,
-    [trackedHistory, selectedSymbol, timeframe]
+    [todayHistoryRecords, selectedSymbol, timeframe]
+  );
+
+  const isPairLockedFor = useCallback(
+    (sym: string, tf: Timeframe) => {
+      const normalizedSym = sym.toUpperCase();
+      const normalizedTf = tf.toLowerCase() as Timeframe;
+      const pairKey = `${normalizedSym}:${normalizedTf}`;
+      const activeToday = trackedHistory.some(
+        (r) =>
+          r.symbol === normalizedSym &&
+          r.timeframe === normalizedTf &&
+          r.status !== 'ARCHIVED' &&
+          getUtcDayKey(r.lockedAt) === currentUtcDay
+      );
+      return activeToday || Boolean(authUser?.dailyLockedPairs?.includes(pairKey));
+    },
+    [trackedHistory, currentUtcDay, authUser?.dailyLockedPairs]
+  );
+
+  const isPairLockedTodayUtc = useMemo(
+    () => isPairLockedFor(selectedSymbol, timeframe),
+    [isPairLockedFor, selectedSymbol, timeframe]
   );
 
   const isTimeframeTrackingActive = activeTrackedRecord?.status === 'TRACKING';
@@ -913,6 +1121,86 @@ export default function App() {
   const handleRunAnalyze = useCallback(
     async (archivePrevious = true) => {
       if (!candlesMatchActiveScope || analysisCandles.length < 15) return;
+
+      if (isPairLockedTodayUtc) {
+        pushAlertToast({
+          symbol: selectedSymbol,
+          timeframe,
+          severity: 'WAIT',
+          title: 'Locked Until 00:00 UTC',
+          message: `${selectedSymbol} (${timeframe.toUpperCase()}) stays locked until UTC reset (${utcResetCountdown}).`,
+        });
+        return;
+      }
+
+      if (!authUser || !authToken) {
+        pushAlertToast({
+          symbol: selectedSymbol,
+          timeframe,
+          severity: 'WAIT',
+          title: 'Sign In to Analyze',
+          message: 'Create a free account or sign in to use 1-credit analyses & daily check-in.',
+        });
+        setAccessModalTab(referralCodeFromUrl ? 'signup' : 'login');
+        setAccessModalOpen(true);
+        return;
+      }
+
+      if (!authUser.isVerified) {
+        void loadUserProfile(authToken);
+        setVerificationModalOpen(true);
+        return;
+      }
+
+      try {
+        const creditRes = await AuthService.consumeAnalyzeCredit(authToken, {
+          symbol: selectedSymbol,
+          timeframe,
+        });
+        setAuthUser(creditRes.user);
+        void loadUserProfile(authToken);
+      } catch (err) {
+        if (err instanceof AuthRequestError && err.status === 401) {
+          handleSessionExpired();
+          return;
+        }
+        if (
+          err instanceof AuthRequestError &&
+          err.status === 403 &&
+          err.code === 'VERIFICATION_REQUIRED'
+        ) {
+          void loadUserProfile(authToken);
+          setVerificationModalOpen(true);
+          return;
+        }
+        if (err instanceof AuthRequestError && err.status === 402) {
+          setAuthUser((prev) => (prev ? { ...prev, credits: 0 } : prev));
+          void loadUserProfile(authToken);
+          setCreditsModalOpen(true);
+          return;
+        }
+        if (err instanceof AuthRequestError && err.status === 409 && err.code === 'UTC_DAY_LOCKED') {
+          void loadUserHistory(authToken);
+          void loadUserProfile(authToken);
+          pushAlertToast({
+            symbol: selectedSymbol,
+            timeframe,
+            severity: 'WAIT',
+            title: 'Locked Until 00:00 UTC',
+            message: err.message,
+          });
+          return;
+        }
+        pushAlertToast({
+          symbol: selectedSymbol,
+          timeframe,
+          severity: 'WAIT',
+          title: 'Analyze Unavailable',
+          message: err instanceof Error ? err.message : 'Could not verify credit balance.',
+        });
+        return;
+      }
+
       // Snap chart immediately to already zoomed-out full Peak-to-Bottom range on Analyze
       setAnalyzeFitNonce((n) => n + 1);
       const computed =
@@ -947,12 +1235,21 @@ export default function App() {
     [
       candlesMatchActiveScope,
       analysisCandles,
-      singleAnalysis,
+      isPairLockedTodayUtc,
+      utcResetCountdown,
+      authUser,
+      authToken,
+      pushAlertToast,
+      selectedSymbol,
       timeframe,
+      referralCodeFromUrl,
+      loadUserProfile,
+      loadUserHistory,
+      handleSessionExpired,
+      singleAnalysis,
       hasOrderSideVolume,
       fibOrientation,
       displayedVolumePool,
-      selectedSymbol,
       mode,
       persistTrackedRecord,
       handleAnalyze,
@@ -1054,9 +1351,7 @@ export default function App() {
         timeframe: updated.timeframe,
         severity: 'CONFIRMED',
         title: `${updated.timeframe.toUpperCase()} Target Reached`,
-        message: effectiveAdvanceMode
-          ? `${updated.setupDirection} target locked${gainStr}. Timeframe paused for next choice.`
-          : `${updated.setupDirection} move completed and locked. Wait for next setup.`,
+        message: `${updated.setupDirection} target locked${gainStr}. Timeframe paused for next choice.`,
       });
     }
     void persistTrackedRecord(updated, false);
@@ -1069,7 +1364,6 @@ export default function App() {
     displayedVolumePool,
     persistTrackedRecord,
     pushAlertToast,
-    effectiveAdvanceMode,
   ]);
 
   // Auto-reconcile legacy false pre-lock TARGET_REACHED records where an active Forming Channel & Pool developed later
@@ -1144,8 +1438,8 @@ export default function App() {
         symbol: selectedSymbol,
         timeframe,
         severity: liveAlert.severity,
-        title: effectiveAdvanceMode ? liveAlert.toastTitle : liveAlert.publicHeadline,
-        message: effectiveAdvanceMode ? liveAlert.toastMessage : liveAlert.publicBrief,
+        title: liveAlert.toastTitle,
+        message: liveAlert.toastMessage,
       });
     }
   }, [
@@ -1153,7 +1447,6 @@ export default function App() {
     timeframe,
     isTimeframeTrackingActive,
     liveAlert,
-    effectiveAdvanceMode,
     pushAlertToast,
   ]);
 
@@ -1297,7 +1590,9 @@ export default function App() {
 
   const handleOpenOpportunity15m = useCallback(
     (sym: string) => {
-      pendingAutoAnalyzeRef.current = { symbol: sym, timeframe: '15m' };
+      pendingAutoAnalyzeRef.current = isPairLockedFor(sym, '15m')
+        ? null
+        : { symbol: sym, timeframe: '15m' };
       if (sym !== selectedSymbol || timeframe !== '15m') {
         setCandlesScope(null);
         setCandles([]);
@@ -1307,9 +1602,9 @@ export default function App() {
       setTimeframe('15m');
       setRecentSymbols(MarketDataService.recordViewed(sym));
       setWorkspaceView('CHART');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo(0, 0);
     },
-    [selectedSymbol, timeframe]
+    [selectedSymbol, timeframe, isPairLockedFor]
   );
 
   const handleOpenHistoryRecord = useCallback(
@@ -1323,7 +1618,7 @@ export default function App() {
       setTimeframe(tf);
       setRecentSymbols(MarketDataService.recordViewed(sym));
       setWorkspaceView('CHART');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo(0, 0);
     },
     [selectedSymbol, timeframe]
   );
@@ -1354,7 +1649,7 @@ export default function App() {
     <>
     <div className="app-shell-print-hide min-h-screen w-full bg-[#0B0E11] text-[#EAECEF] overflow-x-hidden flex justify-center">
     <div
-      className="w-[600px] min-w-[600px] max-w-[600px] shrink-0 flex flex-col p-2 gap-2.5"
+      className="w-[600px] min-w-[600px] max-w-[600px] shrink-0 flex flex-col p-2 gap-2.5 overflow-x-hidden"
       style={
         !isFullChart && uiScale < 1
           ? { zoom: uiScale, minHeight: `${Math.ceil(viewportSize.height / uiScale)}px` }
@@ -1395,7 +1690,7 @@ export default function App() {
                     setOverlaysMenuOpen(false);
                     setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
                   }}
-                  className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     viewMode === 'PUBLIC'
                       ? 'tactile-key text-[#EAECEF] font-semibold'
                       : 'text-[#848E9C] hover:text-[#EAECEF]'
@@ -1406,7 +1701,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setViewMode('ADVANCE')}
-                  className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
+                  className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                     viewMode === 'ADVANCE'
                       ? 'tactile-key text-[#F0B90B] font-semibold'
                       : 'text-[#848E9C] hover:text-[#EAECEF]'
@@ -1416,40 +1711,31 @@ export default function App() {
                   <span>Advance</span>
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                title={`Sign out (${authUser.username})`}
-                aria-label="Sign out"
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#1E2329] transition-colors cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
             </div>
           ) : authUser ? (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setAccessModalOpen(true)}
-                className="tactile-key h-7 px-2.5 rounded-lg text-[11px] font-semibold text-[#F0B90B] hover:text-[#FCD535] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <KeyRound className="w-3 h-3 shrink-0" />
-                <span>Activate Advance</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                title="Sign out"
-                aria-label="Sign out"
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#1E2329] transition-colors cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsFullChart(false);
+                setWorkspaceView((prev) => (prev === 'ADVANCE' ? 'CHART' : 'ADVANCE'));
+              }}
+              title="Open Advance Mode features and activation"
+              className={`tactile-key h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                workspaceView === 'ADVANCE'
+                  ? 'text-[#FCD535] border border-[#F0B90B]/45'
+                  : 'text-[#F0B90B] hover:text-[#FCD535]'
+              }`}
+            >
+              <KeyRound className="w-3 h-3 shrink-0" />
+              <span>Advance</span>
+            </button>
           ) : (
             <button
               type="button"
-              onClick={() => setAccessModalOpen(true)}
+              onClick={() => {
+                setAccessModalTab(referralCodeFromUrl ? 'signup' : 'login');
+                setAccessModalOpen(true);
+              }}
               className="tactile-key h-7 px-2.5 rounded-lg text-[11px] font-semibold text-[#EAECEF] hover:text-[#FCD535] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <KeyRound className="w-3 h-3 text-[#F0B90B] shrink-0" />
@@ -1466,19 +1752,6 @@ export default function App() {
             <BookOpen className="w-3 h-3 text-[#F0B90B] shrink-0" />
             <span>Book</span>
           </button>
-
-          <a
-            href="https://whatsapp.com/channel/0029VbCM726LY6dEXt2MnC1F"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Visit WhatsApp channel"
-            title="Join WhatsApp channel"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#0ECB81] transition-colors hover:bg-[#0ECB81]/15 hover:text-[#34D399] shrink-0"
-          >
-            <svg viewBox="0 0 32 32" aria-hidden="true" className="size-4 fill-current">
-              <path d="M16 2.7A13.2 13.2 0 0 0 4.7 22.7L3 29l6.5-1.7A13.2 13.2 0 1 0 16 2.7Zm0 23.9a10.7 10.7 0 0 1-5.4-1.5l-.4-.2-3.8 1 1-3.7-.2-.4a10.7 10.7 0 1 1 8.8 4.8Zm5.9-8c-.3-.1-1.8-.9-2.1-1-.3-.1-.5-.1-.7.2-.2.3-.8 1-1 1.2-.2.2-.4.2-.7.1-.3-.1-1.3-.5-2.5-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.5-.6.3-.5c.1-.2 0-.4 0-.5l-1-2.3c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1.1 1.1-1.1 2.6s1.1 3 1.2 3.2c.2.2 2.2 3.4 5.3 4.7.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2.1-1.4.3-.7.3-1.3.2-1.4-.1-.2-.3-.3-.6-.4Z" />
-            </svg>
-          </a>
         </div>
       </header>
 
@@ -1501,85 +1774,188 @@ export default function App() {
         />
 
         <div className="flex-1 flex flex-col gap-2.5 min-w-0">
-          {/* Top Workspace Navigation Strip */}
+          {/* Top Workspace Navigation Strip (Hardcoded 48px single-row frame) */}
           {!isFullChart && authUser && (
             <nav
               aria-label="Workspace Views"
-              className="slab-surface rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2.5"
+              className="slab-surface rounded-xl h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 flex-nowrap"
             >
-              <div className="flex items-center recessed-well p-1 rounded-lg overflow-x-auto max-w-full gap-0.5">
+              <div className="flex items-center recessed-well p-1 rounded-lg gap-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setWorkspaceView('CHART')}
-                  className={`h-8 px-3 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  className={`h-8 px-2.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     workspaceView === 'CHART'
                       ? 'tactile-key text-[#EAECEF] font-semibold'
                       : 'text-[#848E9C] hover:text-[#EAECEF]'
                   }`}
                 >
                   <BarChart2 className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
-                  <span>Chart &amp; Desk</span>
+                  <span>Chart</span>
                 </button>
 
-                {effectiveAdvanceMode && (
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceView('OPPORTUNITIES')}
-                    className={`h-8 px-3 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                      workspaceView === 'OPPORTUNITIES'
-                        ? 'tactile-key text-[#EAECEF] font-semibold'
-                        : 'text-[#848E9C] hover:text-[#EAECEF]'
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceView('OPPORTUNITIES')}
+                  title={
+                    effectiveAdvanceMode
+                      ? 'Open 15M Pool Scanner'
+                      : 'Advance Feature · Upgrade to unlock 15M Pool Scanner'
+                  }
+                  className={`h-8 px-2.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                    workspaceView === 'OPPORTUNITIES'
+                      ? 'tactile-key text-[#EAECEF] font-semibold'
+                      : 'text-[#848E9C] hover:text-[#EAECEF]'
+                  }`}
+                >
+                  <Flame
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      effectiveAdvanceMode ? 'text-[#F7931A]' : 'text-[#848E9C]'
                     }`}
-                  >
-                    <Flame className="w-3.5 h-3.5 text-[#F7931A] shrink-0" />
-                    <span>Recent Opportunities</span>
-                    {scannerData ? (
+                  />
+                  <span>Scanner</span>
+                  {effectiveAdvanceMode ? (
+                    scannerData ? (
                       <span className="font-mono tabular-nums text-[11px] font-semibold text-[#0ECB81] pl-0.5">
                         {scannerData.items.length}
                       </span>
                     ) : scannerLoading ? (
                       <span className="font-mono text-[11px] text-[#848E9C] pl-0.5">…</span>
-                    ) : null}
-                  </button>
-                )}
+                    ) : null
+                  ) : (
+                    <Lock className="w-3 h-3 text-[#F0B90B] shrink-0" />
+                  )}
+                </button>
 
                 <button
                   type="button"
                   onClick={() => setWorkspaceView('HISTORY')}
-                  className={`h-8 px-3 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  className={`h-8 px-2.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     workspaceView === 'HISTORY'
                       ? 'tactile-key text-[#EAECEF] font-semibold'
                       : 'text-[#848E9C] hover:text-[#EAECEF]'
                   }`}
                 >
                   <History className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
-                  <span>Saved History</span>
+                  <span>History</span>
                   <span className="font-mono tabular-nums text-[11px] font-semibold text-[#848E9C] pl-0.5">
                     {trackedHistory.length}
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkspaceView('PROFILE');
+                    if (authToken && !profileData && !profileLoading) {
+                      void loadUserProfile(authToken);
+                    }
+                  }}
+                  className={`h-8 px-2.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                    workspaceView === 'PROFILE'
+                      ? 'tactile-key text-[#EAECEF] font-semibold'
+                      : 'text-[#848E9C] hover:text-[#EAECEF]'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
+                  <span>Profile</span>
+                </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileTab('BALANCE');
+                  setWorkspaceView('PROFILE');
+                  if (authToken && !profileData && !profileLoading) {
+                    void loadUserProfile(authToken);
+                  }
+                }}
+                title="Open Balance tab (Every Analyze consumes 1 credit)"
+                className="h-8 px-2.5 rounded-lg recessed-well hover:border-[#F0B90B]/40 transition-colors inline-flex items-center gap-1.5 text-xs font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Wallet className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
+                {authUser.unlimitedAccess || authUser.premiumActive ? (
+                  <span className="font-semibold text-[#0ECB81]">Unlimited</span>
+                ) : (
+                  <span className="font-semibold text-[#F0B90B]">
+                    {authUser.credits} Cr
+                  </span>
+                )}
+              </button>
             </nav>
           )}
 
-          {!isFullChart && authUser && workspaceView === 'OPPORTUNITIES' && effectiveAdvanceMode ? (
+          {!isFullChart && authUser && workspaceView === 'OPPORTUNITIES' && (
             <PoolScanner15mPanel
-              data={scannerData}
-              loading={scannerLoading}
-              error={scannerError}
+              data={effectiveAdvanceMode ? scannerData : null}
+              loading={effectiveAdvanceMode ? scannerLoading : false}
+              error={effectiveAdvanceMode ? scannerError : null}
+              isAdvanceLocked={!effectiveAdvanceMode}
+              hasAdvanceAccount={Boolean(authUser.premiumActive)}
+              onUnlockAdvance={() => {
+                if (authUser.premiumActive) {
+                  setViewMode('ADVANCE');
+                } else {
+                  setIsFullChart(false);
+                  setWorkspaceView('ADVANCE');
+                }
+              }}
               onRefresh={(fresh) => void load15mScanner(Boolean(fresh))}
               onSelectAndAnalyze15m={handleOpenOpportunity15m}
             />
-          ) : !isFullChart && authUser && workspaceView === 'HISTORY' ? (
+          )}
+
+          {!isFullChart && authUser && workspaceView === 'HISTORY' && (
             <UserHistoryPanel
-              records={trackedHistory}
-              effectiveAdvanceMode={effectiveAdvanceMode}
+              records={todayHistoryRecords}
+              effectiveAdvanceMode={Boolean(authUser)}
               loading={historyLoading}
+              utcResetLabel={utcResetCountdown}
               onOpenRecord={handleOpenHistoryRecord}
               onDeleteRecord={(recordId) => void handleDeleteHistoryRecord(recordId)}
             />
-          ) : (
-            <>
+          )}
+
+          {!isFullChart && authUser && workspaceView === 'PROFILE' && (
+            <ProfilePage
+              user={authUser}
+              profileData={profileData}
+              loading={profileLoading}
+              error={profileError}
+              activeTab={profileTab}
+              onTabChange={setProfileTab}
+              onRefresh={() => {
+                if (authToken) void loadUserProfile(authToken);
+              }}
+              onDailyCheckin={handleDailyCheckin}
+              onClaimTask={handleClaimProfileTask}
+              onRequestVerification={handleRequestVerification}
+              onOpenGetPremium={() => {
+                setIsFullChart(false);
+                setWorkspaceView('ADVANCE');
+              }}
+              onSignOut={handleSignOut}
+            />
+          )}
+
+          {!isFullChart && authUser && workspaceView === 'ADVANCE' && (
+            <AdvanceModePage
+              user={authUser}
+              token={authToken}
+              onSessionUpdated={handleSessionUpdated}
+              onBackToChart={() => setWorkspaceView('CHART')}
+              onOpenScanner={() => setWorkspaceView('OPPORTUNITIES')}
+            />
+          )}
+
+          <div
+            className={
+              isFullChart || !authUser || workspaceView === 'CHART'
+                ? 'flex flex-col gap-2.5'
+                : 'hidden'
+            }
+          >
           {/* Chart & Inspector Primary Slab */}
           <div
             className={
@@ -1603,43 +1979,87 @@ export default function App() {
               }
             >
             {/* Chart Desk Toolbar */}
-            <div className="px-3 py-2.5 bg-[#181D25] border-b border-[#2B3139] flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="min-w-0">
-                  <div className="flex items-baseline gap-2">
-                    <h1 className="font-display font-bold text-base text-[#EAECEF] whitespace-nowrap">
-                      {activeCoinMeta?.baseAsset ?? selectedSymbol.replace('USDT', '')}
-                      <span className="text-[#848E9C] font-medium">/USDT</span>
-                    </h1>
-                    {activeCoinMeta?.name && (
-                      <span className="text-xs text-[#848E9C] truncate">{activeCoinMeta.name}</span>
+            <div className="bg-[#181D25] border-b border-[#2B3139] flex flex-col">
+              {/* Row 1: Asset Identity & Price (left) + Analyze CTA in Top-Right Corner */}
+              <div className="px-3 pt-2.5 pb-2 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <div className="flex items-baseline gap-2">
+                      <h1 className="font-display font-bold text-base text-[#EAECEF] whitespace-nowrap">
+                        {activeCoinMeta?.baseAsset ?? selectedSymbol.replace('USDT', '')}
+                        <span className="text-[#848E9C] font-medium">/USDT</span>
+                      </h1>
+                      {activeCoinMeta?.name && (
+                        <span className="text-xs text-[#848E9C] truncate">{activeCoinMeta.name}</span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-mono text-[#848E9C]" title={connectionDetail}>
+                      {provider} · <span className={connColor}>{connLabel}</span>
+                    </div>
+                  </div>
+
+                  <div className="pl-3.5 border-l border-[#2B3139] font-mono tabular-nums flex items-baseline gap-2 shrink-0">
+                    <span className="text-sm font-semibold text-[#EAECEF]">
+                      {displayPrice ? `$${formatPrice(displayPrice)}` : '—'}
+                    </span>
+                    {activeCoinMeta && (
+                      <span
+                        className={`text-xs font-medium ${
+                          activeCoinMeta.priceChangePercent24h >= 0
+                            ? 'text-[#0ECB81]'
+                            : 'text-[#F6465D]'
+                        }`}
+                      >
+                        {activeCoinMeta.priceChangePercent24h >= 0 ? '+' : ''}
+                        {activeCoinMeta.priceChangePercent24h.toFixed(2)}%
+                      </span>
                     )}
                   </div>
-                  <div className="text-[11px] font-mono text-[#848E9C]" title={connectionDetail}>
-                    {provider} · <span className={connColor}>{connLabel}</span>
-                  </div>
                 </div>
 
-                <div className="pl-3.5 border-l border-[#2B3139] font-mono tabular-nums flex items-baseline gap-2">
-                  <span className="text-sm font-semibold text-[#EAECEF]">
-                    {displayPrice ? `$${formatPrice(displayPrice)}` : '—'}
-                  </span>
-                  {activeCoinMeta && (
-                    <span
-                      className={`text-xs font-medium ${
-                        activeCoinMeta.priceChangePercent24h >= 0
-                          ? 'text-[#0ECB81]'
-                          : 'text-[#F6465D]'
-                      }`}
-                    >
-                      {activeCoinMeta.priceChangePercent24h >= 0 ? '+' : ''}
-                      {activeCoinMeta.priceChangePercent24h.toFixed(2)}%
-                    </span>
+                {/* Analyze Button Pinned Top-Right Corner */}
+                <button
+                  type="button"
+                  disabled={isAnalyzing || isLoadingChart || isPairLockedTodayUtc}
+                  onClick={() => void handleRunAnalyze(true)}
+                  title={
+                    isPairLockedTodayUtc
+                      ? `Analysis locked until 00:00 UTC reset (${utcResetCountdown} remaining)`
+                      : authUser && !(authUser.unlimitedAccess || authUser.premiumActive)
+                        ? 'Run analysis and lock setup · Consumes 1 credit'
+                        : 'Run analysis and lock setup for this timeframe'
+                  }
+                  className={`h-8 px-3.5 rounded-lg text-xs transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-semibold ${
+                    isPairLockedTodayUtc
+                      ? activeTrackedRecord?.status === 'TARGET_REACHED'
+                        ? 'bg-[#0ECB81]/15 border border-[#0ECB81]/40 text-[#0ECB81] cursor-not-allowed'
+                        : 'bg-[#1E2329] border border-[#2B3139] text-[#848E9C] cursor-not-allowed'
+                      : 'tactile-cta font-bold cursor-pointer disabled:opacity-50'
+                  }`}
+                >
+                  {isPairLockedTodayUtc ? (
+                    activeTrackedRecord?.status === 'TARGET_REACHED' ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>Target Hit · {utcResetCountdown}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>Locked · {utcResetCountdown}</span>
+                      </>
+                    )
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAnalyzing ? 'Analyzing...' : 'Analyze'}</span>
+                    </>
                   )}
-                </div>
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Row 2: Timeframes (left) + Overlays & View Full (right) */}
+              <div className="px-3 py-2 border-t border-[#232830] bg-[#14181F]/55 flex items-center justify-between gap-2">
                 {/* Timeframes */}
                 <div className="flex items-center gap-0.5 recessed-well p-1 rounded-lg">
                   {LONG_TERM_TIMEFRAMES.map((tf) => (
@@ -1647,7 +2067,7 @@ export default function App() {
                       key={tf}
                       type="button"
                       onClick={() => handleSelectTimeframe(tf)}
-                      className={`h-7 px-2 text-xs font-mono rounded-md cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                      className={`h-7 px-2 text-xs font-mono rounded-md cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                         timeframe === tf
                           ? 'tactile-key text-[#F0B90B] font-semibold'
                           : 'text-[#848E9C] hover:text-[#EAECEF]'
@@ -1662,7 +2082,7 @@ export default function App() {
                       key={tf}
                       type="button"
                       onClick={() => handleSelectTimeframe(tf)}
-                      className={`h-7 px-2 text-xs font-mono rounded-md cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                      className={`h-7 px-2 text-xs font-mono rounded-md cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                         timeframe === tf
                           ? 'tactile-key text-[#F0B90B] font-semibold'
                           : 'text-[#848E9C] hover:text-[#EAECEF]'
@@ -1673,52 +2093,8 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Primary Actions */}
-                <div className="flex items-center gap-1.5 text-xs">
-                  <button
-                    type="button"
-                    disabled={isAnalyzing || isLoadingChart}
-                    onClick={() => void handleRunAnalyze(true)}
-                    title={
-                      activeTrackedRecord?.status === 'TARGET_REACHED'
-                        ? 'Target reached — click to continue from current level'
-                        : 'Run analysis and lock setup for this timeframe'
-                    }
-                    className={`h-8 px-3.5 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-semibold disabled:opacity-50 ${
-                      activeTrackedRecord?.status === 'TARGET_REACHED'
-                        ? 'bg-[#0ECB81] text-[#0B0E11] hover:brightness-105'
-                        : activeTrackedRecord?.status === 'TRACKING'
-                        ? 'bg-[#F0B90B] text-[#0B0E11] hover:bg-[#FCD535]'
-                        : activeTrackedRecord?.status === 'WAITING_REVERSAL'
-                        ? 'bg-[#F7931A] text-[#0B0E11] hover:brightness-105'
-                        : 'tactile-cta font-bold'
-                    }`}
-                  >
-                    {activeTrackedRecord?.status === 'TARGET_REACHED' ? (
-                      <>
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Target Hit · Re-Analyze</span>
-                      </>
-                    ) : activeTrackedRecord?.status === 'WAITING_REVERSAL' ? (
-                      <>
-                        <Clock className="w-3.5 h-3.5 shrink-0" />
-                        <span>Waiting Reversal</span>
-                      </>
-                    ) : activeTrackedRecord?.status === 'TRACKING' ? (
-                      <>
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 shrink-0 ${isAnalyzing ? 'animate-spin' : ''}`}
-                        />
-                        <span>Re-Analyze</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isAnalyzing ? 'Analyzing...' : 'Analyze'}</span>
-                      </>
-                    )}
-                  </button>
-
+                {/* Chart Display Actions */}
+                <div className="flex items-center gap-1.5 text-xs shrink-0">
                   {effectiveAdvanceMode && (
                     <div className="relative" ref={overlaysMenuRef}>
                       <button
@@ -1726,7 +2102,7 @@ export default function App() {
                         onClick={() => setOverlaysMenuOpen((v) => !v)}
                         aria-expanded={overlaysMenuOpen}
                         title="Configure chart overlays"
-                        className={`h-8 px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-medium ${
+                        className={`h-8 px-3 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-medium ${
                           overlaysMenuOpen
                             ? 'tactile-key text-[#F0B90B] border border-[#F0B90B]/45'
                             : 'tactile-key text-[#EAECEF] hover:text-[#FCD535]'
@@ -1738,7 +2114,7 @@ export default function App() {
                           {Object.values(overlays).filter(Boolean).length}/{Object.keys(overlays).length}
                         </span>
                         <ChevronDown
-                          className={`w-3 h-3 text-[#848E9C] transition-transform shrink-0 ${
+                          className={`w-3 h-3 text-[#848E9C] shrink-0 ${
                             overlaysMenuOpen ? 'rotate-180' : ''
                           }`}
                         />
@@ -1778,7 +2154,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => setOverlays((prev) => ({ ...prev, [key]: !prev[key] }))}
                                   title={tooltip}
-                                  className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                                  className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                                     active
                                       ? 'bg-[#252B34] text-[#EAECEF] hover:bg-[#2C333E]'
                                       : 'text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#1E2329]'
@@ -1806,7 +2182,7 @@ export default function App() {
                     type="button"
                     onClick={() => setIsFullChart((v) => !v)}
                     title={isFullChart ? 'Exit full chart (Esc)' : 'Expand chart view'}
-                    className={`h-8 px-3 rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-medium ${
+                    className={`h-8 px-3 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-medium ${
                       isFullChart
                         ? 'tactile-key text-[#F0B90B] border border-[#F0B90B]/45'
                         : 'tactile-key text-[#EAECEF] hover:text-[#FCD535]'
@@ -1837,12 +2213,32 @@ export default function App() {
             {/* Chart + Structure Bar */}
             <div className="flex-1 flex flex-col min-h-0">
               <main className="flex-1 min-w-0 relative flex flex-col">
-                {chartError ? (
-                  <div
-                    className={`${
-                      isFullChart ? 'flex-1 min-h-0' : 'h-[520px]'
-                    } flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting`}
-                  >
+                <ChartEngine
+                  symbol={selectedSymbol}
+                  timeframe={timeframe}
+                  candles={candles}
+                  analysis={isTimeframeTrackingActive ? singleAnalysis : null}
+                  framingAnalysis={singleAnalysis}
+                  volumePool={isTimeframeTrackingActive ? displayedVolumePool : null}
+                  publicSignal={null}
+                  overlays={
+                    isTimeframeTrackingActive
+                      ? effectiveAdvanceMode
+                        ? overlays
+                        : DEFAULT_ANALYZED_OVERLAYS
+                      : CLEAN_PUBLIC_OVERLAYS
+                  }
+                  manualChannel={null}
+                  testingMode={false}
+                  onLoadMoreHistory={() => void handleLoadMoreHistory()}
+                  isLoadingHistory={isLoadingHistory}
+                  isFullScreen={isFullChart}
+                  cleanMode={!isTimeframeTrackingActive}
+                  fitFullNonce={analyzeFitNonce}
+                />
+
+                {chartError && (
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting">
                     <AlertCircle className="w-8 h-8 text-rose-600" />
                     <div className="text-sm font-medium text-slate-800">
                       Market Data Unavailable
@@ -1857,59 +2253,26 @@ export default function App() {
                       Retry
                     </button>
                   </div>
-                ) : isLoadingChart && candles.length === 0 ? (
-                  <div
-                    className={`${
-                      isFullChart ? 'flex-1 min-h-0' : 'h-[520px]'
-                    } flex items-center justify-center chart-stage-lighting`}
-                  >
+                )}
+
+                {!chartError && isLoadingChart && candles.length === 0 && (
+                  <div className="absolute inset-0 z-20 flex items-center justify-center chart-stage-lighting">
                     <div className="text-xs font-mono text-slate-500">
                       Loading {selectedSymbol} · {timeframe.toUpperCase()}...
                     </div>
                   </div>
-                ) : (
-                  <ChartEngine
-                    key={selectedSymbol}
-                    symbol={selectedSymbol}
-                    timeframe={timeframe}
-                    candles={candles}
-                    analysis={isTimeframeTrackingActive ? singleAnalysis : null}
-                    framingAnalysis={singleAnalysis}
-                    volumePool={isTimeframeTrackingActive ? displayedVolumePool : null}
-                    publicSignal={
-                      !effectiveAdvanceMode && isTimeframeTrackingActive && liveAlert
-                        ? {
-                            label: liveAlert.chartVerdictTitle,
-                            direction: liveAlert.chartDirection,
-                            severity: liveAlert.severity,
-                          }
-                        : null
-                    }
-                    overlays={
-                      effectiveAdvanceMode && isTimeframeTrackingActive
-                        ? overlays
-                        : CLEAN_PUBLIC_OVERLAYS
-                    }
-                    manualChannel={null}
-                    testingMode={false}
-                    onLoadMoreHistory={() => void handleLoadMoreHistory()}
-                    isLoadingHistory={isLoadingHistory}
-                    isFullScreen={isFullChart}
-                    cleanMode={!effectiveAdvanceMode || !isTimeframeTrackingActive}
-                    fitFullNonce={analyzeFitNonce}
-                  />
                 )}
               </main>
 
-              {!isFullChart && effectiveAdvanceMode && isTimeframeTrackingActive && (
-                <AnalysisPanel
-                  symbol={selectedSymbol}
-                  analysis={singleAnalysis}
-                  mtf={activeMtf}
-                  validationRecord={validationRecord}
-                  tradeFlow={tradeFlow}
-                />
-              )}
+              {!isFullChart && isTimeframeTrackingActive && (
+                  <AnalysisPanel
+                    symbol={selectedSymbol}
+                    analysis={singleAnalysis}
+                    mtf={activeMtf}
+                    validationRecord={validationRecord}
+                    tradeFlow={tradeFlow}
+                  />
+                )}
             </div>
             </div>
           </div>
@@ -1919,8 +2282,10 @@ export default function App() {
               symbol={selectedSymbol}
               timeframe={timeframe}
               currentPrice={displayPrice}
-              effectiveAdvanceMode={effectiveAdvanceMode}
+              effectiveAdvanceMode={true}
               isAnalyzing={isAnalyzing}
+              isDailyLocked={isPairLockedTodayUtc}
+              utcResetLabel={utcResetCountdown}
               activeRecord={activeTrackedRecord}
               liveAnalysis={singleAnalysis}
               livePool={displayedVolumePool}
@@ -1933,43 +2298,31 @@ export default function App() {
             />
           )}
 
-          {!isFullChart &&
-            isTimeframeTrackingActive &&
-            (effectiveAdvanceMode ? (
-              <MarketSummaryBox
-                symbol={selectedSymbol}
-                timeframe={timeframe}
-                currentPrice={displayPrice}
-                candles={analysisCandles}
-                analysis={singleAnalysis}
-                volumePoolOverride={displayedVolumePool}
-                lastUpdatedAt={lastUpdateMs}
-                activeRecord={activeTrackedRecord}
-                onReAnalyze={() => void handleRunAnalyze(true)}
-                onPauseTracking={() => void handleResetTimeframeToIdle()}
-                onCountLive={() => void handleCountLiveVolume()}
-                isCountingLive={isCountingLive}
-                lastCountedAt={
-                  countedPoolState?.key === `${selectedSymbol}:${timeframe}` &&
-                  countedPoolState?.mainChannelId === (singleAnalysis?.mainChannel?.id ?? null)
-                    ? countedPoolState.countedAt
-                    : null
-                }
-                hasPendingLiveDelta={hasPendingLiveDelta}
-              />
-            ) : (
-              <PublicDecisionCard
-                symbol={selectedSymbol}
-                timeframe={timeframe}
-                candles={analysisCandles}
-                analysis={singleAnalysis}
-                volumePoolOverride={displayedVolumePool}
-                lastUpdatedAt={lastUpdateMs}
-                activeRecord={activeTrackedRecord}
-                onReAnalyze={() => void handleRunAnalyze(true)}
-                onPauseTracking={() => void handleResetTimeframeToIdle()}
-              />
-            ))}
+          {!isFullChart && isTimeframeTrackingActive && (
+            <MarketSummaryBox
+              symbol={selectedSymbol}
+              timeframe={timeframe}
+              currentPrice={displayPrice}
+              candles={analysisCandles}
+              analysis={singleAnalysis}
+              volumePoolOverride={displayedVolumePool}
+              lastUpdatedAt={lastUpdateMs}
+              activeRecord={activeTrackedRecord}
+              isDailyLocked={isPairLockedTodayUtc}
+              utcResetLabel={utcResetCountdown}
+              onReAnalyze={() => void handleRunAnalyze(true)}
+              onPauseTracking={isPairLockedTodayUtc ? undefined : () => void handleResetTimeframeToIdle()}
+              onCountLive={() => void handleCountLiveVolume()}
+              isCountingLive={isCountingLive}
+              lastCountedAt={
+                countedPoolState?.key === `${selectedSymbol}:${timeframe}` &&
+                countedPoolState?.mainChannelId === (singleAnalysis?.mainChannel?.id ?? null)
+                  ? countedPoolState.countedAt
+                  : null
+              }
+              hasPendingLiveDelta={hasPendingLiveDelta}
+            />
+          )}
 
           {!isFullChart && isTimeframeTrackingActive && singleAnalysis && (
             <TradeCalculatorCard
@@ -1981,8 +2334,7 @@ export default function App() {
               activeRecord={activeTrackedRecord}
             />
           )}
-            </>
-          )}
+          </div>
         </div>
       </div>
 
@@ -1997,12 +2349,114 @@ export default function App() {
     </div>
     <AdvanceAccessModal
       open={accessModalOpen}
-      onClose={() => setAccessModalOpen(false)}
+      onClose={handleCloseAccessModal}
       user={authUser}
       token={authToken}
+      initialTab={accessModalTab}
+      initialReferralCode={referralCodeFromUrl}
       onSessionUpdated={handleSessionUpdated}
       onSignOut={handleSignOut}
     />
+    <CreditsDepletedModal
+      open={creditsModalOpen}
+      onClose={handleCloseCreditsModal}
+      credits={authUser?.credits ?? 0}
+      isVerified={Boolean(authUser?.isVerified)}
+      profileData={profileData}
+      onDailyCheckin={handleDailyCheckin}
+      onAnalyzeNow={() => void handleRunAnalyze(true)}
+      onOpenTasks={() => {
+        setProfileTab('TASKS');
+        setWorkspaceView('PROFILE');
+        if (authToken) void loadUserProfile(authToken);
+      }}
+      onOpenPremium={() => {
+        setIsFullChart(false);
+        setWorkspaceView('ADVANCE');
+      }}
+    />
+    {verificationModalOpen && authUser && (
+      <div
+        className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bm-verify-required-title"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) setVerificationModalOpen(false);
+        }}
+      >
+        <div className="w-full max-w-md slab-raised rounded-xl overflow-hidden bg-[#14181F]">
+          <div className="px-5 py-4 bg-[#181D25] border-b border-[#2B3139] flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#F0B90B]/12 border border-[#F0B90B]/35 flex items-center justify-center shrink-0 mt-0.5">
+                <ShieldAlert className="w-4 h-4 text-[#F0B90B]" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  id="bm-verify-required-title"
+                  className="font-display font-bold text-base text-[#EAECEF]"
+                >
+                  {authUser.verificationStatus === 'PENDING'
+                    ? 'Verification Pending Review'
+                    : 'Account Verification Required'}
+                </h2>
+                <p className="text-xs text-[#848E9C] mt-0.5">
+                  Official Ownership &amp; Security Check
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setVerificationModalOpen(false)}
+              aria-label="Close popup"
+              className="p-1 rounded-md text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-4 space-y-3 text-xs text-[#B7BDC6] leading-relaxed">
+            {authUser.verificationStatus === 'PENDING' ? (
+              <p>
+                Your verification request is currently under review. Once our verification desk
+                confirms your WhatsApp message from your registered mobile number, Daily Check-In,
+                Rewards, and Live Analysis will unlock automatically.
+              </p>
+            ) : (
+              <p>
+                To safeguard platform access and prevent duplicate accounts, open Verification in
+                your Profile and submit your registered details via our official WhatsApp desk. Use
+                the same mobile number registered to your account.
+              </p>
+            )}
+          </div>
+
+          <div className="px-4 py-3 bg-[#181D25] border-t border-[#2B3139] flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setVerificationModalOpen(false)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
+            >
+              Stay on Chart
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setVerificationModalOpen(false);
+                setProfileTab('TASKS');
+                setWorkspaceView('PROFILE');
+                if (authToken) void loadUserProfile(authToken);
+              }}
+              className="tactile-cta h-8 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Go to Verification</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     <SecretAdminPanel
       open={adminPanelOpen}
       onClose={() => setAdminPanelOpen(false)}

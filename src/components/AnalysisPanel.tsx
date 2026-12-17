@@ -24,8 +24,8 @@ export function AnalysisPanel({
   if (!analysis) {
     return (
       <div className="w-full border-t border-[#2B3139] px-4 py-3 bg-[#14181F] space-y-2">
-        <div className="h-3.5 w-36 bg-[#232830] rounded animate-pulse" />
-        <div className="h-4 w-64 bg-[#1E2329] rounded animate-pulse" />
+        <div className="h-3.5 w-36 bg-[#1C2129] rounded" />
+        <div className="h-4 w-64 bg-[#181D25] rounded" />
       </div>
     );
   }

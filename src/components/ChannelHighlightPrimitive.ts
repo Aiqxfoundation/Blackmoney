@@ -2,6 +2,7 @@ import type {
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
   ISeriesPrimitive,
+  Logical,
   PrimitivePaneViewZOrder,
   SeriesAttachedParameter,
   Time,
@@ -70,9 +71,21 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
       // 2. Highlight the Main Channel (Peak -> Bottom) corridor prominently
       if (data.showMainHighlight && data.mainChannel) {
         const ch = data.mainChannel;
-        const startXRaw = timeScale.timeToCoordinate(ch.startTime as UTCTimestamp);
-        const endImpulseXRaw = timeScale.timeToCoordinate(ch.endTime as UTCTimestamp);
-        const projXRaw = timeScale.timeToCoordinate(ch.projectedEndTime as UTCTimestamp);
+        const startTimeCoord = timeScale.timeToCoordinate(ch.startTime as UTCTimestamp);
+        const endTimeCoord = timeScale.timeToCoordinate(ch.endTime as UTCTimestamp);
+        const projTimeCoord = timeScale.timeToCoordinate(ch.projectedEndTime as UTCTimestamp);
+        const startXRaw =
+          startTimeCoord !== null && Number.isFinite(startTimeCoord)
+            ? startTimeCoord
+            : timeScale.logicalToCoordinate(ch.startIndex as Logical);
+        const endImpulseXRaw =
+          endTimeCoord !== null && Number.isFinite(endTimeCoord)
+            ? endTimeCoord
+            : timeScale.logicalToCoordinate(ch.endIndex as Logical);
+        const projXRaw =
+          projTimeCoord !== null && Number.isFinite(projTimeCoord)
+            ? projTimeCoord
+            : timeScale.logicalToCoordinate(ch.projectedEndIndex as Logical);
 
         if (
           startXRaw !== null &&

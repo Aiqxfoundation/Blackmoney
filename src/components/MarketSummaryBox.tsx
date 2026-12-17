@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   Compass,
+  Lock,
   Pause,
   RefreshCw,
   ShieldAlert,
@@ -38,6 +39,8 @@ interface MarketSummaryBoxProps {
   activeRecord?: TrackedAnalysisRecord | null;
   onReAnalyze?: () => void;
   onPauseTracking?: () => void;
+  isDailyLocked?: boolean;
+  utcResetLabel?: string;
   onCountLive?: () => void;
   isCountingLive?: boolean;
   lastCountedAt?: number | null;
@@ -168,6 +171,8 @@ export function MarketSummaryBox({
   activeRecord,
   onReAnalyze,
   onPauseTracking,
+  isDailyLocked = false,
+  utcResetLabel,
   onCountLive,
   isCountingLive = false,
   lastCountedAt,
@@ -180,11 +185,11 @@ export function MarketSummaryBox({
     return (
       <section
         aria-label="Decision and Pool Overview"
-        className="slab-surface rounded-xl p-4 sm:p-5 space-y-1.5"
+        className="w-full min-w-0 slab-surface rounded-xl p-4 space-y-1.5"
       >
         <div className="flex items-center gap-2">
           <Compass className="w-4 h-4 text-[#F0B90B] shrink-0" />
-          <h2 className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF]">
+          <h2 className="text-sm font-display font-semibold text-[#EAECEF]">
             Decision &amp; Pool Desk
           </h2>
         </div>
@@ -260,12 +265,12 @@ export function MarketSummaryBox({
   return (
     <section
       aria-label="Decision and Pool Overview"
-      className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
+      className="w-full min-w-0 slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
     >
       {/* 1. Unified Desk Header & Tracking Controls */}
-      <div className="px-4 sm:px-5 py-3 bg-[#181D25] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 text-xs">
-          <span className="flex items-center gap-1.5 font-display font-semibold text-[#EAECEF]">
+      <div className="px-4 py-3 bg-[#181D25] flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-xs">
+          <span className="flex items-center gap-1.5 font-display font-semibold text-[#EAECEF] whitespace-nowrap">
             {activeRecord?.status === 'TRACKING' ? (
               <ShieldCheck className="w-4 h-4 text-[#F0B90B] shrink-0" />
             ) : (
@@ -288,7 +293,7 @@ export function MarketSummaryBox({
           )}
 
           <span aria-hidden="true" className="text-[#363D47]">·</span>
-          <span className="text-[11px] font-mono tabular-nums text-[#848E9C]">
+          <span className="text-[11px] font-mono tabular-nums text-[#848E9C] whitespace-nowrap">
             <span className={`font-semibold ${directionColor(analysis.trend)}`}>{analysis.trend}</span>
             {' → '}
             <span className={`font-semibold ${directionColor(analysis.formingTrend)}`}>
@@ -296,7 +301,7 @@ export function MarketSummaryBox({
             </span>
           </span>
 
-          <span aria-hidden="true" className="text-[#363D47] hidden sm:inline">·</span>
+          <span aria-hidden="true" className="text-[#363D47]">·</span>
           <span className="text-[11px] text-[#848E9C] leading-snug">
             {formatTruePricePosition(analysis)}
           </span>
@@ -318,31 +323,45 @@ export function MarketSummaryBox({
               {formatTimestampUTC(lastUpdatedAt)}
             </span>
           )}
-          {onReAnalyze && (
+          {isDailyLocked ? (
             <button
               type="button"
-              onClick={onReAnalyze}
-              className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#EAECEF] hover:text-[#F0B90B] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              disabled
+              title="Re-Analyze is locked until 00:00 UTC reset"
+              className="h-7 px-2.5 rounded-md text-[11px] font-semibold bg-[#1E2329] border border-[#2B3139] text-[#848E9C] inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
             >
-              <RefreshCw className="w-3 h-3 text-[#F0B90B]" />
-              <span>Re-Analyze</span>
+              <Lock className="w-3 h-3 text-[#848E9C]" />
+              <span>Locked · {utcResetLabel ?? '00:00 UTC'}</span>
             </button>
-          )}
-          {onPauseTracking && (
-            <button
-              type="button"
-              onClick={onPauseTracking}
-              className="h-7 px-2 rounded-md text-[11px] font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Pause
-            </button>
+          ) : (
+            <>
+              {onReAnalyze && (
+                <button
+                  type="button"
+                  onClick={onReAnalyze}
+                  className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#EAECEF] hover:text-[#F0B90B] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3 text-[#F0B90B]" />
+                  <span>Re-Analyze</span>
+                </button>
+              )}
+              {onPauseTracking && (
+                <button
+                  type="button"
+                  onClick={onPauseTracking}
+                  className="h-7 px-2 rounded-md text-[11px] font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Pause
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
       {/* 2. Live Anchored Strategy Status Banner */}
       <div
-        className={`px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${theme.bg}`}
+        className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 ${theme.bg}`}
       >
         <div className="flex items-center gap-2 min-w-0">
           {alertState.severity === 'CONFIRMED' ? (
@@ -498,7 +517,7 @@ export function MarketSummaryBox({
       {/* 5. Stacked Volume Pool Health Grid */}
       <div className="grid grid-cols-1 divide-y divide-[#2B3139] bg-[#10141B] text-xs">
         {/* Main Baseline Pool */}
-        <div className="px-4 sm:px-5 py-3.5 space-y-2">
+        <div className="px-4 py-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="font-semibold text-[#EAECEF]">
               {analysis.extraFibonacci
@@ -548,11 +567,11 @@ export function MarketSummaryBox({
               </div>
               <div className="h-1.5 w-full rounded-full bg-[#F6465D]/20 overflow-hidden flex">
                 <div
-                  className="h-full bg-[#0ECB81] transition-all duration-300"
+                  className="h-full bg-[#0ECB81]"
                   style={{ width: `${Math.max(0, Math.min(100, mainPool.buySharePct))}%` }}
                 />
                 <div
-                  className="h-full bg-[#F6465D] transition-all duration-300"
+                  className="h-full bg-[#F6465D]"
                   style={{ width: `${Math.max(0, Math.min(100, mainPool.sellSharePct))}%` }}
                 />
               </div>
@@ -563,16 +582,16 @@ export function MarketSummaryBox({
         </div>
 
         {/* Forming Live Pool */}
-        <div className="px-4 sm:px-5 py-3.5 space-y-2">
+        <div className="px-4 py-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="font-semibold text-[#EAECEF] whitespace-nowrap">
                 Forming Pool Health
               </span>
-              <span className={`font-mono font-bold tabular-nums ${healthColor}`}>
+              <span className={`font-mono font-bold tabular-nums whitespace-nowrap ${healthColor}`}>
                 {pool.absorptionPct.toFixed(1)}%
               </span>
-              <span className="text-[11px] text-[#848E9C] leading-tight">{pool.healthLabel}</span>
+              <span className="text-[11px] text-[#848E9C] leading-tight truncate">{pool.healthLabel}</span>
             </div>
 
             {onCountLive && (
@@ -580,14 +599,14 @@ export function MarketSummaryBox({
                 type="button"
                 onClick={onCountLive}
                 disabled={isCountingLive}
-                className={`tactile-key h-7 px-2.5 text-[11px] font-semibold rounded-md cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all ${
+                className={`tactile-key h-7 px-2.5 text-[11px] font-semibold rounded-md cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
                   hasPendingLiveDelta
                     ? '!border-[#F0B90B]/60 text-[#F0B90B]'
                     : 'text-[#EAECEF] hover:text-[#F0B90B]'
                 }`}
               >
                 <RefreshCw
-                  className={`w-3 h-3 text-[#F0B90B] ${isCountingLive ? 'animate-spin' : ''}`}
+                  className="w-3 h-3 text-[#F0B90B]"
                 />
                 <span>{isCountingLive ? 'Counting...' : 'Count Live'}</span>
               </button>
@@ -630,7 +649,7 @@ export function MarketSummaryBox({
               </div>
               <div className="relative h-1.5 w-full rounded-full bg-[#0B0E11] border border-[#2B3139] overflow-hidden">
                 <div
-                  className={`h-full transition-all duration-300 ${barFillColor}`}
+                  className={`h-full ${barFillColor}`}
                   style={{ width: `${clampedFillPct}%` }}
                 />
                 <div

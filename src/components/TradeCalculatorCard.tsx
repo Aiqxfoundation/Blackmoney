@@ -290,14 +290,14 @@ export function TradeCalculatorCard({
   return (
     <section
       aria-label="Position and Leverage Calculator"
-      className="slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
+      className="w-full min-w-0 slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
     >
       {/* Calculator Header (Fixed non-wrapping title + hardcoded fixed button bar) */}
       <div className="bg-[#181D25] divide-y divide-[#2B3139]">
         <div className="px-4 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Calculator className="w-4 h-4 text-[#F0B90B] shrink-0" />
-            <h2 className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap truncate">
+            <h2 className="text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap truncate">
               Position &amp; Leverage Calculator
             </h2>
           </div>
@@ -609,7 +609,7 @@ export function TradeCalculatorCard({
 
       {/* Guardrail Warning Row */}
       {(liquidatesBeforeStop || targetDirectionInvalid || stopDirectionInvalid) && (
-        <div className="px-4 sm:px-5 py-2.5 bg-[#F0B90B]/10 text-[#FCD535] text-[11px] flex items-center gap-2">
+        <div className="px-4 py-2.5 bg-[#F0B90B]/10 text-[#FCD535] text-[11px] flex items-center gap-2">
           <AlertTriangle className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
           <span>
             {liquidatesBeforeStop

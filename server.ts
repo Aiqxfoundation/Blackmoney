@@ -7,12 +7,43 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerAuthRoutes } from './serverAuth.ts';
 import { consumeAdvanceAuthVerification } from './serverless/verified-advance-auth.ts';
 import { StrategyValidationEngine } from './src/engines/StrategyValidationEngine.ts';
-import type { Candle, MarketSymbol, PoolScannerItem, PoolScannerResponse } from './src/types/market.ts';
+import { evaluateLiveStrategyAlert } from './src/utils/strategyAlerts.ts';
+import { formatPrice } from './src/utils/formatters.ts';
+import type {
+  Candle,
+  MarketSymbol,
+  PoolScannerItem,
+  PoolScannerResponse,
+  ScannerSetupGrade,
+} from './src/types/market.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolveListenPort(): number {
+  const portFlagIdx = process.argv.indexOf('--port');
+  if (portFlagIdx !== -1) {
+    const cliPort = Number(process.argv[portFlagIdx + 1]);
+    if (Number.isInteger(cliPort) && cliPort > 0) return cliPort;
+  }
+  const eqArg = process.argv.find((arg) => arg.startsWith('--port='));
+  if (eqArg) {
+    const cliPort = Number(eqArg.slice('--port='.length));
+    if (Number.isInteger(cliPort) && cliPort > 0) return cliPort;
+  }
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT);
+  if (Number.isInteger(defaultAppPort) && defaultAppPort > 0) {
+    return defaultAppPort;
+  }
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  if (Number.isInteger(envPort) && envPort > 0 && envPort !== nginxPort) {
+    return envPort;
+  }
+  return 3000;
+}
+
+const PORT = resolveListenPort();
 export const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
@@ -1376,10 +1407,10 @@ async function fetch15mCandlesQuick(symbol: string): Promise<{ candles: Candle[]
 
 let last15mScannerRefreshAt = 0;
 
-// 5. Advance-Only Top 20 Short-Term 15M Pool Health (>= 70%) Opportunity Scanner
+// 5. Advance-Only Top 20 Short-Term 15M High-Probability & Best Trade Alert Scanner
 app.get('/api/market/scanner/15m-pool', requireAdvanceAuthForScanner, async (req, res) => {
   const forceFresh = req.query.fresh === '1' && Date.now() - last15mScannerRefreshAt > 20_000;
-  const cacheKey = 'scanner_15m_pool_v1';
+  const cacheKey = 'scanner_15m_pool_v2';
   const cached = !forceFresh ? getCached<PoolScannerResponse>(cacheKey) : null;
   if (cached) {
     res.json(cached);
@@ -1464,10 +1495,122 @@ app.get('/api/market/scanner/15m-pool', requireAdvanceAuthForScanner, async (req
                   strictMainTarget
                 );
 
+          const alert = evaluateLiveStrategyAlert({
+            candles: kl.candles,
+            analysis,
+            volumePool: pool,
+          });
+
+          const isDirectional =
+            analysis.setupDirection === 'LONG' || analysis.setupDirection === 'SHORT';
+          if (!isDirectional || targetAlreadyHit) {
+            return null;
+          }
+
           const gBuy =
             (pool.mainPool?.goldenBuyCount ?? 0) + (pool.formingPool?.goldenBuyCount ?? 0);
           const gSell =
             (pool.mainPool?.goldenSellCount ?? 0) + (pool.formingPool?.goldenSellCount ?? 0);
+          const goldenBoost = gBuy + gSell > 0;
+
+          const resolvedEntry =
+            analysis.potentialEntry ?? (hasMainChannel ? analysis.fibonacci?.fib2361 ?? null : null);
+          const resolvedTarget = analysis.primaryTarget ?? strictMainTarget;
+          const resolvedStop = analysis.suggestedStopLoss;
+
+          const poolMet = Boolean(pool.meets70PctThreshold && alert?.poolMet70);
+          const triggerConfirmed = Boolean(
+            alert &&
+              (alert.code === 'CONFIRMED_LONG' ||
+                alert.code === 'CONFIRMED_SHORT' ||
+                alert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
+                alert.code === 'FORMING_BREAK_BEARISH_REVIVED' ||
+                (alert.severity === 'CONFIRMED' && alert.closedBeyondEntry))
+          );
+          const freshWindow = Boolean(
+            !targetAlreadyHit &&
+              !analysis.blackmoney.missedEntry &&
+              !alert?.missedEntry &&
+              analysis.blackmoney.phase !== 'AVOID_SHORT_POOL_HEALTHY' &&
+              analysis.blackmoney.phase !== 'AVOID_LONG_POOL_HEALTHY' &&
+              analysis.blackmoney.phase !== 'CONSOLIDATING_FORMING'
+          );
+          const riskDefined = Boolean(
+            resolvedEntry !== null &&
+              resolvedTarget !== null &&
+              resolvedStop !== null &&
+              resolvedEntry > 0 &&
+              resolvedTarget > 0 &&
+              resolvedStop > 0
+          );
+
+          const riskRewardRatio =
+            riskDefined && resolvedEntry !== null && resolvedTarget !== null && resolvedStop !== null
+              ? (() => {
+                  const risk = Math.abs(resolvedEntry - resolvedStop);
+                  const reward = Math.abs(resolvedTarget - resolvedEntry);
+                  return risk > 0 ? Number((reward / risk).toFixed(2)) : null;
+                })()
+              : null;
+
+          const allConditionsMet = Boolean(
+            poolMet && triggerConfirmed && freshWindow && riskDefined
+          );
+
+          const conditionsMetCount =
+            (poolMet ? 1 : 0) +
+            (triggerConfirmed ? 1 : 0) +
+            (freshWindow ? 1 : 0) +
+            (riskDefined ? 1 : 0) +
+            (goldenBoost ? 1 : 0);
+
+          let grade: ScannerSetupGrade = 'WATCH';
+          if (allConditionsMet) {
+            grade = 'BEST_TRADE';
+          } else if (poolMet && !analysis.blackmoney.missedEntry && !alert?.missedEntry && riskDefined) {
+            grade = 'HIGH_PROB';
+          }
+
+          const poolPoints = Math.round(Math.min(60, Math.max(42, ((pool.absorptionPct - 70) / 30) * 18 + 42)));
+          const triggerPoints = triggerConfirmed ? 22 : analysis.signalStatus === 'FORMING' ? 10 : 4;
+          const freshPoints = freshWindow
+            ? analysis.blackmoney.moveProgressPct <= 45
+              ? 10
+              : 6
+            : 0;
+          const goldenPoints = goldenBoost ? 5 : 0;
+          const rrPoints =
+            riskRewardRatio !== null && riskRewardRatio >= 1.5
+              ? 4
+              : riskRewardRatio !== null && riskRewardRatio >= 1
+              ? 2
+              : 0;
+
+          let probabilityScore = poolPoints + triggerPoints + freshPoints + goldenPoints + rrPoints;
+          if (grade === 'BEST_TRADE') {
+            probabilityScore = Math.max(86, Math.min(98, probabilityScore));
+          } else if (grade === 'HIGH_PROB') {
+            probabilityScore = Math.max(72, Math.min(85, probabilityScore));
+          } else {
+            probabilityScore = Math.max(58, Math.min(71, probabilityScore));
+          }
+
+          const entryStr = resolvedEntry !== null ? `$${formatPrice(resolvedEntry)}` : '—';
+          const targetStr = resolvedTarget !== null ? `$${formatPrice(resolvedTarget)}` : '—';
+          const stopStr = resolvedStop !== null ? `$${formatPrice(resolvedStop)}` : '—';
+          const rrText = riskRewardRatio !== null ? ` · R:R ${riskRewardRatio.toFixed(1)}x` : '';
+          const dirWord = analysis.setupDirection === 'LONG' ? 'Long' : 'Short';
+
+          const alertHeadline = allConditionsMet
+            ? `BEST ${analysis.setupDirection} ALERT · All Conditions Met`
+            : grade === 'HIGH_PROB'
+            ? `High Probability ${dirWord} · ${alert?.chartVerdictTitle || 'Structure Aligned'}`
+            : alert?.chartVerdictTitle || `${dirWord} Setup · Monitoring Trigger`;
+
+          const alertMessage = allConditionsMet
+            ? `${symMeta.baseAsset}/USDT met all BLACKMONEY 15M conditions (${pool.absorptionPct.toFixed(1)}% pool, confirmed trigger close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
+            : alert?.advanceBrief ||
+              `${dirWord} bias active on 15M with ${pool.absorptionPct.toFixed(1)}% pool health. Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}.`;
 
           const item: PoolScannerItem = {
             symbol: symMeta.symbol,
@@ -1486,9 +1629,9 @@ app.get('/api/market/scanner/15m-pool', requireAdvanceAuthForScanner, async (req
             healthLabel: pool.healthLabel,
             poolMetAt,
             fib2361: hasMainChannel ? analysis.fibonacci?.fib2361 ?? null : null,
-            entryPrice: analysis.potentialEntry,
-            targetPrice: analysis.primaryTarget ?? strictMainTarget,
-            stopLoss: analysis.suggestedStopLoss,
+            entryPrice: resolvedEntry,
+            targetPrice: resolvedTarget,
+            stopLoss: resolvedStop,
             goldenBuyCount: gBuy,
             goldenSellCount: gSell,
             targetAlreadyHit,
@@ -1496,6 +1639,22 @@ app.get('/api/market/scanner/15m-pool', requireAdvanceAuthForScanner, async (req
             isRiskyCounterTrade: analysis.blackmoney.isRiskyCounterTrade,
             missedEntry: analysis.blackmoney.missedEntry,
             counterTargetCompleted: analysis.blackmoney.counterTargetCompleted,
+            grade,
+            allConditionsMet,
+            probabilityScore,
+            riskRewardRatio,
+            conditionsMetCount,
+            conditionsTotal: 5,
+            conditions: {
+              poolMet,
+              triggerConfirmed,
+              freshWindow,
+              riskDefined,
+              goldenBoost,
+            },
+            decisionLabel: alert?.decisionLabel ?? analysis.setupDirection,
+            alertHeadline,
+            alertMessage,
           };
           return item;
         })
@@ -1517,20 +1676,36 @@ app.get('/api/market/scanner/15m-pool', requireAdvanceAuthForScanner, async (req
       return;
     }
 
+    const gradeRank: Record<ScannerSetupGrade, number> = {
+      BEST_TRADE: 0,
+      HIGH_PROB: 1,
+      WATCH: 2,
+    };
+
     qualifying.sort((a, b) => {
-      if (a.targetAlreadyHit !== b.targetAlreadyHit) {
-        return a.targetAlreadyHit ? 1 : -1;
-      }
+      const rankA = gradeRank[a.grade ?? 'WATCH'];
+      const rankB = gradeRank[b.grade ?? 'WATCH'];
+      if (rankA !== rankB) return rankA - rankB;
+
+      const probA = a.probabilityScore ?? 0;
+      const probB = b.probabilityScore ?? 0;
+      if (probA !== probB) return probB - probA;
+
       const metA = a.poolMetAt ?? 0;
       const metB = b.poolMetAt ?? 0;
       if (metA !== metB) return metB - metA;
       return b.absorptionPct - a.absorptionPct;
     });
 
+    const bestTradeCount = qualifying.filter((item) => item.allConditionsMet).length;
+    const highProbCount = qualifying.filter((item) => item.grade === 'HIGH_PROB').length;
+
     const responsePayload: PoolScannerResponse = {
       timeframe: '15m',
       scannedCount: successfulPairScans,
       qualifyingCount: qualifying.length,
+      bestTradeCount,
+      highProbCount,
       updatedAt: Date.now(),
       items: qualifying.slice(0, 20),
     };
@@ -1578,13 +1753,48 @@ app.use(
 );
 
 async function startServer() {
+  let viteMiddleware: RequestHandler | null = null;
+  let viteInitError: Error | null = null;
+  let viteReadyPromise: Promise<void> | null = null;
+
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    viteReadyPromise = import('vite')
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: false,
+          },
+          appType: 'spa',
+        })
+      )
+      .then((vite) => {
+        viteMiddleware = vite.middlewares as unknown as RequestHandler;
+      })
+      .catch((err) => {
+        viteInitError = err instanceof Error ? err : new Error(String(err));
+        console.error('Vite middleware initialization failed:', viteInitError);
+      });
+
+    app.use((req, res, next) => {
+      if (viteMiddleware) {
+        viteMiddleware(req, res, next);
+        return;
+      }
+      if (viteInitError) {
+        next(viteInitError);
+        return;
+      }
+      void viteReadyPromise?.then(() => {
+        if (viteMiddleware) {
+          viteMiddleware(req, res, next);
+        } else if (viteInitError) {
+          next(viteInitError);
+        } else {
+          next();
+        }
+      });
     });
-    app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     const indexHtml = path.join(distDir, 'index.html');
@@ -1598,9 +1808,20 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`BLACKMONEY AI server listening on http://0.0.0.0:${PORT}`);
+  await new Promise<void>((resolve, reject) => {
+    const server = app.listen(PORT, '0.0.0.0', () => {
+      console.log(`BLACKMONEY AI server listening on http://0.0.0.0:${PORT}`);
+      resolve();
+    });
+    server.on('error', reject);
   });
+
+  if (viteReadyPromise) {
+    await viteReadyPromise;
+    if (viteInitError) {
+      throw viteInitError;
+    }
+  }
 }
 
 if (process.env.NODE_ENV !== 'production' || process.env.VERCEL !== '1') {

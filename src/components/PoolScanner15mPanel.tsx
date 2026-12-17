@@ -1,254 +1,488 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpRight, Flame, RefreshCw } from 'lucide-react';
-import type { BlackmoneyPhase, PoolScannerResponse } from '../types/market';
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  Flame,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import type { BlackmoneyPhase, PoolScannerItem, PoolScannerResponse } from '../types/market';
 import { formatPrice, formatTimestampUTC } from '../utils/formatters';
 
 interface PoolScanner15mPanelProps {
   data: PoolScannerResponse | null;
   loading: boolean;
   error: string | null;
+  isAdvanceLocked?: boolean;
+  hasAdvanceAccount?: boolean;
+  onUnlockAdvance?: () => void;
   onRefresh: (fresh?: boolean) => void;
   onSelectAndAnalyze15m: (symbol: string) => void;
 }
 
-type DirectionFilter = 'ALL' | 'LONG' | 'SHORT' | 'WATCH';
+type ScannerFilter = 'ALL' | 'BEST' | 'LONG' | 'SHORT';
 
-function formatScannerSetup(
+function formatFallbackSetupLabel(
   setupDirection: string,
   setupType: string,
   phase?: BlackmoneyPhase,
   missedEntry?: boolean,
   isRiskyCounterTrade?: boolean
-): {
-  label: string;
-  tone: string;
-} {
+): string {
   if (phase === 'COUNTER_TARGET_HIT_BULL_WATCH' || phase === 'COUNTER_TARGET_HIT_BEAR_WATCH') {
-    return { label: 'Target Hit · Reversal Watch', tone: 'text-[#F7931A]' };
-  }
-  if (phase === 'AVOID_SHORT_POOL_HEALTHY') {
-    return { label: 'Avoid Short · Pool Healthy', tone: 'text-[#F0B90B]' };
-  }
-  if (phase === 'AVOID_LONG_POOL_HEALTHY') {
-    return { label: 'Avoid Long · Pool Healthy', tone: 'text-[#F0B90B]' };
+    return 'Target Hit · Reversal Watch';
   }
   if (missedEntry) {
-    return {
-      label: setupDirection === 'SHORT' ? 'Missed Short' : setupDirection === 'LONG' ? 'Missed Long' : 'Missed Entry',
-      tone: 'text-[#F0B90B]',
-    };
+    return setupDirection === 'SHORT'
+      ? 'Missed Short'
+      : setupDirection === 'LONG'
+        ? 'Missed Long'
+        : 'Missed Entry';
   }
   if (isRiskyCounterTrade) {
-    return {
-      label: setupDirection === 'SHORT' ? 'Risky Short · Form Lower' : 'Risky Long · Form Upper',
-      tone: setupDirection === 'SHORT' ? 'text-[#F6465D]' : 'text-[#0ECB81]',
-    };
+    return setupDirection === 'SHORT' ? 'Counter Short' : 'Counter Long';
   }
   if (setupDirection === 'LONG') {
-    return {
-      label: setupType !== 'NONE' ? `LONG · ${setupType}` : 'LONG',
-      tone: 'text-[#0ECB81]',
-    };
+    return setupType !== 'NONE' ? `LONG · ${setupType}` : 'LONG';
   }
   if (setupDirection === 'SHORT') {
-    return {
-      label: setupType !== 'NONE' ? `SHORT · ${setupType}` : 'SHORT',
-      tone: 'text-[#F6465D]',
-    };
+    return setupType !== 'NONE' ? `SHORT · ${setupType}` : 'SHORT';
   }
-  return {
-    label: 'Neutral',
-    tone: 'text-[#848E9C]',
-  };
+  return 'Watch';
 }
 
 function computeTargetDeltaPct(entry: number | null, target: number | null): number | null {
-  if (entry === null || target === null || !Number.isFinite(entry) || !Number.isFinite(target) || entry <= 0) {
+  if (
+    entry === null ||
+    target === null ||
+    !Number.isFinite(entry) ||
+    !Number.isFinite(target) ||
+    entry <= 0
+  ) {
     return null;
   }
   return (Math.abs(target - entry) / entry) * 100;
+}
+
+function resolveGradeVisual(item: PoolScannerItem): {
+  tag: string;
+  tone: string;
+  cardAccent: string;
+} {
+  if (item.allConditionsMet || item.grade === 'BEST_TRADE') {
+    return {
+      tag: `BEST ${item.setupDirection} · ALL MET`,
+      tone: 'text-[#0ECB81]',
+      cardAccent: 'border-[#0ECB81]/35 bg-[#0ECB81]/6',
+    };
+  }
+  if (item.grade === 'HIGH_PROB') {
+    return {
+      tag: `HIGH PROB · ${item.setupDirection}`,
+      tone: 'text-[#F0B90B]',
+      cardAccent: 'border-[#F0B90B]/25 bg-[#10141B]',
+    };
+  }
+  return {
+    tag: formatFallbackSetupLabel(
+      item.setupDirection,
+      item.setupType,
+      item.blackmoneyPhase,
+      item.missedEntry,
+      item.isRiskyCounterTrade
+    ),
+    tone: 'text-[#B7BDC6]',
+    cardAccent: 'border-[#232830] bg-[#10141B]',
+  };
 }
 
 export function PoolScanner15mPanel({
   data,
   loading,
   error,
+  isAdvanceLocked = false,
+  hasAdvanceAccount = false,
+  onUnlockAdvance,
   onRefresh,
   onSelectAndAnalyze15m,
 }: PoolScanner15mPanelProps) {
-  const [dirFilter, setDirFilter] = useState<DirectionFilter>('ALL');
+  const [filter, setFilter] = useState<ScannerFilter>('ALL');
+
+  const allItems = data?.items ?? [];
+
+  const bestCount = useMemo(
+    () =>
+      data?.bestTradeCount ??
+      allItems.filter((item) => Boolean(item.allConditionsMet || item.grade === 'BEST_TRADE'))
+        .length,
+    [data?.bestTradeCount, allItems]
+  );
+
+  const highProbCount = useMemo(
+    () =>
+      data?.highProbCount ??
+      allItems.filter((item) => item.grade === 'HIGH_PROB').length,
+    [data?.highProbCount, allItems]
+  );
 
   const items = useMemo(() => {
-    const raw = data?.items ?? [];
-    if (dirFilter === 'ALL') return raw;
-    if (dirFilter === 'WATCH') {
-      return raw.filter(
-        (item) =>
-          item.setupDirection === 'NONE' ||
-          item.missedEntry ||
-          item.counterTargetCompleted ||
-          item.blackmoneyPhase === 'AVOID_SHORT_POOL_HEALTHY' ||
-          item.blackmoneyPhase === 'AVOID_LONG_POOL_HEALTHY'
+    if (filter === 'ALL') return allItems;
+    if (filter === 'BEST') {
+      return allItems.filter((item) =>
+        Boolean(item.allConditionsMet || item.grade === 'BEST_TRADE')
       );
     }
-    return raw.filter((item) => item.setupDirection === dirFilter);
-  }, [data?.items, dirFilter]);
+    return allItems.filter((item) => item.setupDirection === filter);
+  }, [allItems, filter]);
 
   return (
     <section
-      aria-label="Recent Opportunities 15M Pool Scanner"
-      className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
+      aria-label="BLACKMONEY 15M Opportunity Scanner"
+      className="w-full min-w-0 slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
     >
-      <div className="px-4 sm:px-5 py-3 bg-[#181D25] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+      {/* Row 1: Fixed Title + Scan 15M CTA */}
+      <div className="px-4 h-12 bg-[#181D25] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <Flame className="w-4 h-4 text-[#F7931A] shrink-0" />
-          <h2 className="text-xs sm:text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap">
-            Recent Opportunities
+          <h2 className="text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap">
+            BLACKMONEY Scanner
           </h2>
-          <span className="text-[11px] font-mono tabular-nums text-[#848E9C] whitespace-nowrap">
-            · 15M Pool ≥ 70%{data ? ` · ${data.scannedCount} pairs` : ''}
+          <span className="text-[11px] font-mono text-[#848E9C] whitespace-nowrap">
+            · 15M Opportunities
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center recessed-well p-1 rounded-lg">
-            {(
-              [
-                ['ALL', 'All'],
-                ['LONG', 'Long'],
-                ['SHORT', 'Short'],
-                ['WATCH', 'Watch / Missed'],
-              ] as Array<[DirectionFilter, string]>
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setDirFilter(key)}
-                className={`h-7 px-2.5 text-xs font-medium rounded-md cursor-pointer transition-all whitespace-nowrap inline-flex items-center ${
-                  dirFilter === key
-                    ? 'tactile-key text-[#F0B90B] font-semibold'
-                    : 'text-[#848E9C] hover:text-[#EAECEF]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
+        {isAdvanceLocked ? (
+          <span className="h-8 px-3 rounded-lg bg-[#14181F] border border-[#2B3139] text-[11px] font-semibold text-[#F0B90B] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>Advance Only</span>
+          </span>
+        ) : (
           <button
             type="button"
             disabled={loading}
             onClick={() => onRefresh(true)}
-            className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#F0B90B] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+            className="tactile-cta h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#F0B90B] ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
             <span>{loading ? 'Scanning...' : 'Scan 15M'}</span>
           </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="px-4 sm:px-5 py-2.5 bg-[#F6465D]/10 text-xs text-[#FF8A9B] flex items-center justify-between gap-2">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => onRefresh(true)}
-            className="font-semibold underline cursor-pointer shrink-0 text-[#F0B90B]"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* Compact Opportunity List */}
-      <div className="divide-y divide-[#2B3139]">
-        {loading && !data ? (
-          <div className="p-3 space-y-2">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-14 bg-[#1E2329] rounded-lg animate-pulse" />
-            ))}
-          </div>
-        ) : items.length === 0 ? (
-          <div className="py-9 px-4 text-center space-y-1">
-            <div className="text-xs font-semibold text-[#EAECEF]">
-              {data ? 'No Matching 15M Opportunities' : '15M Pool Scanner Ready'}
-            </div>
-            <p className="text-xs text-[#848E9C]">
-              {data
-                ? 'Switch the directional filter above or run a fresh 15M scan.'
-                : 'Click Scan 15M to load markets meeting the ≥ 70% Pool Health threshold.'}
-            </p>
-          </div>
-        ) : (
-          items.map((item, idx) => {
-            const setup = formatScannerSetup(
-              item.setupDirection,
-              item.setupType,
-              item.blackmoneyPhase,
-              item.missedEntry,
-              item.isRiskyCounterTrade
-            );
-            const deltaPct = computeTargetDeltaPct(item.fib2361, item.targetPrice);
-            return (
-              <div
-                key={item.symbol}
-                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#181D25] transition-colors"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 text-xs whitespace-nowrap">
-                    <span className="font-mono tabular-nums text-[#5E6673]">{idx + 1}</span>
-                    <span className="font-semibold text-[#EAECEF]">{item.baseAsset}/USDT</span>
-                    <span className="font-mono tabular-nums text-[#B7BDC6]">
-                      ${formatPrice(item.price)}
-                    </span>
-                    <span
-                      className={`font-mono tabular-nums text-[11px] ${
-                        item.priceChangePercent24h >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'
-                      }`}
-                    >
-                      {item.priceChangePercent24h >= 0 ? '+' : ''}
-                      {item.priceChangePercent24h.toFixed(2)}%
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
-                    <span className={`font-semibold ${setup.tone}`}>{setup.label}</span>
-                    <span className="text-[#363D47]">·</span>
-                    <span className="font-mono tabular-nums font-semibold text-[#0ECB81]">
-                      Pool {item.absorptionPct.toFixed(1)}%
-                    </span>
-                    {item.targetPrice !== null && (
-                      <>
-                        <span className="text-[#363D47]">·</span>
-                        <span className="font-mono tabular-nums text-[#B7BDC6]">
-                          Target ${formatPrice(item.targetPrice)}
-                          {deltaPct !== null ? ` (${deltaPct.toFixed(1)}%)` : ''}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onSelectAndAnalyze15m(item.symbol)}
-                  className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#F0B90B] hover:text-[#FCD535] inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
-                >
-                  <span>Open</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })
         )}
       </div>
 
-      {data && (
-        <div className="px-4 sm:px-5 py-2.5 bg-[#10141B] text-[11px] font-mono tabular-nums text-[#848E9C] flex items-center justify-between gap-2">
-          <span>
-            Showing {items.length} of {data.qualifyingCount} qualifying setups
-          </span>
-          <span>Updated {formatTimestampUTC(data.updatedAt)}</span>
+      {isAdvanceLocked ? (
+        <div className="px-6 py-10 bg-[#10141B] text-center space-y-4">
+          <div className="w-10 h-10 rounded-xl bg-[#F0B90B]/10 border border-[#F0B90B]/30 flex items-center justify-center mx-auto">
+            <Lock className="w-5 h-5 text-[#F0B90B]" />
+          </div>
+          <div className="space-y-1.5 max-w-sm mx-auto">
+            <h3 className="font-display font-bold text-sm text-[#EAECEF]">
+              BLACKMONEY 15M Scanner · Advance Feature
+            </h3>
+            <p className="text-xs text-[#848E9C] leading-relaxed">
+              {hasAdvanceAccount
+                ? 'Switch back to Advance view to scan live high-probability 15M setups and Best Trade Alerts with all conditions met.'
+                : 'Activate Advance Mode to unlock live BLACKMONEY scanning for high-probability setups and Best Trade Alerts.'}
+            </p>
+          </div>
+          {onUnlockAdvance && (
+            <button
+              type="button"
+              onClick={onUnlockAdvance}
+              className="tactile-cta h-9 px-4 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {hasAdvanceAccount ? (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Switch to Advance</span>
+                </>
+              ) : (
+                <>
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>Explore Advance</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
+      ) : (
+        <>
+          {/* Row 2: 3-Column Scanner Summary Strip */}
+          <div className="grid grid-cols-3 divide-x divide-[#232830] bg-[#10141B]">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+                Best Trade Alerts
+              </div>
+              <div className="mt-0.5 font-mono font-bold text-sm tabular-nums text-[#0ECB81]">
+                {data ? `${bestCount} All Met` : '—'}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+                High Probability
+              </div>
+              <div className="mt-0.5 font-mono font-bold text-sm tabular-nums text-[#F0B90B]">
+                {data ? `${highProbCount} Setups` : '—'}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+                Scanned Markets
+              </div>
+              <div className="mt-0.5 font-mono font-bold text-sm tabular-nums text-[#EAECEF]">
+                {data ? `${data.scannedCount} Pairs` : 'Ready'}
+              </div>
+            </div>
+          </div>
+
+          {/* Row 3: Filter Strip + UTC Updated */}
+          <div className="px-4 h-11 bg-[#14181F] flex items-center justify-between gap-2">
+            <div className="flex items-center recessed-well p-0.5 rounded-lg gap-0.5 shrink-0">
+              {(
+                [
+                  ['ALL', `All (${allItems.length})`],
+                  ['BEST', `Best Alerts (${bestCount})`],
+                  ['LONG', 'Long'],
+                  ['SHORT', 'Short'],
+                ] as Array<[ScannerFilter, string]>
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setFilter(key)}
+                  className={`h-7 px-2.5 text-[11px] font-medium rounded-md cursor-pointer transition-colors whitespace-nowrap inline-flex items-center ${
+                    filter === key
+                      ? 'tactile-key text-[#F0B90B] font-semibold'
+                      : 'text-[#848E9C] hover:text-[#EAECEF]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <span className="text-[11px] font-mono tabular-nums text-[#848E9C] whitespace-nowrap shrink-0">
+              {data ? formatTimestampUTC(data.updatedAt) : '15M Scanner'}
+            </span>
+          </div>
+
+          {error && (
+            <div className="px-4 py-2.5 bg-[#F6465D]/10 text-xs text-[#FF8A9B] flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate">{error}</span>
+              <button
+                type="button"
+                onClick={() => onRefresh(true)}
+                className="font-semibold underline cursor-pointer shrink-0 text-[#F0B90B]"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* Opportunity Feed */}
+          <div className="divide-y divide-[#2B3139]">
+            {loading && !data ? (
+              <div className="p-3.5 space-y-2.5">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="h-24 bg-[#181D25] rounded-xl" />
+                ))}
+              </div>
+            ) : items.length === 0 ? (
+              <div className="py-10 px-4 text-center space-y-1.5">
+                <div className="text-xs font-semibold text-[#EAECEF]">
+                  {filter === 'BEST'
+                    ? 'No Best Trade Alerts With All Conditions Met Right Now'
+                    : data
+                      ? 'No Matching High-Probability 15M Setups'
+                      : 'BLACKMONEY 15M Scanner Ready'}
+                </div>
+                <p className="text-xs text-[#848E9C] max-w-md mx-auto">
+                  {filter === 'BEST'
+                    ? 'Switch to All to inspect high-probability setups building toward confirmation, or run a fresh 15M scan.'
+                    : data
+                      ? 'Try switching direction filters or click Scan 15M for a live market pass.'
+                      : 'Click Scan 15M to detect high-probability setups and Best Trade Alerts across active USDT pairs.'}
+                </p>
+              </div>
+            ) : (
+              items.map((item, idx) => {
+                const visual = resolveGradeVisual(item);
+                const refEntry = item.entryPrice ?? item.fib2361 ?? item.price;
+                const deltaPct = computeTargetDeltaPct(refEntry, item.targetPrice);
+                const prob = item.probabilityScore ?? Math.round(item.absorptionPct);
+                const cond = item.conditions;
+
+                return (
+                  <div
+                    key={item.symbol}
+                    className="p-3.5 space-y-2.5 hover:bg-[#181D25]/70 transition-colors"
+                  >
+                    {/* Header Row: Pair, Live Price, Grade Tag, Open Chart CTA */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-[11px] tabular-nums text-[#5E6673] shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <span className="font-display font-bold text-sm text-[#EAECEF] whitespace-nowrap">
+                          {item.baseAsset}/USDT
+                        </span>
+                        <span className="font-mono text-xs tabular-nums text-[#B7BDC6] whitespace-nowrap">
+                          ${formatPrice(item.price)}
+                        </span>
+                        <span
+                          className={`font-mono text-[11px] tabular-nums whitespace-nowrap ${
+                            item.priceChangePercent24h >= 0
+                              ? 'text-[#0ECB81]'
+                              : 'text-[#F6465D]'
+                          }`}
+                        >
+                          {item.priceChangePercent24h >= 0 ? '+' : ''}
+                          {item.priceChangePercent24h.toFixed(2)}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-[11px] font-mono font-bold whitespace-nowrap ${visual.tone}`}
+                        >
+                          {visual.tag}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onSelectAndAnalyze15m(item.symbol)}
+                          className="tactile-key h-7 px-2.5 rounded-lg text-[11px] font-semibold text-[#F0B90B] hover:text-[#FCD535] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <span>Analyze</span>
+                          <ArrowUpRight className="w-3 h-3 shrink-0" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Professional BLACKMONEY Trade Alert Message */}
+                    <div className={`rounded-lg border px-3 py-2 space-y-1 ${visual.cardAccent}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs font-semibold truncate ${visual.tone}`}>
+                          {item.alertHeadline || visual.tag}
+                        </span>
+                        <span className="font-mono text-[11px] font-bold tabular-nums text-[#EAECEF] shrink-0">
+                          Prob {prob}%
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#B7BDC6] leading-relaxed">
+                        {item.alertMessage ||
+                          `15M setup active with ${item.absorptionPct.toFixed(1)}% pool alignment.`}
+                      </p>
+                    </div>
+
+                    {/* 4-Column Trade Levels Grid */}
+                    <div className="grid grid-cols-4 divide-x divide-[#232830] rounded-lg border border-[#232830] bg-[#10141B] text-[11px]">
+                      <div className="px-2.5 py-2 min-w-0">
+                        <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                          Entry
+                        </div>
+                        <div className="font-mono font-semibold text-[#EAECEF] tabular-nums truncate mt-0.5">
+                          {item.entryPrice !== null ? `$${formatPrice(item.entryPrice)}` : '—'}
+                        </div>
+                      </div>
+                      <div className="px-2.5 py-2 min-w-0">
+                        <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                          Target
+                        </div>
+                        <div className="font-mono font-semibold text-[#0ECB81] tabular-nums truncate mt-0.5">
+                          {item.targetPrice !== null
+                            ? `$${formatPrice(item.targetPrice)}${
+                                deltaPct !== null ? ` (+${deltaPct.toFixed(1)}%)` : ''
+                              }`
+                            : '—'}
+                        </div>
+                      </div>
+                      <div className="px-2.5 py-2 min-w-0">
+                        <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                          Stop-Loss
+                        </div>
+                        <div className="font-mono font-semibold text-[#F6465D] tabular-nums truncate mt-0.5">
+                          {item.stopLoss !== null ? `$${formatPrice(item.stopLoss)}` : '—'}
+                        </div>
+                      </div>
+                      <div className="px-2.5 py-2 min-w-0">
+                        <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                          Pool Health
+                        </div>
+                        <div className="font-mono font-semibold text-[#F0B90B] tabular-nums truncate mt-0.5">
+                          {item.absorptionPct.toFixed(1)}%
+                          {item.riskRewardRatio ? ` · ${item.riskRewardRatio.toFixed(1)}R` : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Conditions Met Checklist */}
+                    {cond && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono">
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            cond.poolMet ? 'text-[#0ECB81]' : 'text-[#5E6673]'
+                          }`}
+                        >
+                          {cond.poolMet ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <Clock className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>Pool ≥70%</span>
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            cond.triggerConfirmed ? 'text-[#0ECB81]' : 'text-[#5E6673]'
+                          }`}
+                        >
+                          {cond.triggerConfirmed ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <Clock className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>Trigger Closed</span>
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            cond.freshWindow ? 'text-[#0ECB81]' : 'text-[#5E6673]'
+                          }`}
+                        >
+                          {cond.freshWindow ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <Clock className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>Fresh Entry</span>
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            cond.riskDefined ? 'text-[#0ECB81]' : 'text-[#5E6673]'
+                          }`}
+                        >
+                          {cond.riskDefined ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <Clock className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>SL/TP Set</span>
+                        </span>
+                        {cond.goldenBoost && (
+                          <span className="inline-flex items-center gap-1 text-[#F0B90B]">
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>Golden Flow</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
       )}
     </section>
   );

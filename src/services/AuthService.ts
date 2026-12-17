@@ -1,3 +1,82 @@
+export interface UserCreditLedgerItem {
+  id: string;
+  delta: number;
+  reason: string;
+  createdAt: number;
+}
+
+export interface InvitedTeamMember {
+  id: string;
+  username: string;
+  phoneMasked: string;
+  joinedAt: number;
+  premiumActive: boolean;
+}
+
+export type VerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
+
+export interface UserVerificationState {
+  status: VerificationStatus;
+  isVerified: boolean;
+  adminWhatsappNumber: string;
+  requestedAt: number | null;
+  cooldownEndsAt?: number | null;
+  verifiedAt: number | null;
+  submittedUsername: string | null;
+  submittedPhone: string | null;
+  registeredPhone?: string | null;
+  note: string | null;
+}
+
+export interface UserProfileData {
+  credits: number;
+  unlimitedAccess: boolean;
+  referralCode: string;
+  referredByUsername: string | null;
+  verification: UserVerificationState;
+  dailyCheckin: {
+    todayUtc: string;
+    claimedToday: boolean;
+    lastCheckinAt: number | null;
+    streak: number;
+    rewardPerDay: number;
+  };
+  tasks: {
+    followWhatsapp: {
+      claimed: boolean;
+      claimedAt: number | null;
+      reward: number;
+    };
+    followX: {
+      claimed: boolean;
+      claimedAt: number | null;
+      enabled: boolean;
+    };
+    inviteThree: {
+      claimed: boolean;
+      claimedAt: number | null;
+      progress: number;
+      target: number;
+      reward: number;
+    };
+  };
+}
+
+export interface UserProfileResponse {
+  user: PublicAuthUser;
+  profile: UserProfileData;
+  invitedTeam: InvitedTeamMember[];
+  ledger: UserCreditLedgerItem[];
+  awarded?: number;
+}
+
+export interface ConsumeCreditResponse {
+  ok: boolean;
+  unlimited: boolean;
+  deducted: number;
+  user: PublicAuthUser;
+}
+
 export interface PublicAuthUser {
   id: string;
   username: string;
@@ -5,6 +84,15 @@ export interface PublicAuthUser {
   premiumActive: boolean;
   isAdmin: boolean;
   twoFactorEnabled?: boolean;
+  credits: number;
+  unlimitedAccess: boolean;
+  referralCode: string;
+  verificationStatus: VerificationStatus;
+  isVerified: boolean;
+  verificationRequestedAt: number | null;
+  verifiedAt: number | null;
+  verificationNote: string | null;
+  dailyLockedPairs?: string[];
 }
 
 export interface AuthSessionResponse {
@@ -47,6 +135,13 @@ export interface AdminManagedUser {
   isAdmin: boolean;
   createdAt: number;
   activatedAt: number | null;
+  verificationStatus: VerificationStatus;
+  isVerified: boolean;
+  verificationRequestedAt: number | null;
+  verifiedAt: number | null;
+  verificationSubmittedUsername: string | null;
+  verificationSubmittedPhone: string | null;
+  verificationNote: string | null;
 }
 
 export type AccessCodeStatus = 'UNUSED' | 'REDEEMED' | 'REVOKED';
@@ -76,11 +171,14 @@ export interface AdminOverviewResponse {
     totalUsers: number;
     premiumUsers: number;
     pendingUsers: number;
+    pendingVerifications: number;
+    verifiedUsers: number;
     unusedCodes: number;
     redeemedCodes: number;
     revokedCodes: number;
     adminUsername: string;
     adminPhone: string;
+    adminVerificationWhatsapp: string;
     remainingRecoveryCodes: number;
   };
   accessCodeConfig: {
@@ -93,12 +191,14 @@ export interface AdminOverviewResponse {
 export class AuthRequestError extends Error {
   status: number;
   field?: string;
+  code?: string;
 
-  constructor(message: string, status: number, field?: string) {
+  constructor(message: string, status: number, field?: string, code?: string) {
     super(message);
     this.name = 'AuthRequestError';
     this.status = status;
     this.field = field;
+    this.code = code;
   }
 }
 
@@ -124,18 +224,22 @@ async function requestAuth<T>(url: string, init: RequestInit): Promise<T> {
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     let field: string | undefined;
+    let code: string | undefined;
     try {
-      const data = await safeReadJson<{ error?: unknown; field?: unknown }>(res);
+      const data = await safeReadJson<{ error?: unknown; field?: unknown; code?: unknown }>(res);
       if (typeof data?.error === 'string' && data.error.trim().length > 0) {
         message = data.error;
       }
       if (typeof data?.field === 'string') {
         field = data.field;
       }
+      if (typeof data?.code === 'string') {
+        code = data.code;
+      }
     } catch {
       // Ignore invalid JSON error bodies
     }
-    throw new AuthRequestError(message, res.status, field);
+    throw new AuthRequestError(message, res.status, field, code);
   }
   const parsed = await safeReadJson<T>(res);
   if (parsed === null) {
@@ -181,6 +285,7 @@ export const AuthService = {
     username: string;
     phone: string;
     password: string;
+    referralCode?: string;
   }): Promise<AuthSessionResponse> {
     return requestAuth<AuthSessionResponse>('/api/auth/signup', {
       method: 'POST',
@@ -302,6 +407,20 @@ export const AuthService = {
     });
   },
 
+  setUserVerificationStatus(
+    token: string,
+    adminToken: string,
+    userId: string,
+    action: 'APPROVE' | 'REJECT',
+    reason?: string
+  ): Promise<{ user: AdminManagedUser }> {
+    return requestAuth(`/api/admin/users/${encodeURIComponent(userId)}/verification`, {
+      method: 'POST',
+      headers: adminHeaders(token, adminToken),
+      body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
+    });
+  },
+
   deleteUserAccount(
     token: string,
     adminToken: string,
@@ -334,6 +453,64 @@ export const AuthService = {
       method: 'POST',
       headers: adminHeaders(token, adminToken),
       body: JSON.stringify({ code }),
+    });
+  },
+
+  getProfile(token: string): Promise<UserProfileResponse> {
+    return requestAuth<UserProfileResponse>('/api/user/profile', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  },
+
+  dailyCheckin(token: string): Promise<UserProfileResponse> {
+    return requestAuth<UserProfileResponse>('/api/user/profile/checkin', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({}),
+    });
+  },
+
+  claimProfileTask(
+    token: string,
+    taskId: 'whatsapp' | 'invite_3'
+  ): Promise<UserProfileResponse> {
+    return requestAuth<UserProfileResponse>('/api/user/profile/tasks/claim', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ taskId }),
+    });
+  },
+
+  requestWhatsappVerification(
+    token: string,
+    params?: { username?: string; phone?: string }
+  ): Promise<UserProfileResponse> {
+    return requestAuth<UserProfileResponse>('/api/user/profile/verification/request', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params ?? {}),
+    });
+  },
+
+  consumeAnalyzeCredit(
+    token: string,
+    params: { symbol: string; timeframe: string }
+  ): Promise<ConsumeCreditResponse> {
+    return requestAuth<ConsumeCreditResponse>('/api/user/credits/consume', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params),
     });
   },
 };

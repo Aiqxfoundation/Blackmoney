@@ -415,6 +415,9 @@ export class VolumePoolEngine {
         const zoneExtreme = isBearishMain
           ? candles[absExtremeIdx].low
           : candles[absExtremeIdx].high;
+        const poolSpan = Math.max(overrideHigh - overrideLow, zoneExtreme * 0.002);
+        const prevSnapTol = Math.min(zoneExtreme * 0.025, Math.max(poolSpan * 0.08, zoneExtreme * 0.0015));
+        const retestSnapTol = Math.min(zoneExtreme * 0.005, Math.max(poolSpan * 0.02, zoneExtreme * 0.0004));
 
         let climaxIdx = absExtremeIdx;
 
@@ -434,8 +437,8 @@ export class VolumePoolEngine {
           const prev = candles[absExtremeIdx - 1];
           const prevVol = getSideVolumes(prev);
           const prevSameSide = isBearishMain
-            ? prevVol.sell >= prevVol.buy && prev.low <= zoneExtreme * 1.02
-            : prevVol.buy >= prevVol.sell && prev.high >= zoneExtreme * 0.98;
+            ? prevVol.sell >= prevVol.buy && prev.low <= zoneExtreme + prevSnapTol
+            : prevVol.buy >= prevVol.sell && prev.high >= zoneExtreme - prevSnapTol;
           if (prevSameSide) {
             climaxIdx = absExtremeIdx - 1;
           }
@@ -444,8 +447,8 @@ export class VolumePoolEngine {
           // with dominant same-side flow (never snap backwards before the absolute bottom/peak).
           for (let i = absExtremeIdx + 1; i <= zMax; i++) {
             const retestsExtreme = isBearishMain
-              ? candles[i].low <= zoneExtreme * 1.003
-              : candles[i].high >= zoneExtreme * 0.997;
+              ? candles[i].low <= zoneExtreme + retestSnapTol
+              : candles[i].high >= zoneExtreme - retestSnapTol;
             if (!retestsExtreme) break;
 
             const v = getSideVolumes(candles[i]);

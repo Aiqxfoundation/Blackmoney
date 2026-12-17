@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, Phone, ShieldCheck, User, X } from 'lucide-react';
 import {
   AuthRequestError,
@@ -12,6 +12,8 @@ interface AdvanceAccessModalProps {
   onClose: () => void;
   user: PublicAuthUser | null;
   token: string | null;
+  initialTab?: 'login' | 'signup';
+  initialReferralCode?: string;
   onSessionUpdated: (res: AuthSessionResponse) => void;
   onSignOut: () => void;
 }
@@ -24,15 +26,18 @@ export function AdvanceAccessModal({
   onClose,
   user,
   token,
+  initialTab = 'login',
+  initialReferralCode = '',
   onSessionUpdated,
   onSignOut,
 }: AdvanceAccessModalProps) {
-  const [authTab, setAuthTab] = useState<'login' | 'signup'>('login');
+  const [authTab, setAuthTab] = useState<'login' | 'signup'>(initialTab);
   const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [referralCode, setReferralCode] = useState(initialReferralCode);
   const [showPassword, setShowPassword] = useState(false);
 
   const [accessCode, setAccessCode] = useState('');
@@ -45,9 +50,22 @@ export function AdvanceAccessModal({
     'idle' | 'checking' | 'available' | 'taken'
   >('idle');
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) {
-      setAuthTab('login');
+    if (open && !wasOpenRef.current) {
+      setAuthTab(initialTab);
+      setErrorMsg(null);
+      setDuplicateConflict(false);
+      if (initialReferralCode) {
+        setReferralCode(
+          initialReferralCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16)
+        );
+      }
+    } else if (!open && wasOpenRef.current) {
+      setAuthTab(initialTab);
       setErrorMsg(null);
       setDuplicateConflict(false);
       setUsernameStatus('idle');
@@ -56,15 +74,18 @@ export function AdvanceAccessModal({
       setAccessCode('');
       setShowPassword(false);
       setShowAccessCode(false);
-      return;
     }
+    wasOpenRef.current = open;
+  }, [open, initialTab, initialReferralCode]);
 
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || user || authTab !== 'signup') {
@@ -170,17 +191,17 @@ export function AdvanceAccessModal({
 
     setIsSubmitting(true);
     try {
+      const cleanedRef = referralCode.trim().toUpperCase();
       const res = await AuthService.signup({
         username,
         phone: cleanedPhone,
         password,
+        ...(cleanedRef ? { referralCode: cleanedRef } : {}),
       });
       setPassword('');
       setConfirmPassword('');
       onSessionUpdated(res);
-      if (res.user?.premiumActive) {
-        onClose();
-      }
+      onClose();
     } catch (err) {
       if (err instanceof AuthRequestError && err.status === 409) {
         setDuplicateConflict(true);
@@ -255,13 +276,13 @@ export function AdvanceAccessModal({
   };
 
   const modalTitle = isStepTwo
-    ? 'BLACKMONEY Advance Access'
+    ? 'Upgrade Advance Mode'
     : authTab === 'login'
       ? 'Sign In'
       : 'Create Account';
 
   const modalSubtitle = isStepTwo
-    ? 'Enter your single-use Access Code to activate Advance Mode'
+    ? 'Unlimited access · Overlays · 15M Scanner · No credits required'
     : authTab === 'login'
       ? 'Access your account, saved setups, and Advance mode'
       : 'Register your account with any international phone number';
@@ -483,7 +504,7 @@ export function AdvanceAccessModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between">
                       <label
@@ -552,6 +573,33 @@ export function AdvanceAccessModal({
                   </div>
                 </div>
 
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="bm-signup-referral"
+                      className="block text-xs font-medium text-[#B7BDC6]"
+                    >
+                      Referral Code
+                    </label>
+                    <span className="text-[10px] text-[#848E9C]">Optional</span>
+                  </div>
+                  <input
+                    id="bm-signup-referral"
+                    type="text"
+                    value={referralCode}
+                    onChange={(e) =>
+                      setReferralCode(
+                        e.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9]/g, '')
+                          .slice(0, 16)
+                      )
+                    }
+                    placeholder="e.g. BM7X9K2Q"
+                    className="desk-input w-full px-3 py-2 text-xs font-mono tracking-wider rounded-lg"
+                  />
+                </div>
+
                 <button
                   type="submit"
                   disabled={isSubmitting}
@@ -573,8 +621,8 @@ export function AdvanceAccessModal({
               </form>
             )
           ) : (
-            /* Step 2: Access Code Activation */
-            <form onSubmit={handleActivateSubmit} className="space-y-4" noValidate>
+            /* Step 2: Advance Mode Activation */
+            <form onSubmit={handleActivateSubmit} className="space-y-3.5" noValidate>
               <div className="px-3.5 py-2.5 rounded-lg bg-[#10141B] border border-[#2B3139] flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
                   <div className="font-semibold text-[#EAECEF] truncate">
@@ -583,8 +631,8 @@ export function AdvanceAccessModal({
                       {user?.phoneMasked}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#F0B90B]">
-                    Account ready · Waiting for Access Code activation
+                  <div className="text-[11px] font-mono font-semibold text-[#F0B90B]">
+                    Unlimited Access · 15M Scanner · Overlays Included
                   </div>
                 </div>
                 <button
@@ -596,13 +644,40 @@ export function AdvanceAccessModal({
                 </button>
               </div>
 
+              <div className="grid grid-cols-3 divide-x divide-[#232830] rounded-lg border border-[#2B3139] bg-[#10141B] text-[11px]">
+                <div className="px-2.5 py-2">
+                  <div className="text-[#848E9C]">15M Scanner</div>
+                  <div className="font-semibold text-[#F0B90B]">Unlocked</div>
+                </div>
+                <div className="px-2.5 py-2">
+                  <div className="text-[#848E9C]">Analyze</div>
+                  <div className="font-semibold text-[#0ECB81]">Unlimited</div>
+                </div>
+                <div className="px-2.5 py-2">
+                  <div className="text-[#848E9C]">Overlays</div>
+                  <div className="font-semibold text-[#EAECEF]">Unlocked</div>
+                </div>
+              </div>
+
               <div className="space-y-1">
-                <label
-                  htmlFor="bm-access-code"
-                  className="block text-xs font-medium text-[#B7BDC6]"
-                >
-                  Single-Use Advance Access Code
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="bm-access-code"
+                    className="block text-xs font-medium text-[#B7BDC6]"
+                  >
+                    Advance Access Code
+                  </label>
+                  <a
+                    href={`https://wa.me/923166698983?text=${encodeURIComponent(
+                      `BLACKMONEY Advance Mode Request\nUsername: ${user?.username ?? ''}`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-semibold text-[#0ECB81] hover:underline"
+                  >
+                    Get Code on WhatsApp
+                  </a>
+                </div>
                 <div className="relative">
                   <KeyRound className="w-3.5 h-3.5 text-[#848E9C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -627,9 +702,6 @@ export function AdvanceAccessModal({
                     )}
                   </button>
                 </div>
-                <p className="text-[11px] text-[#848E9C]">
-                  Enter the single-use Advance code issued by the BLACKMONEY administrator.
-                </p>
               </div>
 
               <button
@@ -637,7 +709,7 @@ export function AdvanceAccessModal({
                 disabled={isSubmitting}
                 className="w-full py-2.5 px-4 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] disabled:opacity-60 text-[#0B0E11] text-xs font-semibold transition-colors cursor-pointer"
               >
-                {isSubmitting ? 'Activating Premium Access...' : 'Activate Advance Access'}
+                {isSubmitting ? 'Activating Advance Mode...' : 'Activate Advance Access'}
               </button>
 
               <div className="pt-3 border-t border-[#2B3139] text-center text-xs text-[#848E9C]">
@@ -646,7 +718,7 @@ export function AdvanceAccessModal({
                   onClick={onClose}
                   className="font-medium text-[#B7BDC6] hover:text-[#F0B90B] underline underline-offset-2 cursor-pointer"
                 >
-                  Continue in Public View
+                  Continue with Credits
                 </button>
               </div>
             </form>

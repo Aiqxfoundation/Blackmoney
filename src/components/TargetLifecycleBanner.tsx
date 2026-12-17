@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Clock, Lock, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import type {
   SingleTimeframeAnalysis,
   Timeframe,
@@ -14,6 +14,8 @@ interface TargetLifecycleBannerProps {
   currentPrice: number | null;
   effectiveAdvanceMode: boolean;
   isAnalyzing: boolean;
+  isDailyLocked?: boolean;
+  utcResetLabel?: string;
   activeRecord: TrackedAnalysisRecord | null;
   liveAnalysis: SingleTimeframeAnalysis | null;
   livePool: VolumePoolComparison | null;
@@ -31,6 +33,8 @@ export function TargetLifecycleBanner({
   currentPrice,
   effectiveAdvanceMode,
   isAnalyzing,
+  isDailyLocked = false,
+  utcResetLabel,
   activeRecord,
   liveAnalysis,
   livePool,
@@ -74,17 +78,17 @@ export function TargetLifecycleBanner({
     return (
       <section
         aria-label="Target Reached Paused"
-        className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
+        className="w-full min-w-0 slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
       >
-        <div className="px-4 sm:px-5 py-3 bg-[#0ECB81]/10 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 py-3 bg-[#0ECB81]/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <CheckCircle2 className="w-4 h-4 text-[#0ECB81] shrink-0" />
-            <span className="text-xs sm:text-sm font-display font-bold text-[#EAECEF]">
+            <span className="text-sm font-display font-bold text-[#EAECEF] truncate">
               Target Reached · {baseAsset}/USDT · {tfLabel} Paused
             </span>
           </div>
 
-          <div className="text-[11px] font-mono tabular-nums text-[#B7BDC6]">
+          <div className="text-[11px] font-mono tabular-nums text-[#B7BDC6] whitespace-nowrap shrink-0">
             {activeRecord.setupDirection}
             {activeRecord.targetHitAt ? ` · ${formatTimestampUTC(activeRecord.targetHitAt)}` : ''}
           </div>
@@ -141,9 +145,9 @@ export function TargetLifecycleBanner({
           </div>
         )}
 
-        <div className="px-4 sm:px-5 py-3 bg-[#10141B] flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-[11px]">
-            <span className="text-[#848E9C] font-medium">Higher Timeframes</span>
+        <div className="px-4 py-3 bg-[#10141B] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] min-w-0">
+            <span className="text-[#848E9C] font-medium whitespace-nowrap">Higher TFs</span>
             <span aria-hidden="true" className="text-[#363D47]">·</span>
             {higherTimeframes.map((tf) => (
               <button
@@ -157,16 +161,28 @@ export function TargetLifecycleBanner({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isAnalyzing}
-              onClick={onContinueFromLevel}
-              className="h-8 px-3.5 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] disabled:opacity-50 text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isAnalyzing ? 'animate-spin' : ''}`} />
-              <span>Continue from Level</span>
-            </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isDailyLocked ? (
+              <button
+                type="button"
+                disabled
+                title="Re-Analyze is locked until 00:00 UTC reset"
+                className="h-8 px-3 rounded-lg bg-[#1E2329] border border-[#2B3139] text-[#848E9C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Locked · {utcResetLabel ?? '00:00 UTC'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                onClick={onContinueFromLevel}
+                className="h-8 px-3 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] disabled:opacity-50 text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                <span>Continue from Level</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -189,43 +205,57 @@ export function TargetLifecycleBanner({
   return (
     <section
       aria-label="Waiting for Next Reversal"
-      className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
+      className="w-full min-w-0 slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
     >
-      <div className="px-4 sm:px-5 py-3 bg-[#F0B90B]/10 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 py-3 bg-[#F0B90B]/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <Clock className="w-4 h-4 text-[#F0B90B] shrink-0" />
-          <div className="text-xs sm:text-sm font-display font-bold text-[#EAECEF]">
+          <div className="text-sm font-display font-bold text-[#EAECEF] truncate">
             {reversalReady
               ? `New Reversal Ready · ${baseAsset}/USDT · ${tfLabel}`
               : `Awaiting Next Reversal · ${baseAsset}/USDT · ${tfLabel}`}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {reversalReady && (
+        <div className="flex items-center gap-2 shrink-0">
+          {isDailyLocked ? (
             <button
               type="button"
-              onClick={onLockNewReversal}
-              className="h-8 px-3.5 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              disabled
+              title="Re-Analyze is locked until 00:00 UTC reset"
+              className="h-8 px-3 rounded-lg bg-[#1E2329] border border-[#2B3139] text-[#848E9C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
             >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Lock Reversal</span>
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>Locked · {utcResetLabel ?? '00:00 UTC'}</span>
             </button>
+          ) : (
+            <>
+              {reversalReady && (
+                <button
+                  type="button"
+                  onClick={onLockNewReversal}
+                  className="h-8 px-3.5 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Lock Reversal</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onContinueFromLevel}
+                className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#F0B90B] whitespace-nowrap cursor-pointer"
+              >
+                Continue Instead
+              </button>
+              <button
+                type="button"
+                onClick={onResetToIdle}
+                className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Clear
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            onClick={onContinueFromLevel}
-            className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#F0B90B] whitespace-nowrap cursor-pointer"
-          >
-            Continue Instead
-          </button>
-          <button
-            type="button"
-            onClick={onResetToIdle}
-            className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Clear
-          </button>
         </div>
       </div>
 

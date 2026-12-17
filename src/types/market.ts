@@ -377,6 +377,16 @@ export interface TrackedAnalysisRecord {
   note?: string;
 }
 
+export type ScannerSetupGrade = 'BEST_TRADE' | 'HIGH_PROB' | 'WATCH';
+
+export interface PoolScannerConditions {
+  poolMet: boolean;
+  triggerConfirmed: boolean;
+  freshWindow: boolean;
+  riskDefined: boolean;
+  goldenBoost: boolean;
+}
+
 export interface PoolScannerItem {
   symbol: string;
   baseAsset: string;
@@ -404,12 +414,24 @@ export interface PoolScannerItem {
   isRiskyCounterTrade?: boolean;
   missedEntry?: boolean;
   counterTargetCompleted?: boolean;
+  grade?: ScannerSetupGrade;
+  allConditionsMet?: boolean;
+  probabilityScore?: number;
+  riskRewardRatio?: number | null;
+  conditionsMetCount?: number;
+  conditionsTotal?: number;
+  conditions?: PoolScannerConditions;
+  decisionLabel?: string;
+  alertHeadline?: string;
+  alertMessage?: string;
 }
 
 export interface PoolScannerResponse {
   timeframe: '15m';
   scannedCount: number;
   qualifyingCount: number;
+  bestTradeCount?: number;
+  highProbCount?: number;
   updatedAt: number;
   items: PoolScannerItem[];
 }
