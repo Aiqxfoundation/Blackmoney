@@ -1,684 +1,408 @@
 import type { GuideDiagramId } from './types';
 
-function wrapSvg(viewBox: string, title: string, inner: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" role="img" aria-label="${title}" style="width:100%;height:auto;display:block;border-radius:8px;">${inner}</svg>`;
-}
-
-function getInnerSvg(id: GuideDiagramId): { viewBox: string; title: string; inner: string } {
+function renderSvgBody(id: GuideDiagramId) {
   switch (id) {
-    case 'platform-map':
-      return {
-        viewBox: '0 0 720 340',
-        title: 'BLACKMONEY Applied Workspace Map',
-        inner: `
-          <rect width="720" height="340" rx="10" fill="#0B0E11"/>
-          <!-- Top Bar -->
-          <rect x="18" y="16" width="684" height="34" rx="7" fill="#14181F" stroke="#2B3139"/>
-          <text x="32" y="37" fill="#EAECEF" font-family="system-ui,sans-serif" font-size="13" font-weight="700">BLACK<tspan fill="#F0B90B">MONEY</tspan></text>
-          <text x="148" y="37" fill="#848E9C" font-family="monospace" font-size="10">Markets Drawer · Timeframe · Analyze · Overlays · View Full · Book</text>
+    case 'platform-overview':
+      return (
+        <svg
+          viewBox="0 0 560 200"
+          className="w-full h-auto rounded-lg block"
+          role="img"
+          aria-label="Four-step beginner workflow: Select Market, Pick Timeframe, Run Analyze, and Check Risk Plan"
+        >
+          <rect width="560" height="200" rx="10" fill="#0B0E11" />
+          <text
+            x="20"
+            y="26"
+            fill="#848E9C"
+            fontFamily="Inter, sans-serif"
+            fontSize="10"
+            fontWeight="700"
+            letterSpacing="0.06em"
+          >
+            PLATFORM WORKFLOW · FOUR SIMPLE STEPS
+          </text>
 
-          <!-- Chart Desk -->
-          <rect x="18" y="60" width="440" height="196" rx="8" fill="#FFFFFF" stroke="#2B3139"/>
-          <rect x="18" y="60" width="440" height="26" rx="8" fill="#F8FAFC"/>
-          <text x="30" y="77" fill="#0F172A" font-family="system-ui,sans-serif" font-size="10.5" font-weight="700">ETH/USDT · 15M · Analyze / Re-Analyze</text>
-          <path d="M 38 110 L 380 185" stroke="#D92D4B" stroke-width="2"/>
-          <path d="M 38 148 L 380 222" stroke="#D92D4B" stroke-width="2"/>
-          <polygon points="38,110 380,185 380,222 38,148" fill="#D92D4B" fill-opacity="0.08"/>
-          <path d="M 240 198 L 395 162" stroke="#0B9D68" stroke-width="1.5" stroke-dasharray="4 3"/>
-          <path d="M 240 220 L 395 184" stroke="#0B9D68" stroke-width="1.5" stroke-dasharray="4 3"/>
-          <line x1="38" y1="168" x2="405" y2="168" stroke="#D97706" stroke-width="1.2" stroke-dasharray="4 3"/>
-          <rect x="405" y="160" width="46" height="15" rx="2" fill="#D97706"/>
-          <text x="428" y="170.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="8.5" font-weight="700">Entry</text>
-          <text x="32" y="244" fill="#64748B" font-family="system-ui,sans-serif" font-size="9">White Chart Stage · Channels, Key Levels, Volume &amp; Signals</text>
+          {/* Step 1 */}
+          <rect x="20" y="42" width="122" height="106" rx="8" fill="#14181F" stroke="#2B3139" />
+          <circle cx="38" cy="60" r="10" fill="#F0B90B" fillOpacity="0.16" stroke="#F0B90B" strokeWidth="1.2" />
+          <text x="38" y="63.5" textAnchor="middle" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">1</text>
+          <text x="28" y="88" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="11.5" fontWeight="700">Select Pair</text>
+          <text x="28" y="106" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">Open Markets to</text>
+          <text x="28" y="119" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">pick any USDT coin</text>
+          <text x="28" y="132" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">or pin favorites.</text>
 
-          <!-- Right Column: Decision & Calculator -->
-          <rect x="468" y="60" width="234" height="94" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="482" y="80" fill="#F0B90B" font-family="monospace" font-size="10" font-weight="700">DECISION &amp; POOL DESK</text>
-          <text x="482" y="99" fill="#EAECEF" font-family="system-ui,sans-serif" font-size="11" font-weight="700">Verdict · Entry · Target · Stop</text>
-          <text x="482" y="117" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10">01–03 Step Action Plan</text>
-          <rect x="482" y="128" width="206" height="7" rx="3" fill="#0B0E11" stroke="#2B3139"/>
-          <rect x="482" y="128" width="144" height="7" rx="3" fill="#0ECB81"/>
-          <text x="482" y="146" fill="#848E9C" font-family="monospace" font-size="9">Pool Health Bar + Count Live</text>
+          <path d="M 146 95 L 154 95" stroke="#F0B90B" strokeWidth="1.5" />
 
-          <rect x="468" y="164" width="234" height="92" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="482" y="184" fill="#F0B90B" font-family="monospace" font-size="10" font-weight="700">POSITION CALCULATOR</text>
-          <text x="482" y="203" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10">Strategy Rules / Live Price Toggle</text>
-          <text x="482" y="220" fill="#0ECB81" font-family="monospace" font-size="10">Est. Profit · Max Loss · R:R</text>
-          <text x="482" y="237" fill="#F6465D" font-family="monospace" font-size="10">Isolated Liquidation Guardrail</text>
+          {/* Step 2 */}
+          <rect x="156" y="42" width="122" height="106" rx="8" fill="#14181F" stroke="#2B3139" />
+          <circle cx="174" cy="60" r="10" fill="#F0B90B" fillOpacity="0.16" stroke="#F0B90B" strokeWidth="1.2" />
+          <text x="174" y="63.5" textAnchor="middle" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">2</text>
+          <text x="164" y="88" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="11.5" fontWeight="700">Timeframe</text>
+          <text x="164" y="106" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">Use 1D / 4H / 1H</text>
+          <text x="164" y="119" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">for broader view or</text>
+          <text x="164" y="132" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">15M / 5M for timing.</text>
 
-          <!-- Bottom Row: Structure & Navigation -->
-          <rect x="18" y="266" width="440" height="56" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="32" y="286" fill="#F0B90B" font-family="monospace" font-size="10" font-weight="700">STRUCTURE BAR</text>
-          <text x="32" y="305" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10.5">Timeframe · Live/Closed Candle · Main → Forming · MTF Alignment · True Price Position</text>
+          <path d="M 282 95 L 290 95" stroke="#F0B90B" strokeWidth="1.5" />
 
-          <rect x="468" y="266" width="234" height="56" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="482" y="286" fill="#F0B90B" font-family="monospace" font-size="10" font-weight="700">WORKSPACES</text>
-          <text x="482" y="305" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10">Chart &amp; Desk · Opportunities · History</text>
-        `,
-      };
+          {/* Step 3 */}
+          <rect x="292" y="42" width="122" height="106" rx="8" fill="#14181F" stroke="#F0B90B" strokeOpacity="0.45" />
+          <circle cx="310" cy="60" r="10" fill="#F0B90B" />
+          <text x="310" y="63.5" textAnchor="middle" fill="#0B0E11" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">3</text>
+          <text x="300" y="88" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="11.5" fontWeight="700">Run Analyze</text>
+          <text x="300" y="106" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">Tap Analyze once</text>
+          <text x="300" y="119" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">to lock Verdict,</text>
+          <text x="300" y="132" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">Entry, Stop &amp; Target.</text>
 
-    case 'chart-structure':
-      return {
-        viewBox: '0 0 720 340',
-        title: 'Range Areas and Key Price Levels on the Chart',
-        inner: `
-          <rect width="720" height="340" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
-          <!-- Grid -->
-          <g stroke="#F1F5F9" stroke-width="1">
-            <line x1="20" y1="65" x2="620" y2="65"/>
-            <line x1="20" y1="130" x2="620" y2="130"/>
-            <line x1="20" y1="195" x2="620" y2="195"/>
-            <line x1="20" y1="260" x2="620" y2="260"/>
-          </g>
-          <!-- Primary Range Area -->
-          <polygon points="60,58 550,192 550,275 60,141" fill="#E11D48" fill-opacity="0.08"/>
-          <line x1="60" y1="58" x2="550" y2="192" stroke="#D92D4B" stroke-width="2.6"/>
-          <line x1="60" y1="141" x2="550" y2="275" stroke="#D92D4B" stroke-width="2.6"/>
-          <line x1="60" y1="99" x2="550" y2="233" stroke="#E11D48" stroke-width="1" stroke-dasharray="3 4"/>
+          <path d="M 418 95 L 426 95" stroke="#0ECB81" strokeWidth="1.5" />
 
-          <!-- Outer Range Reference Lines -->
-          <line x1="40" y1="58" x2="615" y2="58" stroke="#9333EA" stroke-width="1.2"/>
-          <rect x="615" y="49" width="84" height="18" rx="3" fill="#9333EA"/>
-          <text x="657" y="61.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Upper Band</text>
+          {/* Step 4 */}
+          <rect x="428" y="42" width="112" height="106" rx="8" fill="#14181F" stroke="#0ECB81" strokeOpacity="0.4" />
+          <circle cx="446" cy="60" r="10" fill="#0ECB81" fillOpacity="0.16" stroke="#0ECB81" strokeWidth="1.2" />
+          <text x="446" y="63.5" textAnchor="middle" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">4</text>
+          <text x="436" y="88" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="11.5" fontWeight="700">Plan &amp; Size</text>
+          <text x="436" y="106" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">Check Decision</text>
+          <text x="436" y="119" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">status and size</text>
+          <text x="436" y="132" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">in Calculator.</text>
 
-          <line x1="40" y1="256" x2="615" y2="256" stroke="#0284C7" stroke-width="1.2"/>
-          <rect x="615" y="247" width="84" height="18" rx="3" fill="#0284C7"/>
-          <text x="657" y="259.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Lower Band</text>
+          {/* Bottom note */}
+          <rect x="20" y="160" width="520" height="26" rx="6" fill="#14181F" stroke="#232830" />
+          <text x="32" y="177" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">
+            Tip: Panning or zooming the chart never resets your locked setup until you click Re-Analyze.
+          </text>
+        </svg>
+      );
 
-          <!-- Decision Zone & Stop Lines -->
-          <line x1="40" y1="184" x2="615" y2="184" stroke="#D97706" stroke-width="1.4" stroke-dasharray="5 3"/>
-          <rect x="615" y="175" width="84" height="18" rx="3" fill="#D97706"/>
-          <text x="657" y="187.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Entry Zone</text>
+    case 'decision-risk':
+      return (
+        <svg
+          viewBox="0 0 560 220"
+          className="w-full h-auto rounded-lg block"
+          role="img"
+          aria-label="Decision Status Meanings and Safe Risk Level Ordering"
+        >
+          <rect width="560" height="220" rx="10" fill="#0B0E11" />
 
-          <line x1="40" y1="158" x2="615" y2="158" stroke="#DC2626" stroke-width="1.2" stroke-dasharray="4 3"/>
-          <rect x="615" y="149" width="84" height="18" rx="3" fill="#DC2626"/>
-          <text x="657" y="161.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Stop Level</text>
+          {/* Top 3 Decision Cards */}
+          <rect x="20" y="16" width="166" height="84" rx="8" fill="#14181F" stroke="#0ECB81" strokeOpacity="0.4" />
+          <text x="32" y="36" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="10.5" fontWeight="700">
+            LONG / SHORT
+          </text>
+          <text x="32" y="54" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
+            Confirmed Direction
+          </text>
+          <text x="32" y="70" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Setup conditions align.
+          </text>
+          <text x="32" y="83" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Use Entry, Stop &amp; Target.
+          </text>
 
-          <!-- Counter-Range Area -->
-          <polygon points="390,232 585,180 585,220 390,256" fill="#059669" fill-opacity="0.1"/>
-          <line x1="390" y1="232" x2="585" y2="180" stroke="#059669" stroke-width="2" stroke-dasharray="5 3"/>
-          <line x1="390" y1="256" x2="585" y2="220" stroke="#059669" stroke-width="2" stroke-dasharray="5 3"/>
+          <rect x="197" y="16" width="166" height="84" rx="8" fill="#14181F" stroke="#F0B90B" strokeOpacity="0.4" />
+          <text x="209" y="36" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="10.5" fontWeight="700">
+            WATCH STATES
+          </text>
+          <text x="209" y="54" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
+            Patience Required
+          </text>
+          <text x="209" y="70" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Wait for confirmation
+          </text>
+          <text x="209" y="83" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            before placing any trade.
+          </text>
 
-          <!-- Range Target Line -->
-          <line x1="390" y1="220" x2="615" y2="220" stroke="#B45309" stroke-width="1.3" stroke-dasharray="3 3"/>
-          <rect x="615" y="211" width="84" height="18" rx="3" fill="#B45309"/>
-          <text x="657" y="223.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Form Target</text>
+          <rect x="374" y="16" width="166" height="84" rx="8" fill="#14181F" stroke="#F6465D" strokeOpacity="0.4" />
+          <text x="386" y="36" fill="#F6465D" fontFamily="Inter, sans-serif" fontSize="10.5" fontWeight="700">
+            AVOID / MISSED
+          </text>
+          <text x="386" y="54" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
+            Protect Capital
+          </text>
+          <text x="386" y="70" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Stand aside. Wait for
+          </text>
+          <text x="386" y="83" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            a cleaner fresh setup.
+          </text>
 
-          <!-- Touch Markers T -->
-          <circle cx="170" cy="171" r="4.5" fill="#0284C7"/><text x="170" y="187" text-anchor="middle" fill="#0284C7" font-family="monospace" font-size="10" font-weight="700">T</text>
-          <circle cx="315" cy="128" r="4.5" fill="#0284C7"/><text x="315" y="119" text-anchor="middle" fill="#0284C7" font-family="monospace" font-size="10" font-weight="700">T</text>
-          <circle cx="390" cy="244" r="4.5" fill="#F59E0B"/>
-          <text x="390" y="272" text-anchor="middle" fill="#0284C7" font-family="monospace" font-size="9.5" font-weight="700">Live Start</text>
+          {/* Bottom Safe Risk Bar */}
+          <rect x="20" y="114" width="520" height="90" rx="8" fill="#14181F" stroke="#2B3139" />
+          <text x="34" y="135" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">
+            CALCULATOR SAFETY GUARDRAIL (LONG EXAMPLE — REVERSE FOR SHORT)
+          </text>
+          <line x1="56" y1="158" x2="504" y2="158" stroke="#2B3139" strokeWidth="3.5" strokeLinecap="round" />
 
-          <!-- Golden Volume Bars -->
-          <rect x="372" y="286" width="5" height="36" fill="#F59E0B"/>
-          <rect x="380" y="294" width="5" height="28" fill="#F59E0B"/>
-          <rect x="388" y="301" width="5" height="21" fill="#059669"/>
-          <rect x="396" y="307" width="5" height="15" fill="#DC2626"/>
-          <text x="372" y="280" fill="#B45309" font-family="monospace" font-size="9" font-weight="700">Gold Vol</text>
+          <circle cx="88" cy="158" r="6" fill="#F6465D" />
+          <circle cx="212" cy="158" r="6" fill="#F7931A" />
+          <circle cx="348" cy="158" r="6" fill="#EAECEF" />
+          <circle cx="472" cy="158" r="6" fill="#0ECB81" />
 
-          <!-- Callouts -->
-          <rect x="60" y="24" width="136" height="22" rx="4" fill="#FFF1F2" stroke="#FDA4AF"/>
-          <text x="128" y="38.5" text-anchor="middle" fill="#BE123C" font-family="monospace" font-size="9.5" font-weight="700">PRIMARY RANGE</text>
+          <text x="88" y="178" textAnchor="middle" fill="#F6465D" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700">
+            LIQUIDATION
+          </text>
+          <text x="88" y="191" textAnchor="middle" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="8.5">
+            Outside Stop-Loss
+          </text>
 
-          <rect x="405" y="138" width="152" height="20" rx="4" fill="#ECFDF5" stroke="#6EE7B7"/>
-          <text x="481" y="151.5" text-anchor="middle" fill="#047857" font-family="monospace" font-size="9" font-weight="700">COUNTER-RANGE AREA</text>
-        `,
-      };
+          <text x="212" y="178" textAnchor="middle" fill="#F7931A" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700">
+            STOP-LOSS
+          </text>
+          <text x="212" y="191" textAnchor="middle" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="8.5">
+            Defined Max Loss
+          </text>
 
-    case 'volume-pool-guide':
-      return {
-        viewBox: '0 0 720 300',
-        title: 'Pool Health Bar and Count Live Workflow',
-        inner: `
-          <rect width="720" height="300" rx="10" fill="#0B0E11"/>
-          <rect x="20" y="18" width="328" height="122" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="36" y="40" fill="#EAECEF" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Prevailing Move Pool</text>
-          <text x="36" y="60" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10.5">Shows whether buyers or sellers led the</text>
-          <text x="36" y="76" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10.5">dominant range move.</text>
-          <rect x="36" y="96" width="296" height="10" rx="5" fill="#F6465D"/>
-          <rect x="36" y="96" width="118" height="10" rx="5" fill="#0ECB81"/>
-          <text x="36" y="123" fill="#0ECB81" font-family="monospace" font-size="10">Buy Share</text>
-          <text x="276" y="123" fill="#F6465D" font-family="monospace" font-size="10">Sell Share</text>
+          <text x="348" y="178" textAnchor="middle" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700">
+            ENTRY
+          </text>
+          <text x="348" y="191" textAnchor="middle" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="8.5">
+            Planned Open
+          </text>
 
-          <rect x="372" y="18" width="328" height="122" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="388" y="40" fill="#EAECEF" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Live Pool Health &amp; Count Live</text>
-          <text x="388" y="60" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10.5">Shows live counter-pressure building inside</text>
-          <text x="388" y="76" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="10.5">the range. Click Count Live to refresh.</text>
-          <rect x="564" y="92" width="118" height="28" rx="6" fill="#252B34" stroke="#F0B90B"/>
-          <text x="623" y="110" text-anchor="middle" fill="#F0B90B" font-family="system-ui,sans-serif" font-size="11" font-weight="700">Count Live</text>
+          <text x="472" y="178" textAnchor="middle" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700">
+            TARGET
+          </text>
+          <text x="472" y="191" textAnchor="middle" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="8.5">
+            Profit Objective
+          </text>
+        </svg>
+      );
 
-          <!-- Progress Bar Zones -->
-          <rect x="20" y="156" width="680" height="124" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="38" y="180" fill="#F0B90B" font-family="monospace" font-size="10.5" font-weight="700">POOL HEALTH STATES</text>
+    case 'verification-flow':
+      return (
+        <svg
+          viewBox="0 0 560 190"
+          className="w-full h-auto rounded-lg block"
+          role="img"
+          aria-label="Account Ownership Verification Flow and Unlocked Benefits"
+        >
+          <rect width="560" height="190" rx="10" fill="#0B0E11" />
+          <text
+            x="20"
+            y="26"
+            fill="#848E9C"
+            fontFamily="Inter, sans-serif"
+            fontSize="10"
+            fontWeight="700"
+            letterSpacing="0.06em"
+          >
+            ACCOUNT VERIFICATION · TRUST &amp; PROTECTION
+          </text>
 
-          <rect x="38" y="196" width="194" height="14" rx="3" fill="#F6465D"/>
-          <rect x="234" y="196" width="256" height="14" rx="3" fill="#F0B90B"/>
-          <rect x="492" y="196" width="190" height="14" rx="3" fill="#0ECB81"/>
-          <line x1="233" y1="190" x2="233" y2="218" stroke="#F7931A" stroke-width="2"/>
-          <line x1="491" y1="190" x2="491" y2="218" stroke="#FFFFFF" stroke-width="2"/>
+          {/* Box 1 */}
+          <rect x="20" y="42" width="160" height="92" rx="8" fill="#14181F" stroke="#2B3139" />
+          <text x="32" y="64" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">
+            1. REGISTERED PHONE
+          </text>
+          <text x="32" y="83" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">
+            Open Profile and tap
+          </text>
+          <text x="32" y="96" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">
+            Verify Account using the
+          </text>
+          <text x="32" y="109" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">
+            number on your account.
+          </text>
 
-          <text x="135" y="236" text-anchor="middle" fill="#F6465D" font-family="monospace" font-size="10.5" font-weight="700">WEAK / DRAINED</text>
-          <text x="135" y="254" text-anchor="middle" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="9.5">Counter momentum weak</text>
-          <text x="135" y="268" text-anchor="middle" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="9.5">Watch or Risky Counter Trade</text>
+          <path d="M 184 88 L 196 88" stroke="#F0B90B" strokeWidth="1.6" />
 
-          <text x="362" y="236" text-anchor="middle" fill="#F0B90B" font-family="monospace" font-size="10.5" font-weight="700">BUILDING</text>
-          <text x="362" y="254" text-anchor="middle" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="9.5">Momentum developing</text>
-          <text x="362" y="268" text-anchor="middle" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="9.5">Wait for Confirmed</text>
+          {/* Box 2 */}
+          <rect x="200" y="42" width="160" height="92" rx="8" fill="#14181F" stroke="#F0B90B" strokeOpacity="0.45" />
+          <text x="212" y="64" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">
+            2. WHATSAPP REVIEW
+          </text>
+          <text x="212" y="83" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">
+            Official desk confirms
+          </text>
+          <text x="212" y="96" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">
+            real ownership and blocks
+          </text>
+          <text x="212" y="109" fill="#B7BDC6" fontFamily="Inter, sans-serif" fontSize="9.5">
+            duplicate or spam signups.
+          </text>
 
-          <text x="587" y="236" text-anchor="middle" fill="#0ECB81" font-family="monospace" font-size="10.5" font-weight="700">CONFIRMED</text>
-          <text x="587" y="254" text-anchor="middle" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="9.5">Volume supports shift</text>
-          <text x="587" y="268" text-anchor="middle" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="9.5">Full LONG / SHORT alignment</text>
-        `,
-      };
+          <path d="M 364 88 L 376 88" stroke="#0ECB81" strokeWidth="1.6" />
 
-    case 'trap-vs-close':
-      return {
-        viewBox: '0 0 720 270',
-        title: 'Trap Wick Sweep vs Confirmed Candle Close',
-        inner: `
-          <rect width="720" height="270" rx="10" fill="#0B0E11"/>
-          <!-- Left Card: Trap Wick -->
-          <rect x="20" y="18" width="330" height="234" rx="8" fill="#FFFFFF" stroke="#E2E8F0"/>
-          <text x="38" y="42" fill="#BE123C" font-family="monospace" font-size="10.5" font-weight="700">TRAP / WICK SWEEP (WAIT OR AVOID)</text>
-          <line x1="38" y1="115" x2="332" y2="115" stroke="#D97706" stroke-width="1.8" stroke-dasharray="5 3"/>
-          <text x="275" y="108" fill="#B45309" font-family="monospace" font-size="9.5" font-weight="700">Trigger Level</text>
-          <rect x="84" y="138" width="22" height="44" fill="#DC2626"/>
-          <rect x="128" y="128" width="22" height="32" fill="#059669"/>
-          <!-- Wick Sweep Candle -->
-          <line x1="183" y1="68" x2="183" y2="164" stroke="#DC2626" stroke-width="2.5"/>
-          <rect x="172" y="122" width="22" height="34" fill="#DC2626"/>
-          <text x="183" y="60" text-anchor="middle" fill="#BE123C" font-family="monospace" font-size="10" font-weight="700">Wick Spike</text>
-          <rect x="216" y="136" width="22" height="42" fill="#DC2626"/>
-          <text x="38" y="218" fill="#0F172A" font-family="system-ui,sans-serif" font-size="11" font-weight="700">Wick spikes past trigger, body closes inside</text>
-          <text x="38" y="236" fill="#475569" font-family="system-ui,sans-serif" font-size="10">Awaiting Candle Close · Avoid chasing breakout traps</text>
+          {/* Box 3 */}
+          <rect x="380" y="42" width="160" height="92" rx="8" fill="#14181F" stroke="#0ECB81" strokeOpacity="0.45" />
+          <text x="392" y="64" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">
+            3. VERIFIED STATUS
+          </text>
+          <text x="392" y="83" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
+            Confirms real member
+          </text>
+          <text x="392" y="96" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
+            identity &amp; unlocks
+          </text>
+          <text x="392" y="109" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
+            referral bonus rewards.
+          </text>
 
-          <!-- Right Card: Confirmed Break -->
-          <rect x="370" y="18" width="330" height="234" rx="8" fill="#FFFFFF" stroke="#E2E8F0"/>
-          <text x="388" y="42" fill="#047857" font-family="monospace" font-size="10.5" font-weight="700">TRIGGER CONFIRMED (VALID BREAK)</text>
-          <line x1="388" y1="138" x2="682" y2="138" stroke="#D97706" stroke-width="1.8" stroke-dasharray="5 3"/>
-          <text x="625" y="131" fill="#B45309" font-family="monospace" font-size="9.5" font-weight="700">Trigger Level</text>
-          <rect x="434" y="148" width="22" height="34" fill="#059669"/>
-          <rect x="478" y="122" width="22" height="26" fill="#059669"/>
-          <!-- Full Body Close Beyond -->
-          <line x1="533" y1="74" x2="533" y2="128" stroke="#059669" stroke-width="2.5"/>
-          <rect x="522" y="84" width="22" height="36" fill="#059669"/>
-          <rect x="566" y="66" width="22" height="28" fill="#059669"/>
-          <text x="533" y="66" text-anchor="middle" fill="#047857" font-family="monospace" font-size="10" font-weight="700">Body Close</text>
-          <text x="388" y="218" fill="#0F172A" font-family="system-ui,sans-serif" font-size="11" font-weight="700">Full candle closes beyond Entry + Pool confirms</text>
-          <text x="388" y="236" fill="#475569" font-family="system-ui,sans-serif" font-size="10">Trigger Confirmed · Validated LONG or SHORT setup</text>
-        `,
-      };
+          <rect x="20" y="146" width="520" height="28" rx="6" fill="#14181F" stroke="#232830" />
+          <text x="32" y="164" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
+            Note: Check-In &amp; Public Mood stay open anytime. Advance Mode unlocks full access.
+          </text>
+        </svg>
+      );
 
-    case 'risky-counter-play':
-      return {
-        viewBox: '0 0 720 290',
-        title: 'Executing Risky Counter-Range Trades',
-        inner: `
-          <rect width="720" height="290" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
-          <text x="28" y="34" fill="#0F172A" font-family="system-ui,sans-serif" font-size="12" font-weight="700">Example: RISKY SHORT Counter-Range Trade</text>
+    case 'rewards-vault':
+      return (
+        <svg
+          viewBox="0 0 560 206"
+          className="w-full h-auto rounded-lg block"
+          role="img"
+          aria-label="Locked Rewards System: Credits, Verified Gems, and Advance Diamonds Vault"
+        >
+          <rect width="560" height="206" rx="10" fill="#0B0E11" />
+          <text
+            x="20"
+            y="26"
+            fill="#848E9C"
+            fontFamily="Inter, sans-serif"
+            fontSize="10"
+            fontWeight="700"
+            letterSpacing="0.06em"
+          >
+            STRICT HARDCODED REWARDS &amp; AIRDROP VAULT
+          </text>
 
-          <!-- Reference Levels -->
-          <line x1="28" y1="72" x2="565" y2="72" stroke="#DC2626" stroke-width="1.6" stroke-dasharray="5 3"/>
-          <rect x="572" y="62" width="124" height="20" rx="3" fill="#DC2626"/>
-          <text x="634" y="75.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Stop Level</text>
+          {/* Credits */}
+          <rect x="20" y="42" width="166" height="96" rx="8" fill="#14181F" stroke="#F0B90B" strokeOpacity="0.45" />
+          <text x="32" y="64" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="14" fontWeight="700">
+            +2 Credits
+          </text>
+          <text x="32" y="81" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="600">
+            Per Verified Referral
+          </text>
+          <text x="32" y="100" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Credited only once the
+          </text>
+          <text x="32" y="113" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            invited member passes
+          </text>
+          <text x="32" y="126" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Account Verification.
+          </text>
 
-          <line x1="28" y1="112" x2="565" y2="112" stroke="#D97706" stroke-width="1.6" stroke-dasharray="5 3"/>
-          <rect x="572" y="102" width="124" height="20" rx="3" fill="#D97706"/>
-          <text x="634" y="115.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Upper Resistance</text>
+          {/* Gems */}
+          <rect x="197" y="42" width="166" height="96" rx="8" fill="#14181F" stroke="#0ECB81" strokeOpacity="0.45" />
+          <text x="209" y="64" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="14" fontWeight="700">
+            +1 Gem
+          </text>
+          <text x="209" y="81" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="600">
+            Per Verified Referral
+          </text>
+          <text x="209" y="100" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Stored in your Vault when
+          </text>
+          <text x="209" y="113" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            your invited member is
+          </text>
+          <text x="209" y="126" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            approved and verified.
+          </text>
 
-          <line x1="28" y1="142" x2="565" y2="142" stroke="#0F172A" stroke-width="1.6"/>
-          <rect x="572" y="132" width="124" height="20" rx="3" fill="#0F172A"/>
-          <text x="634" y="145.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Counter Entry</text>
+          {/* Diamonds */}
+          <rect x="374" y="42" width="166" height="96" rx="8" fill="#14181F" stroke="#38BDF8" strokeOpacity="0.45" />
+          <text x="386" y="64" fill="#38BDF8" fontFamily="Inter, sans-serif" fontSize="14" fontWeight="700">
+            +5 Diamonds
+          </text>
+          <text x="386" y="81" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="600">
+            Per Advance Referral
+          </text>
+          <text x="386" y="100" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Earned strictly when a
+          </text>
+          <text x="386" y="113" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            referred member activates
+          </text>
+          <text x="386" y="126" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Unlimited Advance Mode.
+          </text>
 
-          <line x1="28" y1="212" x2="565" y2="212" stroke="#B45309" stroke-width="1.6" stroke-dasharray="4 3"/>
-          <rect x="572" y="202" width="124" height="20" rx="3" fill="#B45309"/>
-          <text x="634" y="215.5" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9.5" font-weight="700">Range Target</text>
+          <rect x="20" y="150" width="520" height="40" rx="7" fill="#14181F" stroke="#2B3139" />
+          <text x="34" y="168" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="10" fontWeight="700">
+            Vault Purpose: Future Airdrop &amp; Rewards
+          </text>
+          <text x="34" y="182" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9">
+            Every Gem &amp; Diamond is saved in your Profile ledger for upcoming Airdrop allocations.
+          </text>
+        </svg>
+      );
 
-          <!-- Counter-Range Channel & Arrow -->
-          <line x1="120" y1="176" x2="470" y2="118" stroke="#059669" stroke-width="1.8" stroke-dasharray="4 3"/>
-          <line x1="120" y1="226" x2="470" y2="168" stroke="#059669" stroke-width="1.8" stroke-dasharray="4 3"/>
-          <path d="M 385 142 L 485 204" stroke="#DC2626" stroke-width="3" fill="none"/>
-          <polygon points="485,204 472,202 480,192" fill="#DC2626"/>
-          <text x="415" y="160" fill="#DC2626" font-family="monospace" font-size="10.5" font-weight="700">RISKY SHORT</text>
+    case 'advance-benefits':
+      return (
+        <svg
+          viewBox="0 0 560 198"
+          className="w-full h-auto rounded-lg block"
+          role="img"
+          aria-label="Public Credits Mode vs Advance Mode Comparison"
+        >
+          <rect width="560" height="198" rx="10" fill="#0B0E11" />
+          <text
+            x="20"
+            y="26"
+            fill="#848E9C"
+            fontFamily="Inter, sans-serif"
+            fontSize="10"
+            fontWeight="700"
+            letterSpacing="0.06em"
+          >
+            PUBLIC MODE VS ADVANCE MODE
+          </text>
 
-          <rect x="28" y="242" width="668" height="32" rx="6" fill="#FEF3C7" stroke="#F59E0B"/>
-          <text x="44" y="262" fill="#92400E" font-family="system-ui,sans-serif" font-size="10.5" font-weight="600">Rule: Reduced size · Exit at Range Target · Respect Stop-Loss strictly.</text>
-        `,
-      };
+          {/* Public */}
+          <rect x="20" y="42" width="250" height="138" rx="8" fill="#14181F" stroke="#2B3139" />
+          <text x="34" y="64" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="12" fontWeight="700">
+            Public Mode (Credits)
+          </text>
+          <text x="34" y="84" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Current Market Mood (1 Cr / Analyze)
+          </text>
+          <text x="34" y="102" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Check-In (+3/day) &amp; Tasks open free
+          </text>
+          <text x="34" y="120" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Clean price chart (No Pools / Overlays)
+          </text>
+          <text x="34" y="138" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Verified keeps Public Credits tier
+          </text>
+          <text x="34" y="158" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
+            Simple Market Mood for all members
+          </text>
 
-    case 'calculator-risk':
-      return {
-        viewBox: '0 0 720 260',
-        title: 'Position Calculator & Isolated Liquidation Guardrail',
-        inner: `
-          <rect width="720" height="260" rx="10" fill="#0B0E11"/>
-          <rect x="20" y="18" width="680" height="62" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="36" y="42" fill="#F0B90B" font-family="monospace" font-size="10.5" font-weight="700">1. AUTO-FILLED INPUTS (STRATEGY RULES OR LIVE PRICE)</text>
-          <text x="36" y="62" fill="#B7BDC6" font-family="system-ui,sans-serif" font-size="11">Direction (Long/Short), Entry, Target, and Stop-Loss fill automatically from the active signal.</text>
-
-          <!-- Price Safety Scale -->
-          <rect x="20" y="96" width="680" height="144" rx="8" fill="#14181F" stroke="#2B3139"/>
-          <text x="36" y="120" fill="#F0B90B" font-family="monospace" font-size="10.5" font-weight="700">2. SAFE ORDER OF LEVELS (LONG EXAMPLE — REVERSE FOR SHORT)</text>
-
-          <line x1="56" y1="162" x2="664" y2="162" stroke="#2B3139" stroke-width="4" stroke-linecap="round"/>
-          <circle cx="96" cy="162" r="7" fill="#F6465D"/>
-          <circle cx="246" cy="162" r="7" fill="#F7931A"/>
-          <circle cx="426" cy="162" r="7" fill="#EAECEF"/>
-          <circle cx="614" cy="162" r="7" fill="#0ECB81"/>
-
-          <text x="96" y="188" text-anchor="middle" fill="#F6465D" font-family="monospace" font-size="10" font-weight="700">LIQUIDATION</text>
-          <text x="96" y="204" text-anchor="middle" fill="#848E9C" font-family="system-ui,sans-serif" font-size="9.5">Must sit far outside Stop</text>
-
-          <text x="246" y="188" text-anchor="middle" fill="#F7931A" font-family="monospace" font-size="10" font-weight="700">STOP-LOSS</text>
-          <text x="246" y="204" text-anchor="middle" fill="#848E9C" font-family="system-ui,sans-serif" font-size="9.5">Hits before Liquidation</text>
-
-          <text x="426" y="188" text-anchor="middle" fill="#EAECEF" font-family="monospace" font-size="10" font-weight="700">ENTRY</text>
-          <text x="426" y="204" text-anchor="middle" fill="#848E9C" font-family="system-ui,sans-serif" font-size="9.5">Strategy or Live Price</text>
-
-          <text x="614" y="188" text-anchor="middle" fill="#0ECB81" font-family="monospace" font-size="10" font-weight="700">TARGET</text>
-          <text x="614" y="204" text-anchor="middle" fill="#848E9C" font-family="system-ui,sans-serif" font-size="9.5">Check R:R >= 1.5</text>
-
-          <text x="36" y="226" fill="#FCD535" font-family="system-ui,sans-serif" font-size="10">Warning: If Leverage is too high and Liquidation sits inside your Stop-Loss, lower Leverage immediately.</text>
-        `,
-      };
+          {/* Advance */}
+          <rect x="290" y="42" width="250" height="138" rx="8" fill="#14181F" stroke="#F0B90B" strokeOpacity="0.55" />
+          <text x="304" y="64" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="12" fontWeight="700">
+            Advance Mode (Unlimited)
+          </text>
+          <text x="304" y="84" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Unlimited Analysis (No Credits Needed)
+          </text>
+          <text x="304" y="102" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Full Pools, Overlays &amp; Calculator
+          </text>
+          <text x="304" y="120" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Automated 15M Opportunity Scanner
+          </text>
+          <text x="304" y="138" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
+            • Instant Public &amp; Advance switching
+          </text>
+          <text x="304" y="158" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
+            Full terminal access with Access Code
+          </text>
+        </svg>
+      );
   }
 }
 
-export function getDiagramSvgMarkup(id: GuideDiagramId): string {
-  const { viewBox, title, inner } = getInnerSvg(id);
-  return wrapSvg(viewBox, title, inner);
-}
-
-export function GuideDiagram({
-  id,
-  caption,
-}: {
-  id: GuideDiagramId;
-  caption?: string;
-}) {
+export function GuideDiagram({ id, caption }: { id: GuideDiagramId; caption?: string }) {
   return (
-    <figure className="rounded-xl border border-[#2B3139] bg-[#10141B] p-3.5 space-y-2.5">
-      {id === 'platform-map' && (
-        <svg viewBox="0 0 720 340" className="w-full h-auto rounded-lg block" role="img" aria-label="BLACKMONEY Applied Workspace Map">
-          <rect width="720" height="340" rx="10" fill="#0B0E11" />
-          <rect x="18" y="16" width="684" height="34" rx="7" fill="#14181F" stroke="#2B3139" />
-          <text x="32" y="37" fill="#EAECEF" fontSize="13" fontWeight="700">
-            BLACK<tspan fill="#F0B90B">MONEY</tspan>
-          </text>
-          <text x="148" y="37" fill="#848E9C" fontSize="10" fontFamily="monospace">
-            Markets Drawer · Timeframe · Analyze · Overlays · View Full · Book
-          </text>
-
-          <rect x="18" y="60" width="440" height="196" rx="8" fill="#FFFFFF" stroke="#2B3139" />
-          <rect x="18" y="60" width="440" height="26" rx="8" fill="#F8FAFC" />
-          <text x="30" y="77" fill="#0F172A" fontSize="10.5" fontWeight="700">
-            ETH/USDT · 15M · Analyze / Re-Analyze
-          </text>
-          <path d="M 38 110 L 380 185" stroke="#D92D4B" strokeWidth="2" />
-          <path d="M 38 148 L 380 222" stroke="#D92D4B" strokeWidth="2" />
-          <polygon points="38,110 380,185 380,222 38,148" fill="#D92D4B" fillOpacity="0.08" />
-          <path d="M 240 198 L 395 162" stroke="#0B9D68" strokeWidth="1.5" strokeDasharray="4 3" />
-          <path d="M 240 220 L 395 184" stroke="#0B9D68" strokeWidth="1.5" strokeDasharray="4 3" />
-          <line x1="38" y1="168" x2="405" y2="168" stroke="#D97706" strokeWidth="1.2" strokeDasharray="4 3" />
-          <rect x="405" y="160" width="46" height="15" rx="2" fill="#D97706" />
-          <text x="428" y="170.5" textAnchor="middle" fill="#FFFFFF" fontSize="8.5" fontFamily="monospace" fontWeight="700">
-            Entry
-          </text>
-          <text x="32" y="244" fill="#64748B" fontSize="9">
-            White Chart Stage · Channels, Key Levels, Volume &amp; Signals
-          </text>
-
-          <rect x="468" y="60" width="234" height="94" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="482" y="80" fill="#F0B90B" fontSize="10" fontFamily="monospace" fontWeight="700">
-            DECISION &amp; POOL DESK
-          </text>
-          <text x="482" y="99" fill="#EAECEF" fontSize="11" fontWeight="700">
-            Verdict · Entry · Target · Stop
-          </text>
-          <text x="482" y="117" fill="#B7BDC6" fontSize="10">
-            01–03 Step Action Plan
-          </text>
-          <rect x="482" y="128" width="206" height="7" rx="3" fill="#0B0E11" stroke="#2B3139" />
-          <rect x="482" y="128" width="144" height="7" rx="3" fill="#0ECB81" />
-          <text x="482" y="146" fill="#848E9C" fontSize="9" fontFamily="monospace">
-            Pool Health Bar + Count Live
-          </text>
-
-          <rect x="468" y="164" width="234" height="92" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="482" y="184" fill="#F0B90B" fontSize="10" fontFamily="monospace" fontWeight="700">
-            POSITION CALCULATOR
-          </text>
-          <text x="482" y="203" fill="#B7BDC6" fontSize="10">
-            Strategy Rules / Live Price Toggle
-          </text>
-          <text x="482" y="220" fill="#0ECB81" fontSize="10" fontFamily="monospace">
-            Est. Profit · Max Loss · R:R
-          </text>
-          <text x="482" y="237" fill="#F6465D" fontSize="10" fontFamily="monospace">
-            Isolated Liquidation Guardrail
-          </text>
-
-          <rect x="18" y="266" width="440" height="56" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="32" y="286" fill="#F0B90B" fontSize="10" fontFamily="monospace" fontWeight="700">
-            STRUCTURE BAR
-          </text>
-          <text x="32" y="305" fill="#B7BDC6" fontSize="10.5">
-            Timeframe · Live/Closed Candle · Main → Forming · Alignment · Price Position
-          </text>
-
-          <rect x="468" y="266" width="234" height="56" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="482" y="286" fill="#F0B90B" fontSize="10" fontFamily="monospace" fontWeight="700">
-            WORKSPACES
-          </text>
-          <text x="482" y="305" fill="#B7BDC6" fontSize="10">
-            Chart &amp; Desk · Opportunities · History
-          </text>
-        </svg>
-      )}
-
-      {id === 'chart-structure' && (
-        <svg viewBox="0 0 720 340" className="w-full h-auto rounded-lg block" role="img" aria-label="Range Areas and Key Price Levels on the Chart">
-          <rect width="720" height="340" rx="10" fill="#FFFFFF" stroke="#CBD5E1" />
-          <g stroke="#F1F5F9" strokeWidth="1">
-            <line x1="20" y1="65" x2="620" y2="65" />
-            <line x1="20" y1="130" x2="620" y2="130" />
-            <line x1="20" y1="195" x2="620" y2="195" />
-            <line x1="20" y1="260" x2="620" y2="260" />
-          </g>
-          <polygon points="60,58 550,192 550,275 60,141" fill="#E11D48" fillOpacity="0.08" />
-          <line x1="60" y1="58" x2="550" y2="192" stroke="#D92D4B" strokeWidth="2.6" />
-          <line x1="60" y1="141" x2="550" y2="275" stroke="#D92D4B" strokeWidth="2.6" />
-          <line x1="60" y1="99" x2="550" y2="233" stroke="#E11D48" strokeWidth="1" strokeDasharray="3 4" />
-
-          <line x1="40" y1="58" x2="615" y2="58" stroke="#9333EA" strokeWidth="1.2" />
-          <rect x="615" y="49" width="84" height="18" rx="3" fill="#9333EA" />
-          <text x="657" y="61.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Upper Band
-          </text>
-
-          <line x1="40" y1="256" x2="615" y2="256" stroke="#0284C7" strokeWidth="1.2" />
-          <rect x="615" y="247" width="84" height="18" rx="3" fill="#0284C7" />
-          <text x="657" y="259.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Lower Band
-          </text>
-
-          <line x1="40" y1="184" x2="615" y2="184" stroke="#D97706" strokeWidth="1.4" strokeDasharray="5 3" />
-          <rect x="615" y="175" width="84" height="18" rx="3" fill="#D97706" />
-          <text x="657" y="187.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Entry Zone
-          </text>
-
-          <line x1="40" y1="158" x2="615" y2="158" stroke="#DC2626" strokeWidth="1.2" strokeDasharray="4 3" />
-          <rect x="615" y="149" width="84" height="18" rx="3" fill="#DC2626" />
-          <text x="657" y="161.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Stop Level
-          </text>
-
-          <polygon points="390,232 585,180 585,220 390,256" fill="#059669" fillOpacity="0.1" />
-          <line x1="390" y1="232" x2="585" y2="180" stroke="#059669" strokeWidth="2" strokeDasharray="5 3" />
-          <line x1="390" y1="256" x2="585" y2="220" stroke="#059669" strokeWidth="2" strokeDasharray="5 3" />
-
-          <line x1="390" y1="220" x2="615" y2="220" stroke="#B45309" strokeWidth="1.3" strokeDasharray="3 3" />
-          <rect x="615" y="211" width="84" height="18" rx="3" fill="#B45309" />
-          <text x="657" y="223.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Form Target
-          </text>
-
-          <circle cx="170" cy="171" r="4.5" fill="#0284C7" />
-          <text x="170" y="187" textAnchor="middle" fill="#0284C7" fontSize="10" fontFamily="monospace" fontWeight="700">T</text>
-          <circle cx="315" cy="128" r="4.5" fill="#0284C7" />
-          <text x="315" y="119" textAnchor="middle" fill="#0284C7" fontSize="10" fontFamily="monospace" fontWeight="700">T</text>
-          <circle cx="390" cy="244" r="4.5" fill="#F59E0B" />
-          <text x="390" y="272" textAnchor="middle" fill="#0284C7" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Live Start
-          </text>
-
-          <rect x="372" y="286" width="5" height="36" fill="#F59E0B" />
-          <rect x="380" y="294" width="5" height="28" fill="#F59E0B" />
-          <rect x="388" y="301" width="5" height="21" fill="#059669" />
-          <rect x="396" y="307" width="5" height="15" fill="#DC2626" />
-          <text x="372" y="280" fill="#B45309" fontSize="9" fontFamily="monospace" fontWeight="700">
-            Gold Vol
-          </text>
-
-          <rect x="60" y="24" width="136" height="22" rx="4" fill="#FFF1F2" stroke="#FDA4AF" />
-          <text x="128" y="38.5" textAnchor="middle" fill="#BE123C" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            PRIMARY RANGE
-          </text>
-
-          <rect x="405" y="138" width="152" height="20" rx="4" fill="#ECFDF5" stroke="#6EE7B7" />
-          <text x="481" y="151.5" textAnchor="middle" fill="#047857" fontSize="9" fontFamily="monospace" fontWeight="700">
-            COUNTER-RANGE AREA
-          </text>
-        </svg>
-      )}
-
-      {id === 'volume-pool-guide' && (
-        <svg viewBox="0 0 720 300" className="w-full h-auto rounded-lg block" role="img" aria-label="Pool Health Bar and Count Live Workflow">
-          <rect width="720" height="300" rx="10" fill="#0B0E11" />
-          <rect x="20" y="18" width="328" height="122" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="36" y="40" fill="#EAECEF" fontSize="12" fontWeight="700">
-            Prevailing Move Pool
-          </text>
-          <text x="36" y="60" fill="#B7BDC6" fontSize="10.5">
-            Shows whether buyers or sellers led the
-          </text>
-          <text x="36" y="76" fill="#B7BDC6" fontSize="10.5">
-            dominant range move.
-          </text>
-          <rect x="36" y="96" width="296" height="10" rx="5" fill="#F6465D" />
-          <rect x="36" y="96" width="118" height="10" rx="5" fill="#0ECB81" />
-          <text x="36" y="123" fill="#0ECB81" fontSize="10" fontFamily="monospace">Buy Share</text>
-          <text x="276" y="123" fill="#F6465D" fontSize="10" fontFamily="monospace">Sell Share</text>
-
-          <rect x="372" y="18" width="328" height="122" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="388" y="40" fill="#EAECEF" fontSize="12" fontWeight="700">
-            Live Pool Health &amp; Count Live
-          </text>
-          <text x="388" y="60" fill="#B7BDC6" fontSize="10.5">
-            Shows live counter-pressure building inside
-          </text>
-          <text x="388" y="76" fill="#B7BDC6" fontSize="10.5">
-            the range. Click Count Live to refresh.
-          </text>
-          <rect x="564" y="92" width="118" height="28" rx="6" fill="#252B34" stroke="#F0B90B" />
-          <text x="623" y="110" textAnchor="middle" fill="#F0B90B" fontSize="11" fontWeight="700">
-            Count Live
-          </text>
-
-          <rect x="20" y="156" width="680" height="124" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="38" y="180" fill="#F0B90B" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            POOL HEALTH STATES
-          </text>
-          <rect x="38" y="196" width="194" height="14" rx="3" fill="#F6465D" />
-          <rect x="234" y="196" width="256" height="14" rx="3" fill="#F0B90B" />
-          <rect x="492" y="196" width="190" height="14" rx="3" fill="#0ECB81" />
-          <line x1="233" y1="190" x2="233" y2="218" stroke="#F7931A" strokeWidth="2" />
-          <line x1="491" y1="190" x2="491" y2="218" stroke="#FFFFFF" strokeWidth="2" />
-
-          <text x="135" y="236" textAnchor="middle" fill="#F6465D" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            WEAK / DRAINED
-          </text>
-          <text x="135" y="254" textAnchor="middle" fill="#B7BDC6" fontSize="9.5">
-            Counter momentum weak
-          </text>
-          <text x="135" y="268" textAnchor="middle" fill="#B7BDC6" fontSize="9.5">
-            Watch or Risky Counter Trade
-          </text>
-
-          <text x="362" y="236" textAnchor="middle" fill="#F0B90B" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            BUILDING
-          </text>
-          <text x="362" y="254" textAnchor="middle" fill="#B7BDC6" fontSize="9.5">
-            Momentum developing
-          </text>
-          <text x="362" y="268" textAnchor="middle" fill="#B7BDC6" fontSize="9.5">
-            Wait for Confirmed
-          </text>
-
-          <text x="587" y="236" textAnchor="middle" fill="#0ECB81" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            CONFIRMED
-          </text>
-          <text x="587" y="254" textAnchor="middle" fill="#B7BDC6" fontSize="9.5">
-            Volume supports shift
-          </text>
-          <text x="587" y="268" textAnchor="middle" fill="#B7BDC6" fontSize="9.5">
-            Full LONG / SHORT alignment
-          </text>
-        </svg>
-      )}
-
-      {id === 'trap-vs-close' && (
-        <svg viewBox="0 0 720 270" className="w-full h-auto rounded-lg block" role="img" aria-label="Trap Wick Sweep vs Confirmed Candle Close">
-          <rect width="720" height="270" rx="10" fill="#0B0E11" />
-          <rect x="20" y="18" width="330" height="234" rx="8" fill="#FFFFFF" stroke="#E2E8F0" />
-          <text x="38" y="42" fill="#BE123C" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            TRAP / WICK SWEEP (WAIT OR AVOID)
-          </text>
-          <line x1="38" y1="115" x2="332" y2="115" stroke="#D97706" strokeWidth="1.8" strokeDasharray="5 3" />
-          <text x="275" y="108" fill="#B45309" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Trigger Level
-          </text>
-          <rect x="84" y="138" width="22" height="44" fill="#DC2626" />
-          <rect x="128" y="128" width="22" height="32" fill="#059669" />
-          <line x1="183" y1="68" x2="183" y2="164" stroke="#DC2626" strokeWidth="2.5" />
-          <rect x="172" y="122" width="22" height="34" fill="#DC2626" />
-          <text x="183" y="60" textAnchor="middle" fill="#BE123C" fontSize="10" fontFamily="monospace" fontWeight="700">
-            Wick Spike
-          </text>
-          <rect x="216" y="136" width="22" height="42" fill="#DC2626" />
-          <text x="38" y="218" fill="#0F172A" fontSize="11" fontWeight="700">
-            Wick spikes past trigger, body closes inside
-          </text>
-          <text x="38" y="236" fill="#475569" fontSize="10">
-            Awaiting Candle Close · Avoid chasing breakout traps
-          </text>
-
-          <rect x="370" y="18" width="330" height="234" rx="8" fill="#FFFFFF" stroke="#E2E8F0" />
-          <text x="388" y="42" fill="#047857" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            TRIGGER CONFIRMED (VALID BREAK)
-          </text>
-          <line x1="388" y1="138" x2="682" y2="138" stroke="#D97706" strokeWidth="1.8" strokeDasharray="5 3" />
-          <text x="625" y="131" fill="#B45309" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Trigger Level
-          </text>
-          <rect x="434" y="148" width="22" height="34" fill="#059669" />
-          <rect x="478" y="122" width="22" height="26" fill="#059669" />
-          <line x1="533" y1="74" x2="533" y2="128" stroke="#059669" strokeWidth="2.5" />
-          <rect x="522" y="84" width="22" height="36" fill="#059669" />
-          <rect x="566" y="66" width="22" height="28" fill="#059669" />
-          <text x="533" y="66" textAnchor="middle" fill="#047857" fontSize="10" fontFamily="monospace" fontWeight="700">
-            Body Close
-          </text>
-          <text x="388" y="218" fill="#0F172A" fontSize="11" fontWeight="700">
-            Full candle closes beyond Entry + Pool confirms
-          </text>
-          <text x="388" y="236" fill="#475569" fontSize="10">
-            Trigger Confirmed · Validated LONG or SHORT setup
-          </text>
-        </svg>
-      )}
-
-      {id === 'risky-counter-play' && (
-        <svg viewBox="0 0 720 290" className="w-full h-auto rounded-lg block" role="img" aria-label="Executing Risky Counter-Range Trades">
-          <rect width="720" height="290" rx="10" fill="#FFFFFF" stroke="#CBD5E1" />
-          <text x="28" y="34" fill="#0F172A" fontSize="12" fontWeight="700">
-            Example: RISKY SHORT Counter-Range Trade
-          </text>
-          <line x1="28" y1="72" x2="565" y2="72" stroke="#DC2626" strokeWidth="1.6" strokeDasharray="5 3" />
-          <rect x="572" y="62" width="124" height="20" rx="3" fill="#DC2626" />
-          <text x="634" y="75.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Stop Level
-          </text>
-
-          <line x1="28" y1="112" x2="565" y2="112" stroke="#D97706" strokeWidth="1.6" strokeDasharray="5 3" />
-          <rect x="572" y="102" width="124" height="20" rx="3" fill="#D97706" />
-          <text x="634" y="115.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Upper Resistance
-          </text>
-
-          <line x1="28" y1="142" x2="565" y2="142" stroke="#0F172A" strokeWidth="1.6" />
-          <rect x="572" y="132" width="124" height="20" rx="3" fill="#0F172A" />
-          <text x="634" y="145.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Counter Entry
-          </text>
-
-          <line x1="28" y1="212" x2="565" y2="212" stroke="#B45309" strokeWidth="1.6" strokeDasharray="4 3" />
-          <rect x="572" y="202" width="124" height="20" rx="3" fill="#B45309" />
-          <text x="634" y="215.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-            Range Target
-          </text>
-
-          <line x1="120" y1="176" x2="470" y2="118" stroke="#059669" strokeWidth="1.8" strokeDasharray="4 3" />
-          <line x1="120" y1="226" x2="470" y2="168" stroke="#059669" strokeWidth="1.8" strokeDasharray="4 3" />
-          <path d="M 385 142 L 485 204" stroke="#DC2626" strokeWidth="3" fill="none" />
-          <polygon points="485,204 472,202 480,192" fill="#DC2626" />
-          <text x="415" y="160" fill="#DC2626" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            RISKY SHORT
-          </text>
-
-          <rect x="28" y="242" width="668" height="32" rx="6" fill="#FEF3C7" stroke="#F59E0B" />
-          <text x="44" y="262" fill="#92400E" fontSize="10.5" fontWeight="600">
-            Rule: Reduced size · Exit at Range Target · Respect Stop-Loss strictly.
-          </text>
-        </svg>
-      )}
-
-      {id === 'calculator-risk' && (
-        <svg viewBox="0 0 720 260" className="w-full h-auto rounded-lg block" role="img" aria-label="Position Calculator and Isolated Liquidation Guardrail">
-          <rect width="720" height="260" rx="10" fill="#0B0E11" />
-          <rect x="20" y="18" width="680" height="62" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="36" y="42" fill="#F0B90B" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            1. AUTO-FILLED INPUTS (STRATEGY RULES OR LIVE PRICE)
-          </text>
-          <text x="36" y="62" fill="#B7BDC6" fontSize="11">
-            Direction (Long/Short), Entry, Target, and Stop-Loss fill automatically from the active signal.
-          </text>
-
-          <rect x="20" y="96" width="680" height="144" rx="8" fill="#14181F" stroke="#2B3139" />
-          <text x="36" y="120" fill="#F0B90B" fontSize="10.5" fontFamily="monospace" fontWeight="700">
-            2. SAFE ORDER OF LEVELS (LONG EXAMPLE — REVERSE FOR SHORT)
-          </text>
-          <line x1="56" y1="162" x2="664" y2="162" stroke="#2B3139" strokeWidth="4" strokeLinecap="round" />
-          <circle cx="96" cy="162" r="7" fill="#F6465D" />
-          <circle cx="246" cy="162" r="7" fill="#F7931A" />
-          <circle cx="426" cy="162" r="7" fill="#EAECEF" />
-          <circle cx="614" cy="162" r="7" fill="#0ECB81" />
-
-          <text x="96" y="188" textAnchor="middle" fill="#F6465D" fontSize="10" fontFamily="monospace" fontWeight="700">
-            LIQUIDATION
-          </text>
-          <text x="96" y="204" textAnchor="middle" fill="#848E9C" fontSize="9.5">
-            Must sit far outside Stop
-          </text>
-          <text x="246" y="188" textAnchor="middle" fill="#F7931A" fontSize="10" fontFamily="monospace" fontWeight="700">
-            STOP-LOSS
-          </text>
-          <text x="246" y="204" textAnchor="middle" fill="#848E9C" fontSize="9.5">
-            Hits before Liquidation
-          </text>
-          <text x="426" y="188" textAnchor="middle" fill="#EAECEF" fontSize="10" fontFamily="monospace" fontWeight="700">
-            ENTRY
-          </text>
-          <text x="426" y="204" textAnchor="middle" fill="#848E9C" fontSize="9.5">
-            Strategy or Live Price
-          </text>
-          <text x="614" y="188" textAnchor="middle" fill="#0ECB81" fontSize="10" fontFamily="monospace" fontWeight="700">
-            TARGET
-          </text>
-          <text x="614" y="204" textAnchor="middle" fill="#848E9C" fontSize="9.5">
-            Check R:R &gt;= 1.5
-          </text>
-
-          <text x="36" y="226" fill="#FCD535" fontSize="10">
-            Warning: If Leverage is too high and Liquidation sits inside your Stop-Loss, lower Leverage immediately.
-          </text>
-        </svg>
-      )}
-
+    <figure className="rounded-lg border border-[#2B3139] bg-[#0B0E11] p-2">
+      {renderSvgBody(id)}
       {caption && (
-        <figcaption className="text-[11px] text-[#848E9C] leading-relaxed">
+        <figcaption className="mt-1.5 px-1.5 pb-0.5 text-[11px] text-[#848E9C] leading-relaxed">
           {caption}
         </figcaption>
       )}

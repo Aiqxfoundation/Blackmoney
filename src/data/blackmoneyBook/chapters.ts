@@ -3,32 +3,32 @@ import type { GuideChapter } from './types';
 export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
   {
     number: '01',
-    partLabel: 'Platform',
+    shortLabel: 'Start',
+    partLabel: 'Beginner Basics',
     kicker: '',
-    title: 'Workspace & Main Features',
-    lead: 'BLACKMONEY brings live market selection, chart range analysis, trade decisions, opportunity scanning, and risk sizing into one clean workspace.',
-    diagramId: 'platform-map',
+    title: 'Getting Started on BLACKMONEY',
+    lead: 'Learn how to choose a market, run an analysis, and read your trade plan without guesswork.',
+    diagramId: 'platform-overview',
     diagramCaption:
-      'Workspace layout: Markets menu, Chart desk, Structure strip, Decision & Pool desk, and Position Calculator.',
+      'Simple four-step flow: pick a coin, select a timeframe, run Analyze, and review your position plan.',
     blocks: [
       {
         type: 'prose',
-        heading: 'Getting Started in Four Steps',
+        heading: 'How the Workspace Works',
         paragraphs: [
-          'Open the **Markets** menu from the top-left icon to search any USDT pair, pin favorites, or switch recent coins. Choose your timeframe above the chart: `1D`, `4H`, and `1H` for higher-timeframe direction, or `15M`, `5M`, and `1M` for lower-timeframe timing.',
-          'Click **Analyze** once to lock the active range and view the full structure. Panning or zooming afterward never alters your locked setup until you click **Re-Analyze**.',
+          'BLACKMONEY organizes live crypto prices, chart analysis, trade readiness verdicts, and risk sizing inside one compact workspace.',
+          'Open the **Markets** menu in the top-left to search any USDT pair or pin favorites. Pick your timeframe—higher intervals (`1D`, `4H`, `1H`) for broader direction, or shorter intervals (`15M`, `5M`, `1M`) for near-term timing—and click **Analyze** once to lock your active setup.',
         ],
       },
       {
         type: 'table',
-        title: 'Main Platform Features',
-        headers: ['Feature', 'Purpose'],
+        title: 'Main Workspace Tools',
+        headers: ['Feature', 'What It Does'],
         rows: [
-          ['**Chart & Desk**', 'Live chart with active Range Areas, key levels, Decision Verdict, Pool Health, and Calculator.'],
-          ['**Analyze / Re-Analyze**', 'Locks the current market structure for active tracking; refreshes levels only when clicked again.'],
-          ['**Overlays & Fit Channel**', 'Toggle chart layers cleanly, expand with **View Full**, or click **Fit Channel** to reset the view.'],
-          ['**Recent Opportunities**', 'Scans 15M markets for pairs with active setups or building momentum—click any row to load it.'],
-          ['**Saved History**', 'Tracks your analyzed pairs with live status (`TRACKING`, `WAITING REVERSAL`, `TARGET REACHED`).'],
+          ['**Markets Menu**', 'Browse USDT markets, switch active pairs quickly, or save coins to Favorites.'],
+          ['**Analyze / Re-Analyze**', 'Evaluates live market conditions and locks Entry, Stop-Loss, and Target levels on screen.'],
+          ['**History**', 'Keeps a daily UTC log of your analyzed pairs along with live progress updates.'],
+          ['**Profile**', 'Check your Balance, complete Account Verification, view Team referrals, and track your Rewards Vault.'],
         ],
       },
     ],
@@ -36,51 +36,42 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
   },
   {
     number: '02',
-    partLabel: 'Chart & Ranges',
+    shortLabel: 'Risk',
+    partLabel: 'Decisions & Safety',
     kicker: '',
-    title: 'Chart Range Areas & Key Price Levels',
-    lead: 'The chart maps market boundaries into clear range corridors and decision zones so you always know where price is trading relative to key support and resistance.',
-    diagramId: 'chart-structure',
+    title: 'Reading Verdicts & Managing Risk',
+    lead: 'Know when a setup is ready, when patience is required, and how to size every position safely before entering.',
+    diagramId: 'decision-risk',
     diagramCaption:
-      'Chart view showing the primary trend corridor, active counter-range area, Entry Zone, Stop, Target, and high-activity volume bars.',
+      'Verdict meanings and safe Position Calculator ordering: keep Liquidation well outside your Stop-Loss.',
     blocks: [
       {
-        type: 'twoCol',
-        left: {
-          title: 'Range Areas on Chart',
-          tone: 'gold',
-          points: [
-            '**Primary Range**: Solid channel rails framing the dominant trend from outer High to outer Low.',
-            '**Active Counter-Range**: Dashed inner channel showing live opposing pressure inside or against the primary range.',
-            '**Support & Resistance Bands**: Dynamic upper and lower boundaries where reversals or breakouts happen.',
-          ],
-        },
-        right: {
-          title: 'Key Price Tags',
-          tone: 'green',
-          points: [
-            '**Entry / Trigger**: Key decision threshold separating bullish and bearish control.',
-            '**Form Tgt / Range Band**: Near-term boundary target during counter-range moves.',
-            '**Target & Stop**: Planned profit objective and invalidation exit level.',
-          ],
-        },
+        type: 'table',
+        title: 'Decision Status Guide for Beginners',
+        headers: ['Status', 'Meaning', 'Recommended Action'],
+        rows: [
+          ['**LONG / SHORT**', 'Confirmed directional setup with defined levels.', 'Review Entry, Stop-Loss, and Target in the Calculator before placing an order.'],
+          ['**RISKY LONG / SHORT**', 'Higher-risk counter move requiring caution.', 'Use smaller position size and tighter discipline, or wait for a confirmed setup.'],
+          ['**WATCH**', 'Market is approaching a key decision area.', '**Wait.** Do not enter early—monitor until confirmation completes.'],
+          ['**AVOID / MISSED / NEUTRAL**', 'Conditions are unclear, late, or unfavorable.', 'Stand aside and protect your capital until a cleaner opportunity appears.'],
+        ],
       },
       {
         type: 'rules',
-        title: 'Reading the Structure Bar',
-        tone: 'neutral',
+        title: 'Position Calculator Essentials',
+        tone: 'gold',
         items: [
           {
-            label: 'Candle State',
-            detail: '**Live Candle** means the bar is still moving—wait for close on breakouts. **Closed Candle** confirms the bar finished.',
+            label: 'Strategy Rules vs Live Price',
+            detail: 'Auto-fills Entry, Stop, and Target from the active analysis, or switches to Live Price anytime.',
           },
           {
-            label: 'Timeframe Alignment',
-            detail: 'Shows whether higher timeframes (`1D–1H`) and lower timeframes (`15M–1M`) agree or diverge.',
+            label: 'Margin & Leverage',
+            detail: 'Enter your margin (USDT) and leverage (`1x–50x`) to preview Position Size, Est. Profit, Max Loss, and Reward-to-Risk (`R:R`).',
           },
           {
-            label: 'Price Position',
-            detail: 'Plain-language readout of where price sits inside the active Range Area right now.',
+            label: 'Liquidation Guardrail',
+            detail: 'Always make sure **Isolated Liquidation** sits safely beyond your **Stop-Loss**. If it is too close, lower your leverage.',
           },
         ],
       },
@@ -89,30 +80,51 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
   },
   {
     number: '03',
-    partLabel: 'Market Behavior',
+    shortLabel: 'Verify',
+    partLabel: 'Security & Trust',
     kicker: '',
-    title: 'Market Behavior, Volume & Pool Health',
-    lead: 'Price movement is only reliable when supported by real market participation. BLACKMONEY reads both price range behavior and live order-flow strength.',
-    diagramId: 'volume-pool-guide',
+    title: 'Purpose of Account Verification',
+    lead: 'Daily Check-In, Tasks, and Public Market Mood analysis are open right away—WhatsApp verification protects real users and activates referral rewards.',
+    diagramId: 'verification-flow',
     diagramCaption:
-      'Market strength comparison and Pool Health status bar updated live with Count Live.',
+      'One-time WhatsApp verification confirms genuine account ownership without locking Check-In, Tasks, or Public Market Mood.',
     blocks: [
       {
-        type: 'prose',
-        heading: 'How Market Behavior Plays Out',
-        paragraphs: [
-          'Markets alternate between **directional expansion** (clean trend moves following strong volume) and **range consolidation** (sideways movement between upper resistance and lower support). When price reaches a major Range Band without breakout volume, rejection or reversal often begins from that zone.',
-          '**Gold Vol** bars highlight standout volume spikes near major highs, lows, or turning points—signaling strong market activity behind a move.',
+        type: 'rules',
+        title: 'Why Verification Matters',
+        tone: 'green',
+        items: [
+          {
+            label: 'One Real Person, One Account',
+            detail: 'Stops duplicate signups and fake accounts from farming referral or Airdrop rewards.',
+          },
+          {
+            label: 'Unlocks Referral Credit & Gem Rewards',
+            detail: 'Your referral bonuses (`+2 Credits` & `+1 Gem`) are only issued when invited users pass Verification.',
+          },
+          {
+            label: 'Does Not Unlock Full Advance Access',
+            detail: 'WhatsApp-verified accounts keep the focused **Public Mode** features (Credits + Market Mood). **Advance Mode** is required for full unlimited access.',
+          },
         ],
       },
       {
-        type: 'table',
-        title: 'Pool Health Status Guide',
-        headers: ['Pool Status', 'Market Behavior', 'Trader Guidance'],
-        rows: [
-          ['**Weak / Drained**', 'Opposing pressure has not built meaningful strength.', 'Favors prevailing trend control or brief counter-range moves toward the nearby band.'],
-          ['**Building**', 'Buyers or sellers are actively accumulating, but control is not locked.', 'Stay patient. Click **Count Live** as candles close to monitor progress.'],
-          ['**Confirmed**', 'Strong opposing volume backs the directional shift.', 'Supports high-conviction **LONG** or **SHORT** verdicts when candle close aligns.'],
+        type: 'rules',
+        title: 'How to Complete Verification',
+        tone: 'gold',
+        items: [
+          {
+            label: 'Step 1 · Open Profile',
+            detail: 'Go to the **Profile** tab and locate the **Account Verification** card.',
+          },
+          {
+            label: 'Step 2 · Send From Registered Phone',
+            detail: 'Tap **Verify Account** to send your confirmation message to our official WhatsApp desk from your **registered mobile number**.',
+          },
+          {
+            label: 'Step 3 · Verified Identity Badge',
+            detail: 'Once confirmed, your profile receives Verified status while Public Credits & Check-In continue smoothly.',
+          },
         ],
       },
     ],
@@ -120,37 +132,44 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
   },
   {
     number: '04',
-    partLabel: 'Decisions',
+    shortLabel: 'Rewards',
+    partLabel: 'Credits, Gems & Diamonds',
     kicker: '',
-    title: 'Watch Decisions: Wait & Prepare',
-    lead: 'When the Decision Desk shows any WATCH state, it is an explicit instruction to WAIT—not an entry signal.',
+    title: 'Credits, Gems & Diamonds Explained',
+    lead: 'Understand how analysis Credits work and how your Team referrals earn Credits, Verified Gems, and Advance Diamonds.',
+    diagramId: 'rewards-vault',
+    diagramCaption:
+      'Strict locked rules: +2 Credits & +1 Gem per Verified Referral, and +5 Diamonds per Advance Referral.',
     blocks: [
       {
-        type: 'callout',
-        title: 'Core Rule: Watch Means Wait',
-        tone: 'amber',
-        body: 'Do not jump into a trade while a **WATCH** verdict is displayed. Market confirmation is still incomplete. Prepare your plan in the Calculator and wait for a confirmed close.',
+        type: 'table',
+        title: 'Earning Credits (For Running Public Analyses)',
+        headers: ['Source', 'Requirement', 'Reward'],
+        rows: [
+          ['**Welcome Bonus**', 'Automatic upon creating your account.', '**+3 Credits**'],
+          ['**Daily Check-In**', 'Open to all accounts · Claim once every UTC day.', '**+3 Credits / day**'],
+          ['**Follow WhatsApp**', 'Open to all accounts · One-time official channel task.', '**+3 Credits**'],
+          ['**Verified Referral**', 'Strict rule: invited user must **pass Verification**.', '**+2 Credits** each'],
+          ['**Invite 3 Verified Milestone**', 'Have **3 verified users** in your Team.', '**+10 Credits** Bonus'],
+        ],
       },
       {
-        type: 'table',
-        title: 'Watch Verdicts Explained',
-        headers: ['Decision', 'What the Market Is Doing', 'Required Action'],
-        rows: [
-          [
-            '**WATCH LONG**',
-            'Price is approaching or testing a bullish decision zone without full candle and volume confirmation.',
-            '**Wait.** Enter only if the verdict upgrades to **LONG** with Trigger Confirmed.',
-          ],
-          [
-            '**WATCH SHORT**',
-            'Price is testing a bearish trigger or resistance zone, awaiting confirmation.',
-            '**Wait.** Do not sell early into support; wait for a confirmed close and **SHORT** verdict.',
-          ],
-          [
-            '**WATCH REVERSAL**',
-            'Price reached a major Range Boundary where a reversal can begin (`Waiting Reversal`).',
-            '**Wait.** Stop chasing the prior move; book counter profits and watch for a confirmed bounce or volume breakout.',
-          ],
+        type: 'rules',
+        title: 'Gems & Diamonds Vault (Locked Strict Rules)',
+        tone: 'blue',
+        items: [
+          {
+            label: '+1 Gem · Verified Referral',
+            detail: 'Awarded strictly when a user who joined with your referral code **passes Account Verification** (alongside your `+2 Credits`).',
+          },
+          {
+            label: '+5 Diamonds · Advance Referral',
+            detail: 'Awarded strictly when any referred member activates **Advance Mode** on their account.',
+          },
+          {
+            label: 'Future Rewards & Airdrop',
+            detail: 'Every Gem and Diamond is stored securely in your **Rewards Vault** ledger for upcoming Airdrop allocations and ecosystem rewards.',
+          },
         ],
       },
     ],
@@ -158,122 +177,41 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
   },
   {
     number: '05',
-    partLabel: 'Decisions',
+    shortLabel: 'Advance',
+    partLabel: 'Membership Tiers',
     kicker: '',
-    title: 'Actionable Decisions: LONG, SHORT & RISKY',
-    lead: 'Enter trades only when BLACKMONEY issues an active directional verdict—and match your position size to whether the setup is Confirmed or Risky.',
-    diagramId: 'risky-counter-play',
+    title: 'Benefits of Advance Mode',
+    lead: 'Public Mode (both unverified and verified) provides Current Market Mood using Credits, while Advance Mode unlocks full unlimited access with zero credits needed.',
+    diagramId: 'advance-benefits',
     diagramCaption:
-      'Counter-range RISKY setups trade short distances inside the active range with reduced size and strict exit at the Range Target.',
+      'Clear comparison: Public Mode shows Current Market Mood with Credits vs. Advance Mode Full Unlimited Access.',
     blocks: [
       {
         type: 'twoCol',
         left: {
-          title: 'Confirmed LONG & SHORT',
-          tone: 'green',
+          title: 'Public Mode (Unverified & Verified)',
+          tone: 'neutral',
           points: [
-            '**When Shown**: Structure, confirmed candle close, and volume strength align.',
-            '**LONG**: Enter near the Entry level with Stop below support, targeting the displayed Target.',
-            '**SHORT**: Enter near the Entry level with Stop above resistance, targeting the displayed Target.',
-            '**Management**: Let winners work toward Target; never move your Stop further away.',
+            '**1 Credit per Analyze**: Check **Current Market Mood** across any pair or timeframe.',
+            '**Check-In & Tasks Open**: Earn free daily credits (`+3/day`) and complete tasks without waiting for verification.',
+            '**Focused Public View**: Clean chart + Current Market Mood only (no Pools, Overlays, or 15M Scanner).',
           ],
         },
         right: {
-          title: 'RISKY LONG & RISKY SHORT',
-          tone: 'red',
+          title: 'Advance Mode (Full Access)',
+          tone: 'gold',
           points: [
-            '**When Shown**: Short-term counter-trend opportunity inside an active Range Area.',
-            '**Position Size**: Always reduce margin and leverage compared to confirmed setups.',
-            '**Fixed Exit**: Take profits at the nearby **Range Target** (`Form Low` / `Form High`).',
-            '**Strict Exit**: Exit immediately if Stop hits or opposing strength builds rapidly.',
+            '**Unlimited · No Credits Required**: Run Analyze and Re-Analyze anytime across every pair and timeframe.',
+            '**Full Pools, Overlays & Trade Desk**: Unlocks chart overlays, volume pools, action levels, and Position Calculator.',
+            '**15M Market Scanner & Toggle**: Automated opportunity scanner plus instant switching between Public and Advance views.',
           ],
         },
       },
-    ],
-    keyTakeaway: '',
-  },
-  {
-    number: '06',
-    partLabel: 'Decisions & Signals',
-    kicker: '',
-    title: 'Protection Verdicts & Important Chart Signals',
-    lead: 'Protecting capital from traps, chop, and late entries is just as important as catching winning moves.',
-    diagramId: 'trap-vs-close',
-    diagramCaption:
-      'False wick sweeps snap back inside the level; only a full candle close confirms a valid breakout.',
-    blocks: [
       {
-        type: 'table',
-        title: 'Stand-Aside & Protection Verdicts',
-        headers: ['Decision', 'Market Condition', 'What to Do'],
-        rows: [
-          ['**AVOID LONG / SHORT**', 'Opposing side holds control or risk of a false move is high.', 'Stand aside. Never force an order against an Avoid warning.'],
-          ['**CONSOLIDATE**', 'Price is chopping sideways inside a balanced Range Area.', 'Stay flat until a candle closes cleanly outside the range.'],
-          ['**MISSED ENTRY**', 'Most of the move toward Target has already played out.', 'Do not chase extended candles—wait for a retest or scan **Recent Opportunities**.'],
-          ['**NEUTRAL / INVALIDATED**', 'No directional edge remains or the invalidation level broke.', 'Stay flat and click **Re-Analyze** to inspect the updated structure.'],
-        ],
-      },
-      {
-        type: 'rules',
-        title: 'Important Chart Signals',
+        type: 'callout',
+        title: 'How to Activate Advance Mode',
         tone: 'gold',
-        items: [
-          {
-            label: 'Trigger Confirmed vs Awaiting Candle Close',
-            detail: '**Trigger Confirmed** means a candle closed beyond the trigger; **Awaiting Candle Close** warns that price is still unconfirmed.',
-          },
-          {
-            label: 'Trap Sweep / Wick Sweep',
-            detail: 'Sharp wick poked past support or resistance and snapped back inside—avoid chasing fake breakouts.',
-          },
-          {
-            label: 'Breakout / Target Hit',
-            detail: '**Breakout** confirms a sustained close outside a boundary; **Target Hit** signals profit objective reached—secure gains and **Re-Analyze**.',
-          },
-        ],
-      },
-    ],
-    keyTakeaway: '',
-  },
-  {
-    number: '07',
-    partLabel: 'Execution & Risk',
-    kicker: '',
-    title: 'Position Calculator & Pre-Trade Checklist',
-    lead: 'Check your exact dollar risk, Reward-to-Risk ratio, and Isolated Liquidation safety before placing any order.',
-    diagramId: 'calculator-risk',
-    diagramCaption:
-      'Safe order of levels: Isolated Liquidation must always sit safely beyond your Stop-Loss.',
-    blocks: [
-      {
-        type: 'rules',
-        title: 'Using the Position Calculator',
-        tone: 'gold',
-        items: [
-          {
-            label: 'Strategy Rules vs Live Price',
-            detail: 'Levels auto-fill from the active setup. Toggle between **Strategy Rules** and **Live Price** anytime, or click **Reset**.',
-          },
-          {
-            label: 'Margin & Leverage',
-            detail: 'Set your Margin (USDT) and Leverage (`1x–50x`) to preview total Position Size, **Est. Profit**, **Max Loss**, and **R:R**.',
-          },
-          {
-            label: 'Liquidation Guardrail',
-            detail: 'Verify **Isolated Liquidation** sits well outside your **Stop-Loss**. If it is too close, lower your leverage before entering.',
-          },
-        ],
-      },
-      {
-        type: 'checklist',
-        title: '5-Point Pre-Trade Check',
-        items: [
-          'Selected market and timeframe, clicked **Analyze**, and checked the full Range Area.',
-          'Verified **Decision Verdict** is actionable (`LONG`, `SHORT`, or reduced-size `RISKY`)—not `WATCH`, `AVOID`, or `MISSED ENTRY`.',
-          'Confirmed **Trigger Confirmed** and supportive **Pool Health** with **Count Live**.',
-          'Checked **Trap / Wick Sweep** warnings to ensure you are not chasing a spike.',
-          'Confirmed Stop-Loss, R:R ratio, and safe Liquidation distance in the Calculator.',
-        ],
+        body: 'Open the **Advance** page from the top bar, request a single-use **Advance Access Code** from the official desk, and submit the code to unlock full unlimited Advance access immediately.',
       },
     ],
     keyTakeaway: '',

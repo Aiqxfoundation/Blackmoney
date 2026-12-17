@@ -25,6 +25,7 @@ interface TargetLifecycleBannerProps {
   onLockNewReversal: () => void;
   onResetToIdle: () => void;
   onSwitchTimeframe: (tf: Timeframe) => void;
+  animateReveal?: boolean;
 }
 
 export function TargetLifecycleBanner({
@@ -44,6 +45,7 @@ export function TargetLifecycleBanner({
   onLockNewReversal,
   onResetToIdle,
   onSwitchTimeframe,
+  animateReveal = false,
 }: TargetLifecycleBannerProps) {
   // Idle & Tracking states live directly in the chart toolbar and unified Decision card
   if (!activeRecord || activeRecord.status === 'TRACKING') {
@@ -78,9 +80,15 @@ export function TargetLifecycleBanner({
     return (
       <section
         aria-label="Target Reached Paused"
-        className="w-full min-w-0 slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
+        className={`w-full min-w-0 slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139] ${
+          animateReveal ? 'bm-reveal-row bm-d-0' : ''
+        }`}
       >
-        <div className="px-4 py-3 bg-[#0ECB81]/10 flex items-center justify-between gap-2">
+        <div
+          className={`px-4 py-3 bg-[#0ECB81]/10 flex items-center justify-between gap-2 ${
+            animateReveal ? 'bm-reveal-row bm-d-0' : ''
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <CheckCircle2 className="w-4 h-4 text-[#0ECB81] shrink-0" />
             <span className="text-sm font-display font-bold text-[#EAECEF] truncate">
@@ -96,25 +104,25 @@ export function TargetLifecycleBanner({
 
         {effectiveAdvanceMode ? (
           <div className="grid grid-cols-2 text-xs">
-            <div className="px-4 py-3 space-y-1 border-b border-r border-[#2B3139]">
+            <div className={`px-4 py-3 space-y-1 border-b border-r border-[#2B3139] ${animateReveal ? 'bm-reveal-row bm-d-1' : ''}`}>
               <div className="text-[11px] font-medium text-[#848E9C]">Locked Entry</div>
               <div className="font-mono tabular-nums font-semibold text-[#EAECEF]">
                 ${formatPrice(entry)}
               </div>
             </div>
-            <div className="px-4 py-3 space-y-1 border-b border-[#2B3139]">
+            <div className={`px-4 py-3 space-y-1 border-b border-[#2B3139] ${animateReveal ? 'bm-reveal-row bm-d-2' : ''}`}>
               <div className="text-[11px] font-medium text-[#848E9C]">Locked Target</div>
               <div className="font-mono tabular-nums font-semibold text-[#0ECB81]">
                 {target !== null ? `$${formatPrice(target)}` : '—'}
               </div>
             </div>
-            <div className="px-4 py-3 space-y-1 border-r border-[#2B3139]">
+            <div className={`px-4 py-3 space-y-1 border-r border-[#2B3139] ${animateReveal ? 'bm-reveal-row bm-d-3' : ''}`}>
               <div className="text-[11px] font-medium text-[#848E9C]">Target Return</div>
               <div className="font-mono tabular-nums font-bold text-[#0ECB81]">
                 {finalGain !== null ? `${finalGain >= 0 ? '+' : ''}${finalGain.toFixed(2)}%` : '—'}
               </div>
             </div>
-            <div className="px-4 py-3 space-y-1">
+            <div className={`px-4 py-3 space-y-1 ${animateReveal ? 'bm-reveal-row bm-d-4' : ''}`}>
               <div className="text-[11px] font-medium text-[#848E9C]">Peak Move · Pool</div>
               <div className="font-mono tabular-nums font-semibold text-[#EAECEF]">
                 {peakGain !== null ? `${peakGain >= 0 ? '+' : ''}${peakGain.toFixed(2)}%` : '—'}
@@ -125,27 +133,31 @@ export function TargetLifecycleBanner({
           </div>
         ) : (
           <div className="px-4 py-3 grid grid-cols-3 gap-3 text-xs">
-            <div className="space-y-0.5">
+            <div className={`space-y-0.5 ${animateReveal ? 'bm-reveal-row bm-d-1' : ''}`}>
               <div className="text-[11px] font-medium text-[#848E9C]">Status</div>
               <div className="font-display font-bold text-[#F0B90B]">Wait · Target Hit</div>
             </div>
-            <div className="space-y-0.5">
+            <div className={`space-y-0.5 ${animateReveal ? 'bm-reveal-row bm-d-2' : ''}`}>
               <div className="text-[11px] font-medium text-[#848E9C]">Completed Move</div>
               <div className="font-semibold font-mono tabular-nums text-[#0ECB81]">
                 {activeRecord.setupDirection} ·{' '}
                 {finalGain !== null ? `${finalGain >= 0 ? '+' : ''}${finalGain.toFixed(2)}%` : 'Hit'}
               </div>
             </div>
-            <div className="space-y-0.5">
-              <div className="text-[11px] font-medium text-[#848E9C]">Pool Status</div>
+            <div className={`space-y-0.5 ${animateReveal ? 'bm-reveal-row bm-d-3' : ''}`}>
+              <div className="text-[11px] font-medium text-[#848E9C]">Market Mood</div>
               <div className="font-semibold text-[#EAECEF]">
-                {activeRecord.poolMeets70Pct ? 'Confirmed' : 'Completed'}
+                {activeRecord.setupDirection === 'LONG'
+                  ? 'Bullish Bias'
+                  : activeRecord.setupDirection === 'SHORT'
+                    ? 'Bearish Bias'
+                    : 'Neutral'}
               </div>
             </div>
           </div>
         )}
 
-        <div className="px-4 py-3 bg-[#10141B] flex items-center justify-between gap-2">
+        <div className={`px-4 py-3 bg-[#10141B] flex items-center justify-between gap-2 ${animateReveal ? 'bm-reveal-row bm-d-5' : ''}`}>
           <div className="flex items-center gap-1.5 text-[11px] min-w-0">
             <span className="text-[#848E9C] font-medium whitespace-nowrap">Higher TFs</span>
             <span aria-hidden="true" className="text-[#363D47]">·</span>

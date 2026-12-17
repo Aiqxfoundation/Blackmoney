@@ -75,6 +75,10 @@ interface ChartEngineProps {
   isFullScreen?: boolean;
   cleanMode?: boolean;
   fitFullNonce?: number;
+  analysisPlayback?: {
+    active: boolean;
+    stage: number;
+  };
 }
 
 function buildChannelLinePoints(
@@ -179,6 +183,7 @@ export function ChartEngine({
   isFullScreen = false,
   cleanMode = false,
   fitFullNonce = 0,
+  analysisPlayback,
 }: ChartEngineProps) {
   const effectiveFraming = framingAnalysis ?? analysis;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -297,7 +302,7 @@ export function ChartEngine({
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: '#475569',
-        fontFamily: '"JetBrains Mono", monospace',
+        fontFamily: '"Inter", "Plus Jakarta Sans", sans-serif',
         fontSize: 10,
       },
       grid: {
@@ -1329,72 +1334,110 @@ export function ChartEngine({
     effectiveFraming?.mainChannel || effectiveFraming?.secondaryChannel
   );
 
+  const playbackActive = Boolean(analysisPlayback?.active);
+  const playbackStage = analysisPlayback?.stage ?? 6;
+  const showPlaybackHud = playbackActive && playbackStage < 4;
+  const playbackStepMeta =
+    playbackStage <= 1
+      ? { step: '1/5', label: 'Scanning Volume & Order Flow...', pctClass: 'w-1/5' }
+      : playbackStage === 2
+      ? { step: '2/5', label: 'Mapping Main Channel (Peak → Bottom)...', pctClass: 'w-2/5' }
+      : playbackStage === 3
+      ? { step: '3/5', label: 'Detecting Forming Counter Channel...', pctClass: 'w-3/5' }
+      : playbackStage === 4
+      ? { step: '4/5', label: 'Plotting Fibonacci 23.61% & Targets...', pctClass: 'w-4/5' }
+      : { step: '5/5', label: 'Verifying Signal Markers & Pool...', pctClass: 'w-full' };
+
   return (
     <div className={`flex flex-col w-full ${isFullScreen ? 'flex-1 h-full min-h-0' : ''}`}>
-      {activeSignalHud && (
+      {showPlaybackHud ? (
         <div
-          className="px-3 py-2 bg-[#10141B] border-b border-[#2B3139] flex flex-col gap-1 text-[11px] shrink-0"
-          aria-label="Chart Decision Signal"
+          className="px-3 py-2 bg-[#10141B] border-b border-[#2B3139] flex flex-col gap-1.5 text-[11px] shrink-0 bm-reveal-row bm-d-0"
+          aria-label="Analyzing Market Structure"
         >
           <div className="flex items-center justify-between gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 font-display font-bold tracking-tight ${
-                activeSignalHud.direction === 'UP'
-                  ? 'text-[#0ECB81]'
-                  : activeSignalHud.direction === 'DOWN'
-                  ? 'text-[#F6465D]'
-                  : activeSignalHud.direction === 'CONSOLIDATE'
-                  ? 'text-[#F0B90B]'
-                  : 'text-[#EAECEF]'
-              }`}
-            >
-              {activeSignalHud.direction === 'UP' ? (
-                <ArrowUp className="w-3.5 h-3.5 shrink-0" />
-              ) : activeSignalHud.direction === 'DOWN' ? (
-                <ArrowDown className="w-3.5 h-3.5 shrink-0" />
-              ) : activeSignalHud.direction === 'CONSOLIDATE' ? (
-                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Pause className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{activeSignalHud.label}</span>
+            <span className="inline-flex items-center gap-2 font-display font-bold tracking-tight text-[#F0B90B]">
+              <span className="w-2 h-2 rounded-full bg-[#F0B90B] animate-pulse shrink-0" />
+              <span>Analyzing {symbol} · {timeframe.toUpperCase()}</span>
+            </span>
+            <span className="font-mono tabular-nums text-[#B7BDC6]">
+              {playbackStepMeta.step} · {playbackStepMeta.label}
             </span>
           </div>
-
-          {(activeSignalHud.entry !== null ||
-            activeSignalHud.target !== null ||
-            activeSignalHud.stop !== null) && (
-            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 font-mono tabular-nums text-[#848E9C]">
-              {activeSignalHud.entry !== null && (
-                <span className="whitespace-nowrap">
-                  {activeSignalHud.entryLabel}{' '}
-                  <strong
-                    className={
-                      activeSignalHud.direction === 'DOWN'
-                        ? 'text-[#F6465D]'
-                        : activeSignalHud.direction === 'UP'
-                        ? 'text-[#0ECB81]'
-                        : 'text-[#F0B90B]'
-                    }
-                  >
-                    ${formatPrice(activeSignalHud.entry)}
-                  </strong>
-                </span>
-              )}
-              {activeSignalHud.target !== null && (
-                <span className="whitespace-nowrap">
-                  {activeSignalHud.targetLabel}{' '}
-                  <strong className="text-[#0ECB81]">${formatPrice(activeSignalHud.target)}</strong>
-                </span>
-              )}
-              {activeSignalHud.stop !== null && (
-                <span className="whitespace-nowrap">
-                  Stop <strong className="text-[#F6465D]">${formatPrice(activeSignalHud.stop)}</strong>
-                </span>
-              )}
-            </div>
-          )}
+          <div className="relative h-1 w-full rounded-full bg-[#1E2329] overflow-hidden">
+            <div
+              className={`h-full bg-[#F0B90B] transition-all duration-400 ease-out ${playbackStepMeta.pctClass}`}
+            />
+          </div>
         </div>
+      ) : (
+        activeSignalHud && (
+          <div
+            className={`px-3 py-2 bg-[#10141B] border-b border-[#2B3139] flex flex-col gap-1 text-[11px] shrink-0 ${
+              playbackActive ? 'bm-reveal-row bm-d-0' : ''
+            }`}
+            aria-label="Chart Decision Signal"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 font-display font-bold tracking-tight ${
+                  activeSignalHud.direction === 'UP'
+                    ? 'text-[#0ECB81]'
+                    : activeSignalHud.direction === 'DOWN'
+                    ? 'text-[#F6465D]'
+                    : activeSignalHud.direction === 'CONSOLIDATE'
+                    ? 'text-[#F0B90B]'
+                    : 'text-[#EAECEF]'
+                }`}
+              >
+                {activeSignalHud.direction === 'UP' ? (
+                  <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                ) : activeSignalHud.direction === 'DOWN' ? (
+                  <ArrowDown className="w-3.5 h-3.5 shrink-0" />
+                ) : activeSignalHud.direction === 'CONSOLIDATE' ? (
+                  <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Pause className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{activeSignalHud.label}</span>
+              </span>
+            </div>
+
+            {(activeSignalHud.entry !== null ||
+              activeSignalHud.target !== null ||
+              activeSignalHud.stop !== null) && (
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 font-mono tabular-nums text-[#848E9C]">
+                {activeSignalHud.entry !== null && (
+                  <span className="whitespace-nowrap">
+                    {activeSignalHud.entryLabel}{' '}
+                    <strong
+                      className={
+                        activeSignalHud.direction === 'DOWN'
+                          ? 'text-[#F6465D]'
+                          : activeSignalHud.direction === 'UP'
+                          ? 'text-[#0ECB81]'
+                          : 'text-[#F0B90B]'
+                      }
+                    >
+                      ${formatPrice(activeSignalHud.entry)}
+                    </strong>
+                  </span>
+                )}
+                {activeSignalHud.target !== null && (
+                  <span className="whitespace-nowrap">
+                    {activeSignalHud.targetLabel}{' '}
+                    <strong className="text-[#0ECB81]">${formatPrice(activeSignalHud.target)}</strong>
+                  </span>
+                )}
+                {activeSignalHud.stop !== null && (
+                  <span className="whitespace-nowrap">
+                    Stop <strong className="text-[#F6465D]">${formatPrice(activeSignalHud.stop)}</strong>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )
       )}
 
       <div
@@ -1404,7 +1447,21 @@ export function ChartEngine({
       >
         <div ref={containerRef} className="absolute inset-0" />
 
-        {hasFramingChannel && (
+        {playbackActive && playbackStage < 6 && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-44 z-10 bg-gradient-to-r from-transparent via-amber-400/15 to-transparent border-r border-amber-500/35 bm-chart-sweep"
+            />
+            <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-900/90 text-white text-[10px] font-mono shadow-sm">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F0B90B] animate-pulse" />
+              <span>{playbackStepMeta.step}</span>
+              <span className="text-slate-300">{playbackStepMeta.label}</span>
+            </div>
+          </>
+        )}
+
+        {!cleanMode && hasFramingChannel && (
           <button
             type="button"
             onClick={handleFitFullChannel}

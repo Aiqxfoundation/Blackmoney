@@ -11,12 +11,56 @@ const VERIFICATION_ADMIN_WHATSAPP_NUMBER = '+923166698983';
 const VERIFICATION_REQUEST_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 export type VerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
+export type RewardAsset = 'GEM' | 'DIAMOND';
+export type RewardRedemptionKind =
+  | 'INSTANT_CREDITS'
+  | 'ADVANCE_UNLOCK'
+  | 'AIRDROP_CLAIM'
+  | 'REWARD_VOUCHER';
+export type RewardRedemptionStatus = 'COMPLETED' | 'PENDING' | 'FULFILLED' | 'REFUNDED';
 
 export interface UserCreditLedgerItem {
   id: string;
   delta: number;
   reason: string;
   createdAt: number;
+}
+
+export interface UserRewardLedgerItem {
+  id: string;
+  asset: RewardAsset;
+  delta: number;
+  reason: string;
+  createdAt: number;
+}
+
+export interface RewardCatalogItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  asset: RewardAsset;
+  cost: number;
+  kind: RewardRedemptionKind;
+  requiresAirdropOpen: boolean;
+  creditsGranted?: number;
+}
+
+export interface StoredRewardRedemption {
+  id: string;
+  userId: string;
+  username: string;
+  phone: string;
+  rewardId: string;
+  rewardTitle: string;
+  asset: RewardAsset;
+  cost: number;
+  kind: RewardRedemptionKind;
+  status: RewardRedemptionStatus;
+  ticketCode: string;
+  payoutNote: string | null;
+  adminNote: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
 }
 
 export interface UserTaskState {
@@ -38,6 +82,8 @@ export interface PublicAuthUser {
   isAdmin: boolean;
   twoFactorEnabled?: boolean;
   credits: number;
+  gems: number;
+  diamonds: number;
   unlimitedAccess: boolean;
   referralCode: string;
   verificationStatus: VerificationStatus;
@@ -62,6 +108,12 @@ interface StoredUser {
   referredByUserId?: string | null;
   referredByUsername?: string | null;
   credits?: number;
+  gems?: number;
+  diamonds?: number;
+  verifiedGemAwarded?: boolean;
+  verifiedReferralCreditAwarded?: boolean;
+  verifiedReferralGemAwarded?: boolean;
+  advanceReferralDiamondAwarded?: boolean;
   lastCheckinDay?: string | null;
   lastCheckinAt?: number | null;
   checkinStreak?: number;
@@ -73,6 +125,7 @@ interface StoredUser {
   verificationNote?: string | null;
   tasks?: Partial<UserTasksMap>;
   creditLedger?: UserCreditLedgerItem[];
+  rewardLedger?: UserRewardLedgerItem[];
   dailyLockDay?: string;
   dailyLockedPairs?: string[];
 }
@@ -106,6 +159,8 @@ interface AuthStoreData {
   accessCodeHash: string | null;
   accessCodes: StoredAccessCode[];
   adminTwoFactor: AdminTwoFactorState;
+  rewardRedemptions?: StoredRewardRedemption[];
+  airdropRedemptionOpen?: boolean;
   sessionSecret?: string | null;
 }
 
@@ -469,8 +524,10 @@ function generateRecoveryCodes(count = 6): { plaintext: string[]; hashes: string
 const WELCOME_CREDITS = 3;
 const DAILY_CHECKIN_REWARD = 3;
 const WHATSAPP_TASK_REWARD = 3;
-const REFERRAL_SIGNUP_REWARD = 2;
+const REFERRAL_VERIFIED_CREDIT_REWARD = 2;
 const INVITE_THREE_BONUS = 10;
+const REFERRAL_VERIFIED_GEM_REWARD = 1;
+const REFERRAL_ADVANCE_DIAMOND_REWARD = 5;
 const REFERRAL_CODE_REGEX = /^[A-Z0-9]{4,16}$/;
 const VALID_VERIFICATION_STATUSES = new Set<VerificationStatus>([
   'UNVERIFIED',
@@ -478,6 +535,19 @@ const VALID_VERIFICATION_STATUSES = new Set<VerificationStatus>([
   'VERIFIED',
   'REJECTED',
 ]);
+
+const REWARD_CATALOG: RewardCatalogItem[] = [];
+
+function generateRewardTicketCode(kind: RewardRedemptionKind): string {
+  const prefix =
+    kind === 'AIRDROP_CLAIM' ? 'BM-AIR' : kind === 'REWARD_VOUCHER' ? 'BM-VCH' : 'BM-RWD';
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (const b of bytes) {
+    suffix += CODE_ALPHABET[b % CODE_ALPHABET.length];
+  }
+  return `${prefix}-${suffix}`;
+}
 
 function resolveVerificationStatus(u: StoredUser): VerificationStatus {
   if (isHardcodedAdminIdentity(u.username, u.phoneNormalized) || u.premiumActive) {
@@ -554,6 +624,144 @@ function appendUserLedger(
   return [next, ...list].slice(0, 40);
 }
 
+function appendRewardLedger(
+  existing: UserRewardLedgerItem[] | undefined,
+  asset: RewardAsset,
+  delta: number,
+  reason: string,
+  createdAt = Date.now()
+): UserRewardLedgerItem[] {
+  const list = Array.isArray(existing) ? existing : [];
+  const next: UserRewardLedgerItem = {
+    id: crypto.randomUUID(),
+    asset,
+    delta,
+    reason: reason.slice(0, 96),
+    createdAt,
+  };
+  return [next, ...list].slice(0, 60);
+}
+
+function nonNegInt(val: unknown, fallback = 0): number {
+  return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : fallback;
+}
+
+function awardReferrerVerifiedCredit(
+  store: AuthStoreData,
+  memberIdx: number,
+  now = Date.now()
+): boolean {
+  if (memberIdx < 0 || memberIdx >= store.users.length) return false;
+  const member = store.users[memberIdx];
+  if (!isUserVerified(member) || member.verifiedReferralCreditAwarded || !member.referredByUserId) {
+    return false;
+  }
+
+  const referrerIdx = store.users.findIndex((u) => u.id === member.referredByUserId);
+  store.users[memberIdx] = {
+    ...member,
+    verifiedReferralCreditAwarded: true,
+  };
+  if (referrerIdx >= 0) {
+    const referrer = store.users[referrerIdx];
+    const currentCredits =
+      typeof referrer.credits === 'number' && Number.isFinite(referrer.credits)
+        ? Math.max(0, Math.floor(referrer.credits))
+        : WELCOME_CREDITS;
+    store.users[referrerIdx] = {
+      ...referrer,
+      credits: currentCredits + REFERRAL_VERIFIED_CREDIT_REWARD,
+      creditLedger: appendUserLedger(
+        referrer.creditLedger,
+        REFERRAL_VERIFIED_CREDIT_REWARD,
+        `Verified Referral · ${member.username}`,
+        now
+      ),
+    };
+  }
+  return true;
+}
+
+function awardReferrerVerifiedGem(
+  store: AuthStoreData,
+  memberIdx: number,
+  now = Date.now()
+): boolean {
+  if (memberIdx < 0 || memberIdx >= store.users.length) return false;
+  const member = store.users[memberIdx];
+  if (!isUserVerified(member) || member.verifiedReferralGemAwarded || !member.referredByUserId) {
+    return false;
+  }
+
+  const referrerIdx = store.users.findIndex((u) => u.id === member.referredByUserId);
+  store.users[memberIdx] = {
+    ...member,
+    verifiedReferralGemAwarded: true,
+  };
+  if (referrerIdx >= 0) {
+    const referrer = store.users[referrerIdx];
+    store.users[referrerIdx] = {
+      ...referrer,
+      gems: nonNegInt(referrer.gems, 0) + REFERRAL_VERIFIED_GEM_REWARD,
+      rewardLedger: appendRewardLedger(
+        referrer.rewardLedger,
+        'GEM',
+        REFERRAL_VERIFIED_GEM_REWARD,
+        `Verified Referral · ${member.username}`,
+        now
+      ),
+    };
+  }
+  return true;
+}
+
+function awardReferrerAdvanceDiamond(
+  store: AuthStoreData,
+  memberIdx: number,
+  now = Date.now()
+): boolean {
+  if (memberIdx < 0 || memberIdx >= store.users.length) return false;
+  const member = store.users[memberIdx];
+  const memberIsAdvance =
+    Boolean(member.premiumActive) ||
+    isHardcodedAdminIdentity(member.username, member.phoneNormalized);
+  if (!memberIsAdvance || member.advanceReferralDiamondAwarded || !member.referredByUserId) {
+    return false;
+  }
+
+  const referrerIdx = store.users.findIndex((u) => u.id === member.referredByUserId);
+  store.users[memberIdx] = {
+    ...member,
+    advanceReferralDiamondAwarded: true,
+  };
+  if (referrerIdx >= 0) {
+    const referrer = store.users[referrerIdx];
+    store.users[referrerIdx] = {
+      ...referrer,
+      diamonds: nonNegInt(referrer.diamonds, 0) + REFERRAL_ADVANCE_DIAMOND_REWARD,
+      rewardLedger: appendRewardLedger(
+        referrer.rewardLedger,
+        'DIAMOND',
+        REFERRAL_ADVANCE_DIAMOND_REWARD,
+        `Advance Referral · ${member.username}`,
+        now
+      ),
+    };
+  }
+  return true;
+}
+
+function awardReferralVaultRewards(
+  store: AuthStoreData,
+  memberIdx: number,
+  now = Date.now()
+): boolean {
+  const creditAwarded = awardReferrerVerifiedCredit(store, memberIdx, now);
+  const gemAwarded = awardReferrerVerifiedGem(store, memberIdx, now);
+  const diamondAwarded = awardReferrerAdvanceDiamond(store, memberIdx, now);
+  return creditAwarded || gemAwarded || diamondAwarded;
+}
+
 function getUserDailyLockedPairs(u: StoredUser, todayUtc = getUtcDayKey()): string[] {
   if (u.dailyLockDay !== todayUtc || !Array.isArray(u.dailyLockedPairs)) {
     return [];
@@ -575,6 +783,8 @@ function toPublicUser(u: StoredUser, twoFactorEnabled = false): PublicAuthUser {
     isAdmin: admin,
     ...(admin ? { twoFactorEnabled } : {}),
     credits: typeof u.credits === 'number' && Number.isFinite(u.credits) ? Math.max(0, Math.floor(u.credits)) : WELCOME_CREDITS,
+    gems: nonNegInt(u.gems, 0),
+    diamonds: nonNegInt(u.diamonds, 0),
     unlimitedAccess: premium,
     referralCode: typeof u.referralCode === 'string' && u.referralCode ? u.referralCode : '',
     verificationStatus,
@@ -733,12 +943,19 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
           accessCodeHash: null,
           accessCodes: [],
           adminTwoFactor: defaultTwoFactor(),
+          rewardRedemptions: [],
+          airdropRedemptionOpen: true,
         };
       }
       const raw = fs.readFileSync(storePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<AuthStoreData>;
       const users = Array.isArray(parsed.users) ? parsed.users : [];
       const accessCodes = Array.isArray(parsed.accessCodes) ? parsed.accessCodes : [];
+      const rewardRedemptions = Array.isArray(parsed.rewardRedemptions)
+        ? parsed.rewardRedemptions
+        : [];
+      const airdropRedemptionOpen =
+        typeof parsed.airdropRedemptionOpen === 'boolean' ? parsed.airdropRedemptionOpen : true;
       const tf = parsed.adminTwoFactor;
       const adminTwoFactor: AdminTwoFactorState = {
         enabled: Boolean(tf?.enabled && typeof tf?.secretBase32 === 'string' && tf.secretBase32),
@@ -772,6 +989,32 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
           typeof u.credits === 'number' && Number.isFinite(u.credits)
             ? Math.max(0, Math.floor(u.credits))
             : WELCOME_CREDITS;
+        const rawRewardLedger = Array.isArray(u.rewardLedger) ? u.rewardLedger : [];
+        const hasLegacySelfGemEntry = rawRewardLedger.some(
+          (entry) =>
+            entry.asset === 'GEM' && entry.reason === 'Verified Account Bonus (+1 Gem)'
+        );
+        const hasLegacyVerifiedGemFlag = Object.prototype.hasOwnProperty.call(
+          u,
+          'verifiedGemAwarded'
+        );
+        const nextRewardLedger = hasLegacySelfGemEntry
+          ? rawRewardLedger.filter(
+              (entry) =>
+                !(
+                  entry.asset === 'GEM' &&
+                  entry.reason === 'Verified Account Bonus (+1 Gem)'
+                )
+            )
+          : rawRewardLedger;
+        const baseGems = nonNegInt(u.gems, 0);
+        const nextGems = hasLegacySelfGemEntry
+          ? Math.max(0, baseGems - REFERRAL_VERIFIED_GEM_REWARD)
+          : baseGems;
+        const nextDiamonds = nonNegInt(u.diamonds, 0);
+        const nextVerifiedRefCreditAwarded = Boolean(u.verifiedReferralCreditAwarded);
+        const nextVerifiedRefGemAwarded = Boolean(u.verifiedReferralGemAwarded);
+        const nextAdvanceRefDiamondAwarded = Boolean(u.advanceReferralDiamondAwarded);
         const nextTasks = normalizeUserTasks(u.tasks);
         const nextLedger = Array.isArray(u.creditLedger) ? u.creditLedger : [];
         const nextStreak =
@@ -807,14 +1050,23 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
           u.activatedAt !== nextActivatedAt ||
           u.referralCode !== nextReferralCode ||
           u.credits !== nextCredits ||
+          u.gems !== nextGems ||
+          u.diamonds !== nextDiamonds ||
+          u.verifiedReferralCreditAwarded !== nextVerifiedRefCreditAwarded ||
+          u.verifiedReferralGemAwarded !== nextVerifiedRefGemAwarded ||
+          u.advanceReferralDiamondAwarded !== nextAdvanceRefDiamondAwarded ||
+          hasLegacyVerifiedGemFlag ||
+          hasLegacySelfGemEntry ||
           u.verificationStatus !== nextVerificationStatus ||
           hasLegacyBinanceUid ||
           !u.tasks ||
-          !Array.isArray(u.creditLedger)
+          !Array.isArray(u.creditLedger) ||
+          !Array.isArray(u.rewardLedger)
         ) {
           mutated = true;
           const rest = { ...u } as Record<string, unknown>;
           delete rest.binanceUid;
+          delete rest.verifiedGemAwarded;
           return {
             ...(rest as unknown as StoredUser),
             isAdmin: nextIsAdmin,
@@ -824,6 +1076,11 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
             referredByUserId: u.referredByUserId ?? null,
             referredByUsername: u.referredByUsername ?? null,
             credits: nextCredits,
+            gems: nextGems,
+            diamonds: nextDiamonds,
+            verifiedReferralCreditAwarded: nextVerifiedRefCreditAwarded,
+            verifiedReferralGemAwarded: nextVerifiedRefGemAwarded,
+            advanceReferralDiamondAwarded: nextAdvanceRefDiamondAwarded,
             lastCheckinDay: nextLastCheckinDay,
             lastCheckinAt: nextLastCheckinAt,
             checkinStreak: nextStreak,
@@ -835,6 +1092,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
             verificationNote: nextVerificationNote,
             tasks: nextTasks,
             creditLedger: nextLedger,
+            rewardLedger: nextRewardLedger,
           };
         }
         return u;
@@ -845,8 +1103,44 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         accessCodeHash: typeof parsed.accessCodeHash === 'string' ? parsed.accessCodeHash : null,
         accessCodes,
         adminTwoFactor,
+        rewardRedemptions,
+        airdropRedemptionOpen,
         sessionSecret: typeof parsed.sessionSecret === 'string' ? parsed.sessionSecret : null,
       };
+
+      const backfillNow = Date.now();
+      for (let i = 0; i < store.users.length; i++) {
+        const member = store.users[i];
+        if (member.referredByUserId && !member.verifiedReferralCreditAwarded) {
+          const refIdx = store.users.findIndex((u) => u.id === member.referredByUserId);
+          if (refIdx >= 0) {
+            const legacyReason = `Referral signup · ${member.username}`;
+            const refLedger = store.users[refIdx].creditLedger ?? [];
+            const hadLegacySignupCredit = refLedger.some((entry) => entry.reason === legacyReason);
+            if (hadLegacySignupCredit) {
+              if (isUserVerified(member)) {
+                store.users[i] = { ...member, verifiedReferralCreditAwarded: true };
+                mutated = true;
+              } else {
+                const cleanedLedger = refLedger.filter((entry) => entry.reason !== legacyReason);
+                store.users[refIdx] = {
+                  ...store.users[refIdx],
+                  credits: Math.max(
+                    0,
+                    nonNegInt(store.users[refIdx].credits, WELCOME_CREDITS) -
+                      REFERRAL_VERIFIED_CREDIT_REWARD
+                  ),
+                  creditLedger: cleanedLedger,
+                };
+                mutated = true;
+              }
+            }
+          }
+        }
+        if (awardReferralVaultRewards(store, i, backfillNow)) {
+          mutated = true;
+        }
+      }
 
       if (mutated) {
         writeStore(store);
@@ -859,6 +1153,8 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         accessCodeHash: null,
         accessCodes: [],
         adminTwoFactor: defaultTwoFactor(),
+        rewardRedemptions: [],
+        airdropRedemptionOpen: true,
         sessionSecret: null,
       };
     }
@@ -1226,6 +1522,11 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       referredByUserId: referrer ? referrer.id : null,
       referredByUsername: referrer ? referrer.username : null,
       credits: WELCOME_CREDITS,
+      gems: 0,
+      diamonds: 0,
+      verifiedReferralCreditAwarded: false,
+      verifiedReferralGemAwarded: false,
+      advanceReferralDiamondAwarded: false,
       lastCheckinDay: null,
       lastCheckinAt: null,
       checkinStreak: 0,
@@ -1237,34 +1538,23 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       verificationNote: null,
       tasks: normalizeUserTasks(),
       creditLedger: startingLedger,
+      rewardLedger: [],
     };
-
-    if (referrerIdx >= 0 && referrer) {
-      const currentReferrerCredits =
-        typeof referrer.credits === 'number' && Number.isFinite(referrer.credits)
-          ? referrer.credits
-          : WELCOME_CREDITS;
-      store.users[referrerIdx] = {
-        ...referrer,
-        credits: currentReferrerCredits + REFERRAL_SIGNUP_REWARD,
-        creditLedger: appendUserLedger(
-          referrer.creditLedger,
-          REFERRAL_SIGNUP_REWARD,
-          `Referral signup · ${username}`,
-          now
-        ),
-      };
-    }
 
     const secret = getSessionSecret(store);
     store.users.push(newUser);
+    const createdUserIdx = store.users.length - 1;
+    if (isAdmin) {
+      awardReferralVaultRewards(store, createdUserIdx, now);
+    }
+    const createdUser = store.users[createdUserIdx];
     writeStore(store);
 
-    const token = signToken(newUser.id, SESSION_TTL_MS, 'USER', secret);
+    const token = signToken(createdUser.id, SESSION_TTL_MS, 'USER', secret);
     writeAuthCookie(req, res, USER_SESSION_COOKIE, token, SESSION_TTL_MS / 1000);
     res.status(201).json({
       token,
-      user: toPublicUser(newUser, store.adminTwoFactor.enabled),
+      user: toPublicUser(createdUser, store.adminTwoFactor.enabled),
       ...getAccessCodeStatus(store),
     });
   });
@@ -1375,6 +1665,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         verifiedAt: targetUser.verifiedAt ?? now,
         verificationNote: null,
       };
+      awardReferralVaultRewards(store, userIndex, now);
       const secret = getSessionSecret(store);
       writeStore(store);
 
@@ -1415,6 +1706,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         verifiedAt: store.users[userIndex].verifiedAt ?? now,
         verificationNote: null,
       };
+      awardReferralVaultRewards(store, userIndex, now);
       const secret = getSessionSecret(store);
       writeStore(store);
 
@@ -1582,7 +1874,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     res.json({ locked: true });
   });
 
-  function toAdminManagedUser(u: StoredUser) {
+  function toAdminManagedUser(u: StoredUser, referralCount = 0) {
     const isAdmin = isHardcodedAdminIdentity(u.username, u.phoneNormalized);
     const verificationStatus = resolveVerificationStatus(u);
     return {
@@ -1594,6 +1886,9 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       isAdmin,
       createdAt: u.createdAt,
       activatedAt: u.activatedAt,
+      gems: nonNegInt(u.gems, 0),
+      diamonds: nonNegInt(u.diamonds, 0),
+      referralCount,
       verificationStatus,
       isVerified: verificationStatus === 'VERIFIED',
       verificationRequestedAt:
@@ -1612,9 +1907,19 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
 
   app.get('/api/admin/overview', requireAdminAuth, requireAdmin2FA, (_req, res) => {
     const store = readStore();
+    const referralCounts = new Map<string, number>();
+    for (const member of store.users) {
+      if (member.referredByUserId) {
+        referralCounts.set(
+          member.referredByUserId,
+          (referralCounts.get(member.referredByUserId) ?? 0) + 1
+        );
+      }
+    }
+
     const users = [...store.users]
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((u) => toAdminManagedUser(u));
+      .map((u) => toAdminManagedUser(u, referralCounts.get(u.id) ?? 0));
 
     const accessCodes = [...store.accessCodes]
       .sort((a, b) => b.createdAt - a.createdAt)
@@ -1630,6 +1935,14 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         revokedAt: c.revokedAt,
       }));
 
+    const redemptions = [...(store.rewardRedemptions ?? [])].sort(
+      (a, b) => b.createdAt - a.createdAt
+    );
+
+    const totalGems = store.users.reduce((acc, u) => acc + nonNegInt(u.gems, 0), 0);
+    const totalDiamonds = store.users.reduce((acc, u) => acc + nonNegInt(u.diamonds, 0), 0);
+    const pendingRedemptions = redemptions.filter((r) => r.status === 'PENDING').length;
+
     res.json({
       stats: {
         totalUsers: users.length,
@@ -1640,6 +1953,11 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         unusedCodes: accessCodes.filter((c) => c.status === 'UNUSED').length,
         redeemedCodes: accessCodes.filter((c) => c.status === 'REDEEMED').length,
         revokedCodes: accessCodes.filter((c) => c.status === 'REVOKED').length,
+        totalGems,
+        totalDiamonds,
+        pendingRedemptions,
+        totalRedemptions: redemptions.length,
+        airdropRedemptionOpen: store.airdropRedemptionOpen !== false,
         adminUsername: 'Bilawal',
         adminPhone: HARDCODED_ADMIN_PHONE,
         adminVerificationWhatsapp: VERIFICATION_ADMIN_WHATSAPP_NUMBER,
@@ -1650,6 +1968,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       },
       users,
       accessCodes,
+      redemptions,
     });
   });
 
@@ -1782,6 +2101,9 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
           }
         : {}),
     };
+    if (nextPremium) {
+      awardReferralVaultRewards(store, idx, now);
+    }
     writeStore(store);
 
     res.json({
@@ -1821,6 +2143,8 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         verifiedAt: now,
         verificationNote: null,
       };
+      awardReferrerVerifiedCredit(store, idx, now);
+      awardReferrerVerifiedGem(store, idx, now);
     } else {
       const reasonRaw = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 140) : '';
       store.users[idx] = {
@@ -1838,6 +2162,104 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       user: toAdminManagedUser(store.users[idx]),
     });
   });
+
+  app.post('/api/admin/rewards/airdrop-toggle', requireAdminAuth, requireAdmin2FA, (req, res) => {
+    const body = req.body as { open?: unknown };
+    if (typeof body?.open !== 'boolean') {
+      res.status(400).json({ error: 'Specify boolean open value.' });
+      return;
+    }
+    const store = readStore();
+    store.airdropRedemptionOpen = body.open;
+    writeStore(store);
+    res.json({ airdropRedemptionOpen: store.airdropRedemptionOpen });
+  });
+
+  app.post(
+    '/api/admin/rewards/redemptions/:redemptionId',
+    requireAdminAuth,
+    requireAdmin2FA,
+    (req, res) => {
+      const { redemptionId } = req.params;
+      if (!SAFE_USER_ID_REGEX.test(redemptionId)) {
+        res.status(400).json({ error: 'Invalid redemption identifier.' });
+        return;
+      }
+      const body = req.body as { action?: unknown; adminNote?: unknown };
+      const action = typeof body?.action === 'string' ? body.action.trim().toUpperCase() : '';
+      if (action !== 'FULFILL' && action !== 'REFUND') {
+        res.status(400).json({ error: 'Action must be FULFILL or REFUND.' });
+        return;
+      }
+      const adminNote =
+        typeof body?.adminNote === 'string' && body.adminNote.trim()
+          ? body.adminNote.trim().slice(0, 140)
+          : null;
+
+      const store = readStore();
+      const list = Array.isArray(store.rewardRedemptions) ? store.rewardRedemptions : [];
+      const rIdx = list.findIndex((r) => r.id === redemptionId);
+      if (rIdx === -1) {
+        res.status(404).json({ error: 'Reward redemption claim not found.' });
+        return;
+      }
+      const current = list[rIdx];
+      if (current.status !== 'PENDING') {
+        res.status(409).json({ error: `This claim has already been marked ${current.status}.` });
+        return;
+      }
+
+      const now = Date.now();
+      if (action === 'FULFILL') {
+        list[rIdx] = {
+          ...current,
+          status: 'FULFILLED',
+          adminNote: adminNote ?? current.adminNote ?? 'Reward / Airdrop allocation fulfilled.',
+          resolvedAt: now,
+        };
+      } else {
+        list[rIdx] = {
+          ...current,
+          status: 'REFUNDED',
+          adminNote: adminNote ?? current.adminNote ?? 'Claim refunded back to user vault.',
+          resolvedAt: now,
+        };
+        const uIdx = store.users.findIndex((u) => u.id === current.userId);
+        if (uIdx >= 0) {
+          const targetUser = store.users[uIdx];
+          if (current.asset === 'GEM') {
+            store.users[uIdx] = {
+              ...targetUser,
+              gems: nonNegInt(targetUser.gems, 0) + current.cost,
+              rewardLedger: appendRewardLedger(
+                targetUser.rewardLedger,
+                'GEM',
+                current.cost,
+                `Refunded · ${current.rewardTitle}`,
+                now
+              ),
+            };
+          } else {
+            store.users[uIdx] = {
+              ...targetUser,
+              diamonds: nonNegInt(targetUser.diamonds, 0) + current.cost,
+              rewardLedger: appendRewardLedger(
+                targetUser.rewardLedger,
+                'DIAMOND',
+                current.cost,
+                `Refunded · ${current.rewardTitle}`,
+                now
+              ),
+            };
+          }
+        }
+      }
+
+      store.rewardRedemptions = list;
+      writeStore(store);
+      res.json({ redemption: list[rIdx] });
+    }
+  );
 
   app.delete('/api/admin/users/:userId', requireAdminAuth, requireAdmin2FA, (req, res) => {
     const { userId } = req.params;
@@ -2121,9 +2543,13 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         username: member.username,
         phoneMasked: maskPhone(member.phoneNormalized),
         joinedAt: member.createdAt,
+        isVerified: isUserVerified(member),
+        verifiedCreditAwarded: Boolean(member.verifiedReferralCreditAwarded),
+        verifiedGemAwarded: Boolean(member.verifiedReferralGemAwarded),
         premiumActive: Boolean(
           member.premiumActive || isHardcodedAdminIdentity(member.username, member.phoneNormalized)
         ),
+        advanceDiamondAwarded: Boolean(member.advanceReferralDiamondAwarded),
       }));
 
     const tasks = normalizeUserTasks(u.tasks);
@@ -2134,6 +2560,10 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         ? Math.max(0, Math.floor(u.checkinStreak ?? 0))
         : 0;
     const verificationStatus = resolveVerificationStatus(u);
+    const userRedemptions = (store.rewardRedemptions ?? [])
+      .filter((r) => r.userId === u.id)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 30);
 
     return {
       user: toPublicUser(u, store.adminTwoFactor.enabled),
@@ -2142,6 +2572,10 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
           typeof u.credits === 'number' && Number.isFinite(u.credits)
             ? Math.max(0, Math.floor(u.credits))
             : WELCOME_CREDITS,
+        gems: nonNegInt(u.gems, 0),
+        diamonds: nonNegInt(u.diamonds, 0),
+        airdropRedemptionOpen: store.airdropRedemptionOpen !== false,
+        rewardCatalog: REWARD_CATALOG,
         unlimitedAccess: Boolean(
           u.premiumActive || isHardcodedAdminIdentity(u.username, u.phoneNormalized)
         ),
@@ -2192,7 +2626,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
           },
           inviteThree: {
             ...tasks.inviteThree,
-            progress: invitedTeam.length,
+            progress: invitedTeam.filter((member) => member.isVerified).length,
             target: 3,
             reward: INVITE_THREE_BONUS,
           },
@@ -2200,6 +2634,8 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       },
       invitedTeam,
       ledger: Array.isArray(u.creditLedger) ? u.creditLedger.slice(0, 30) : [],
+      rewardLedger: Array.isArray(u.rewardLedger) ? u.rewardLedger.slice(0, 30) : [],
+      redemptions: userRedemptions,
     };
   }
 
@@ -2296,14 +2732,6 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     const user = store.users[idx];
-    if (!isUserVerified(user)) {
-      res.status(403).json({
-        error:
-          'Account verification is required before claiming Daily Check-In. Complete ownership verification in your Profile.',
-        code: 'VERIFICATION_REQUIRED',
-      });
-      return;
-    }
 
     const now = Date.now();
     const todayUtc = getUtcDayKey(now);
@@ -2371,14 +2799,6 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     const user = store.users[idx];
-    if (!isUserVerified(user)) {
-      res.status(403).json({
-        error:
-          'Account verification is required before claiming rewards. Complete ownership verification in your Profile.',
-        code: 'VERIFICATION_REQUIRED',
-      });
-      return;
-    }
 
     const tasks = normalizeUserTasks(user.tasks);
     const now = Date.now();
@@ -2419,10 +2839,12 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       res.status(409).json({ error: 'Invite 3 Users milestone reward has already been claimed.' });
       return;
     }
-    const invitedCount = store.users.filter((member) => member.referredByUserId === user.id).length;
-    if (invitedCount < 3) {
+    const verifiedInvitedCount = store.users.filter(
+      (member) => member.referredByUserId === user.id && isUserVerified(member)
+    ).length;
+    if (verifiedInvitedCount < 3) {
       res.status(400).json({
-        error: `Invite ${3 - invitedCount} more user${3 - invitedCount === 1 ? '' : 's'} to unlock this +${INVITE_THREE_BONUS} credits reward.`,
+        error: `Verify ${3 - verifiedInvitedCount} more invited user${3 - verifiedInvitedCount === 1 ? '' : 's'} to unlock this +${INVITE_THREE_BONUS} credits reward.`,
       });
       return;
     }
@@ -2473,14 +2895,6 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     const user = store.users[idx];
-    if (!isUserVerified(user)) {
-      res.status(403).json({
-        error:
-          'Account verification is required before running analysis. Complete ownership verification in your Profile using your registered mobile number.',
-        code: 'VERIFICATION_REQUIRED',
-      });
-      return;
-    }
 
     const now = Date.now();
     const todayUtc = getUtcDayKey(now);
@@ -2526,7 +2940,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     if (currentCredits < 1) {
       res.status(402).json({
         error:
-          'Not enough credits (0 remaining). Claim +3 free daily credits in Profile → Balance or get Premium for unlimited analyses.',
+          'Not enough credits (0 remaining). Claim +3 free daily credits in Profile → Balance or activate Advance Mode for unlimited analyses.',
       });
       return;
     }
@@ -2546,6 +2960,144 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       unlimited: false,
       deducted: 1,
       user: toPublicUser(store.users[idx], store.adminTwoFactor.enabled),
+    });
+  });
+
+  app.post('/api/user/rewards/redeem', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 30)) return;
+    const body = (req.body ?? {}) as { rewardId?: unknown; payoutNote?: unknown };
+    const rewardId = typeof body.rewardId === 'string' ? body.rewardId.trim() : '';
+    const payoutNoteRaw = typeof body.payoutNote === 'string' ? body.payoutNote.trim().slice(0, 140) : '';
+
+    const catalogItem = REWARD_CATALOG.find((item) => item.id === rewardId);
+    if (!catalogItem) {
+      res.status(400).json({ error: 'Selected reward or Airdrop item was not found.' });
+      return;
+    }
+
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === req.authUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    const user = store.users[idx];
+    if (!isUserVerified(user)) {
+      res.status(403).json({
+        error:
+          'Account verification is required before redeeming Gems or Diamonds. Verify your account first to unlock your +1 Gem bonus.',
+        code: 'VERIFICATION_REQUIRED',
+      });
+      return;
+    }
+
+    if (catalogItem.requiresAirdropOpen && store.airdropRedemptionOpen === false) {
+      res.status(403).json({
+        error: 'Airdrop & reward voucher redemptions are currently paused until the next snapshot window opens.',
+      });
+      return;
+    }
+
+    const isAdmin = isHardcodedAdminIdentity(user.username, user.phoneNormalized);
+    if (catalogItem.kind === 'ADVANCE_UNLOCK' && (user.premiumActive || isAdmin)) {
+      res.status(409).json({
+        error: 'Your account already has Unlimited Advance Mode active.',
+      });
+      return;
+    }
+
+    const currentGems = nonNegInt(user.gems, 0);
+    const currentDiamonds = nonNegInt(user.diamonds, 0);
+    const available = catalogItem.asset === 'GEM' ? currentGems : currentDiamonds;
+
+    if (available < catalogItem.cost) {
+      const unitLabel = catalogItem.asset === 'GEM' ? 'Gem' : 'Diamond';
+      res.status(400).json({
+        error: `Insufficient ${unitLabel} balance (${available} available, ${catalogItem.cost} required).`,
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const ticketCode = generateRewardTicketCode(catalogItem.kind);
+    const nextGems = catalogItem.asset === 'GEM' ? currentGems - catalogItem.cost : currentGems;
+    const nextDiamonds =
+      catalogItem.asset === 'DIAMOND' ? currentDiamonds - catalogItem.cost : currentDiamonds;
+
+    let nextCredits = nonNegInt(user.credits, WELCOME_CREDITS);
+    let nextCreditLedger = user.creditLedger;
+    let nextPremiumActive = user.premiumActive;
+    let nextActivatedAt = user.activatedAt;
+
+    if (catalogItem.kind === 'INSTANT_CREDITS' && catalogItem.creditsGranted) {
+      nextCredits += catalogItem.creditsGranted;
+      nextCreditLedger = appendUserLedger(
+        nextCreditLedger,
+        catalogItem.creditsGranted,
+        `Redeemed ${catalogItem.cost} ${catalogItem.asset} · ${catalogItem.title}`,
+        now
+      );
+    } else if (catalogItem.kind === 'ADVANCE_UNLOCK') {
+      nextPremiumActive = true;
+      nextActivatedAt = user.activatedAt ?? now;
+    }
+
+    const nextRewardLedger = appendRewardLedger(
+      user.rewardLedger,
+      catalogItem.asset,
+      -catalogItem.cost,
+      `Redeemed · ${catalogItem.title}`,
+      now
+    );
+
+    store.users[idx] = {
+      ...user,
+      gems: nextGems,
+      diamonds: nextDiamonds,
+      credits: nextCredits,
+      creditLedger: nextCreditLedger,
+      rewardLedger: nextRewardLedger,
+      premiumActive: nextPremiumActive,
+      activatedAt: nextActivatedAt,
+      verificationStatus: nextPremiumActive ? 'VERIFIED' : user.verificationStatus,
+      verifiedAt: nextPremiumActive ? user.verifiedAt ?? now : user.verifiedAt,
+    };
+
+    if (catalogItem.kind === 'ADVANCE_UNLOCK') {
+      awardReferralVaultRewards(store, idx, now);
+    }
+
+    const isInstant =
+      catalogItem.kind === 'INSTANT_CREDITS' || catalogItem.kind === 'ADVANCE_UNLOCK';
+    const redemption: StoredRewardRedemption = {
+      id: crypto.randomUUID(),
+      userId: user.id,
+      username: user.username,
+      phone: user.phoneNormalized,
+      rewardId: catalogItem.id,
+      rewardTitle: catalogItem.title,
+      asset: catalogItem.asset,
+      cost: catalogItem.cost,
+      kind: catalogItem.kind,
+      status: isInstant ? 'COMPLETED' : 'PENDING',
+      ticketCode,
+      payoutNote: payoutNoteRaw || null,
+      adminNote: isInstant ? 'Credited instantaneously to account.' : null,
+      createdAt: now,
+      resolvedAt: isInstant ? now : null,
+    };
+
+    const existingRedemptions = Array.isArray(store.rewardRedemptions)
+      ? store.rewardRedemptions
+      : [];
+    store.rewardRedemptions = [redemption, ...existingRedemptions].slice(0, 500);
+    writeStore(store);
+
+    res.status(201).json({
+      ok: true,
+      redemption,
+      ...buildProfilePayload(store, store.users[idx]),
     });
   });
 

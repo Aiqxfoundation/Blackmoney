@@ -15,11 +15,13 @@ interface AnalysisPanelProps {
     takerBuyRatio: number;
     sampleTradeCount: number;
   } | null;
+  animateReveal?: boolean;
 }
 
 export function AnalysisPanel({
   analysis,
   mtf,
+  animateReveal = false,
 }: AnalysisPanelProps) {
   if (!analysis) {
     return (
@@ -52,7 +54,11 @@ export function AnalysisPanel({
       className="w-full border-t border-[#2B3139] bg-[#14181F] divide-y divide-[#2B3139]"
     >
       {/* Top Header Strip */}
-      <div className="px-4 py-2 bg-[#181D25] flex items-center justify-between gap-3">
+      <div
+        className={`px-4 py-2 bg-[#181D25] flex items-center justify-between gap-3 ${
+          animateReveal ? 'bm-reveal-row bm-d-0' : ''
+        }`}
+      >
         <span className="font-display text-xs font-semibold tracking-tight text-[#EAECEF]">
           Structure
         </span>
@@ -75,7 +81,11 @@ export function AnalysisPanel({
 
       {/* 2-Column Channel Flow & MTF Alignment */}
       <div className="grid grid-cols-2 divide-x divide-[#2B3139]">
-        <div className="px-4 py-2.5 space-y-1">
+        <div
+          className={`px-4 py-2.5 space-y-1 ${
+            animateReveal ? 'bm-reveal-line bm-d-2' : ''
+          }`}
+        >
           <div className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
             Channel Flow
           </div>
@@ -88,7 +98,11 @@ export function AnalysisPanel({
           </div>
         </div>
 
-        <div className="px-4 py-2.5 space-y-1">
+        <div
+          className={`px-4 py-2.5 space-y-1 ${
+            animateReveal ? 'bm-reveal-line bm-d-4' : ''
+          }`}
+        >
           <div className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
             Timeframe Alignment
           </div>
@@ -99,7 +113,11 @@ export function AnalysisPanel({
       </div>
 
       {/* Bottom Price Position Row */}
-      <div className="px-4 py-2 bg-[#10141B] flex items-center justify-between gap-3">
+      <div
+        className={`px-4 py-2 bg-[#10141B] flex items-center justify-between gap-3 ${
+          animateReveal ? 'bm-reveal-row bm-d-6' : ''
+        }`}
+      >
         <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C] shrink-0">
           Price Position
         </span>

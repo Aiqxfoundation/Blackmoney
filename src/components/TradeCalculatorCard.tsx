@@ -17,6 +17,7 @@ interface TradeCalculatorCardProps {
   analysis: SingleTimeframeAnalysis | null;
   volumePoolOverride?: VolumePoolComparison | null;
   activeRecord?: TrackedAnalysisRecord | null;
+  animateReveal?: boolean;
 }
 
 type CalcDirection = 'LONG' | 'SHORT';
@@ -59,6 +60,7 @@ export function TradeCalculatorCard({
   analysis,
   volumePoolOverride,
   activeRecord,
+  animateReveal = false,
 }: TradeCalculatorCardProps) {
   const baseAsset = symbol.replace(/(USDT|USD|BUSD|USDC)$/i, '') || symbol;
   const pool = volumePoolOverride ?? analysis?.volumePool ?? null;
@@ -290,11 +292,17 @@ export function TradeCalculatorCard({
   return (
     <section
       aria-label="Position and Leverage Calculator"
-      className="w-full min-w-0 slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139]"
+      className={`w-full min-w-0 slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139] ${
+        animateReveal ? 'bm-reveal-row bm-d-0' : ''
+      }`}
     >
       {/* Calculator Header (Fixed non-wrapping title + hardcoded fixed button bar) */}
       <div className="bg-[#181D25] divide-y divide-[#2B3139]">
-        <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+        <div
+          className={`px-4 py-2.5 flex items-center justify-between gap-2 ${
+            animateReveal ? 'bm-reveal-row bm-d-0' : ''
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <Calculator className="w-4 h-4 text-[#F0B90B] shrink-0" />
             <h2 className="text-sm font-display font-semibold text-[#EAECEF] whitespace-nowrap truncate">
@@ -307,7 +315,11 @@ export function TradeCalculatorCard({
         </div>
 
         {/* Hardcoded Button Toolbar — fixed positions, zero wrapping or shifting */}
-        <div className="px-4 py-2 bg-[#14181F] grid grid-cols-[152px_1fr_76px] items-center gap-2">
+        <div
+          className={`px-4 py-2 bg-[#14181F] grid grid-cols-[152px_1fr_76px] items-center gap-2 ${
+            animateReveal ? 'bm-reveal-row bm-d-1' : ''
+          }`}
+        >
           {/* Direction Toggle (Fixed Left) */}
           <div className="recessed-well p-1 rounded-lg grid grid-cols-2 gap-0.5 text-[11px] font-semibold">
             <button
@@ -389,7 +401,11 @@ export function TradeCalculatorCard({
       {/* Inputs Grid */}
       <div className="grid grid-cols-2 text-xs">
         {/* Capital Amount */}
-        <div className="px-4 py-4 space-y-2.5 border-b border-r border-[#2B3139]">
+        <div
+          className={`px-4 py-4 space-y-2.5 border-b border-r border-[#2B3139] ${
+            animateReveal ? 'bm-reveal-row bm-d-2' : ''
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="calc-amount" className="text-[11px] font-medium text-[#B7BDC6]">
               Margin Capital (USDT)
@@ -429,7 +445,11 @@ export function TradeCalculatorCard({
         </div>
 
         {/* Leverage Selector */}
-        <div className="px-4 py-4 space-y-2.5 border-b border-[#2B3139]">
+        <div
+          className={`px-4 py-4 space-y-2.5 border-b border-[#2B3139] ${
+            animateReveal ? 'bm-reveal-row bm-d-3' : ''
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="calc-leverage" className="text-[11px] font-medium text-[#B7BDC6]">
               Leverage Multiplier
@@ -481,7 +501,11 @@ export function TradeCalculatorCard({
         </div>
 
         {/* Rule-Based Price Levels */}
-        <div className="col-span-2 px-4 py-3.5 grid grid-cols-3 gap-3">
+        <div
+          className={`col-span-2 px-4 py-3.5 grid grid-cols-3 gap-3 ${
+            animateReveal ? 'bm-reveal-row bm-d-4' : ''
+          }`}
+        >
           <div className="space-y-1.5">
             <label htmlFor="calc-entry" className="text-[11px] font-medium text-[#B7BDC6] block">
               Entry Price
@@ -554,7 +578,11 @@ export function TradeCalculatorCard({
 
       {/* Output Summary Grid */}
       <div className="grid grid-cols-2 bg-[#10141B] text-xs">
-        <div className="px-4 py-3.5 space-y-1 border-b border-r border-[#2B3139]">
+        <div
+          className={`px-4 py-3.5 space-y-1 border-b border-r border-[#2B3139] ${
+            animateReveal ? 'bm-reveal-row bm-d-5' : ''
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#848E9C]">
             Position Exposure ({safeLeverage}x)
           </div>
@@ -566,7 +594,11 @@ export function TradeCalculatorCard({
           </div>
         </div>
 
-        <div className="px-4 py-3.5 space-y-1 border-b border-[#2B3139]">
+        <div
+          className={`px-4 py-3.5 space-y-1 border-b border-[#2B3139] ${
+            animateReveal ? 'bm-reveal-row bm-d-6' : ''
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#848E9C]">Projected Target Return</div>
           <div
             className={`text-base font-mono font-bold tabular-nums ${
@@ -582,7 +614,11 @@ export function TradeCalculatorCard({
           </div>
         </div>
 
-        <div className="px-4 py-3.5 space-y-1 border-r border-[#2B3139]">
+        <div
+          className={`px-4 py-3.5 space-y-1 border-r border-[#2B3139] ${
+            animateReveal ? 'bm-reveal-row bm-d-7' : ''
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#848E9C]">Stop-Loss Risk</div>
           <div className="text-base font-mono font-bold tabular-nums text-[#F6465D]">
             -{formatUsd(cappedStopLossUsd)} (-{Math.min(100, Math.max(0, leveragedStopLossPct)).toFixed(1)}%)
@@ -592,7 +628,11 @@ export function TradeCalculatorCard({
           </div>
         </div>
 
-        <div className="px-4 py-3.5 space-y-1">
+        <div
+          className={`px-4 py-3.5 space-y-1 ${
+            animateReveal ? 'bm-reveal-row bm-d-8' : ''
+          }`}
+        >
           <div className="text-[11px] font-medium text-[#848E9C]">Risk : Reward · Est. Liquidation</div>
           <div className="text-base font-mono font-bold tabular-nums text-[#EAECEF]">
             {riskReward !== null ? `1 : ${riskReward.toFixed(2)}` : '—'}

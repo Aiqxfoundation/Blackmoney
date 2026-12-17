@@ -165,7 +165,7 @@ export function AdvanceModePage({
       <div className="slab-surface rounded-xl overflow-hidden">
         <div className="px-4 py-2.5 table-head-surface grid grid-cols-3 text-[11px] font-semibold text-[#848E9C]">
           <span>Capability</span>
-          <span>Standard</span>
+          <span>Public / Verified</span>
           <span className="text-right text-[#F0B90B]">Advance</span>
         </div>
 
@@ -173,7 +173,17 @@ export function AdvanceModePage({
           <div className="px-4 py-2.5 grid grid-cols-3 items-center">
             <span className="font-medium text-[#EAECEF]">Analyze Access</span>
             <span className="text-[#848E9C] font-mono text-[11px]">1 Credit / Run</span>
-            <span className="text-right font-semibold text-[#0ECB81]">Unlimited</span>
+            <span className="text-right font-semibold text-[#0ECB81]">Unlimited (No Cr)</span>
+          </div>
+          <div className="px-4 py-2.5 grid grid-cols-3 items-center">
+            <span className="font-medium text-[#EAECEF]">Market Insights</span>
+            <span className="text-[#848E9C]">Market Mood Only</span>
+            <span className="text-right font-semibold text-[#0ECB81]">Pools + Full Desk</span>
+          </div>
+          <div className="px-4 py-2.5 grid grid-cols-3 items-center">
+            <span className="font-medium text-[#EAECEF]">Chart Overlays</span>
+            <span className="text-[#848E9C]">None (Clean)</span>
+            <span className="text-right font-semibold text-[#0ECB81]">Full Control</span>
           </div>
           <div className="px-4 py-2.5 grid grid-cols-3 items-center">
             <span className="font-medium text-[#EAECEF]">15M Pool Scanner</span>
@@ -181,13 +191,8 @@ export function AdvanceModePage({
             <span className="text-right font-semibold text-[#0ECB81]">Unlocked</span>
           </div>
           <div className="px-4 py-2.5 grid grid-cols-3 items-center">
-            <span className="font-medium text-[#EAECEF]">Chart Overlays</span>
-            <span className="text-[#848E9C]">Fixed Default</span>
-            <span className="text-right font-semibold text-[#0ECB81]">Full Control</span>
-          </div>
-          <div className="px-4 py-2.5 grid grid-cols-3 items-center">
             <span className="font-medium text-[#EAECEF]">Switch Mode View</span>
-            <span className="text-[#848E9C]">Standard Only</span>
+            <span className="text-[#848E9C]">Public Only</span>
             <span className="text-right font-semibold text-[#F0B90B]">Public &amp; Advance</span>
           </div>
         </div>

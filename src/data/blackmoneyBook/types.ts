@@ -1,12 +1,11 @@
 export type GuideDiagramId =
-  | 'platform-map'
-  | 'chart-structure'
-  | 'volume-pool-guide'
-  | 'trap-vs-close'
-  | 'risky-counter-play'
-  | 'calculator-risk';
+  | 'platform-overview'
+  | 'decision-risk'
+  | 'verification-flow'
+  | 'rewards-vault'
+  | 'advance-benefits';
 
-export type GuideTone = 'gold' | 'green' | 'red' | 'amber' | 'neutral';
+export type GuideTone = 'gold' | 'green' | 'blue' | 'red' | 'amber' | 'neutral';
 
 export type GuideBlock =
   | {
@@ -45,6 +44,7 @@ export type GuideBlock =
 
 export interface GuideChapter {
   number: string;
+  shortLabel: string;
   partLabel: string;
   kicker: string;
   title: string;

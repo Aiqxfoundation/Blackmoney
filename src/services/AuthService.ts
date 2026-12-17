@@ -1,3 +1,48 @@
+export type RewardAsset = 'GEM' | 'DIAMOND';
+export type RewardRedemptionKind =
+  | 'INSTANT_CREDITS'
+  | 'ADVANCE_UNLOCK'
+  | 'AIRDROP_CLAIM'
+  | 'REWARD_VOUCHER';
+export type RewardRedemptionStatus = 'COMPLETED' | 'PENDING' | 'FULFILLED' | 'REFUNDED';
+
+export interface UserRewardLedgerItem {
+  id: string;
+  asset: RewardAsset;
+  delta: number;
+  reason: string;
+  createdAt: number;
+}
+
+export interface RewardCatalogItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  asset: RewardAsset;
+  cost: number;
+  kind: RewardRedemptionKind;
+  requiresAirdropOpen: boolean;
+  creditsGranted?: number;
+}
+
+export interface UserRewardRedemption {
+  id: string;
+  userId: string;
+  username: string;
+  phone: string;
+  rewardId: string;
+  rewardTitle: string;
+  asset: RewardAsset;
+  cost: number;
+  kind: RewardRedemptionKind;
+  status: RewardRedemptionStatus;
+  ticketCode: string;
+  payoutNote: string | null;
+  adminNote: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
 export interface UserCreditLedgerItem {
   id: string;
   delta: number;
@@ -5,12 +50,20 @@ export interface UserCreditLedgerItem {
   createdAt: number;
 }
 
+export const HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD = 2 as const;
+export const HARDCODED_VERIFIED_REFERRAL_GEM_REWARD = 1 as const;
+export const HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD = 5 as const;
+
 export interface InvitedTeamMember {
   id: string;
   username: string;
   phoneMasked: string;
   joinedAt: number;
+  isVerified: boolean;
+  verifiedCreditAwarded: boolean;
+  verifiedGemAwarded: boolean;
   premiumActive: boolean;
+  advanceDiamondAwarded: boolean;
 }
 
 export type VerificationStatus = 'UNVERIFIED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
@@ -30,6 +83,10 @@ export interface UserVerificationState {
 
 export interface UserProfileData {
   credits: number;
+  gems: number;
+  diamonds: number;
+  airdropRedemptionOpen: boolean;
+  rewardCatalog: RewardCatalogItem[];
   unlimitedAccess: boolean;
   referralCode: string;
   referredByUsername: string | null;
@@ -67,7 +124,14 @@ export interface UserProfileResponse {
   profile: UserProfileData;
   invitedTeam: InvitedTeamMember[];
   ledger: UserCreditLedgerItem[];
+  rewardLedger: UserRewardLedgerItem[];
+  redemptions: UserRewardRedemption[];
   awarded?: number;
+}
+
+export interface RedeemRewardResponse extends UserProfileResponse {
+  ok: boolean;
+  redemption: UserRewardRedemption;
 }
 
 export interface ConsumeCreditResponse {
@@ -85,6 +149,8 @@ export interface PublicAuthUser {
   isAdmin: boolean;
   twoFactorEnabled?: boolean;
   credits: number;
+  gems: number;
+  diamonds: number;
   unlimitedAccess: boolean;
   referralCode: string;
   verificationStatus: VerificationStatus;
@@ -135,6 +201,9 @@ export interface AdminManagedUser {
   isAdmin: boolean;
   createdAt: number;
   activatedAt: number | null;
+  gems: number;
+  diamonds: number;
+  referralCount: number;
   verificationStatus: VerificationStatus;
   isVerified: boolean;
   verificationRequestedAt: number | null;
@@ -176,6 +245,11 @@ export interface AdminOverviewResponse {
     unusedCodes: number;
     redeemedCodes: number;
     revokedCodes: number;
+    totalGems: number;
+    totalDiamonds: number;
+    pendingRedemptions: number;
+    totalRedemptions: number;
+    airdropRedemptionOpen: boolean;
     adminUsername: string;
     adminPhone: string;
     adminVerificationWhatsapp: string;
@@ -186,6 +260,7 @@ export interface AdminOverviewResponse {
   };
   users: AdminManagedUser[];
   accessCodes: AdminManagedAccessCode[];
+  redemptions: UserRewardRedemption[];
 }
 
 export class AuthRequestError extends Error {
@@ -512,5 +587,47 @@ export const AuthService = {
       },
       body: JSON.stringify(params),
     });
+  },
+
+  redeemReward(
+    token: string,
+    params: { rewardId: string; payoutNote?: string }
+  ): Promise<RedeemRewardResponse> {
+    return requestAuth<RedeemRewardResponse>('/api/user/rewards/redeem', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params),
+    });
+  },
+
+  toggleAirdropRedemptions(
+    token: string,
+    adminToken: string,
+    open: boolean
+  ): Promise<{ airdropRedemptionOpen: boolean }> {
+    return requestAuth<{ airdropRedemptionOpen: boolean }>('/api/admin/rewards/airdrop-toggle', {
+      method: 'POST',
+      headers: adminHeaders(token, adminToken),
+      body: JSON.stringify({ open }),
+    });
+  },
+
+  resolveRewardRedemption(
+    token: string,
+    adminToken: string,
+    redemptionId: string,
+    action: 'FULFILL' | 'REFUND',
+    adminNote?: string
+  ): Promise<{ redemption: UserRewardRedemption }> {
+    return requestAuth<{ redemption: UserRewardRedemption }>(
+      `/api/admin/rewards/redemptions/${encodeURIComponent(redemptionId)}`,
+      {
+        method: 'POST',
+        headers: adminHeaders(token, adminToken),
+        body: JSON.stringify({ action, ...(adminNote ? { adminNote } : {}) }),
+      }
+    );
   },
 };

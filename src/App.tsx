@@ -17,12 +17,10 @@ import {
   MapPin,
   Maximize2,
   Menu,
-  MessageCircle,
   Minimize2,
   Percent,
   Play,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   Split,
   TrendingUp,
@@ -72,7 +70,7 @@ import { LiveAlertToasts, type LiveAlertToastItem } from './components/LiveAlert
 import { AdvanceAccessModal } from './components/AdvanceAccessModal';
 import { CreditsDepletedModal } from './components/CreditsDepletedModal';
 import { SecretAdminPanel } from './components/SecretAdminPanel';
-import { StrategyBookModal } from './components/StrategyBookModal';
+import { GuidePage } from './components/GuidePage';
 import {
   AuthRequestError,
   AuthService,
@@ -105,14 +103,38 @@ const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
   volume: false,
 };
 
-const DEFAULT_ANALYZED_OVERLAYS: OverlayVisibility = {
-  mainChannel: true,
-  secondaryChannel: true,
-  fibonacci: true,
-  formingFibonacci: true,
-  markers: true,
-  volume: true,
-};
+function getPublicMoodSignalLabel(
+  alert: ReturnType<typeof evaluateLiveStrategyAlert>
+): string {
+  if (!alert) return 'Market Mood · Neutral';
+  switch (alert.code) {
+    case 'CONFIRMED_LONG':
+    case 'WATCH_LONG':
+    case 'FORMING_BREAK_BULLISH_REVIVED':
+      return 'Market Mood · Bullish';
+    case 'CONFIRMED_SHORT':
+    case 'WATCH_SHORT':
+    case 'FORMING_BREAK_BEARISH_REVIVED':
+      return 'Market Mood · Bearish';
+    case 'COUNTER_LONG_RISKY':
+      return 'Market Mood · Cautious Bounce';
+    case 'COUNTER_SHORT_RISKY':
+      return 'Market Mood · Cautious Pullback';
+    case 'AVOID_SHORT_POOL_HEALTHY':
+      return 'Market Mood · Support Holding';
+    case 'AVOID_LONG_POOL_HEALTHY':
+      return 'Market Mood · Resistance Holding';
+    case 'COUNTER_TARGET_HIT_BULL_WATCH':
+    case 'COUNTER_TARGET_HIT_BEAR_WATCH':
+      return 'Market Mood · Reaction Watch';
+    case 'CONSOLIDATING_FORMING':
+      return 'Market Mood · Consolidating';
+    case 'MISSED_ENTRY':
+      return 'Market Mood · Extended Move';
+    default:
+      return 'Market Mood · Neutral';
+  }
+}
 
 const DESIGN_APP_WIDTH = 600;
 
@@ -192,6 +214,12 @@ export default function App() {
   const [longTermMtf, setLongTermMtf] = useState<MultiTimeframeResult | null>(null);
   const [shortTermMtf, setShortTermMtf] = useState<MultiTimeframeResult | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [analysisPlayback, setAnalysisPlayback] = useState<{
+    key: string;
+    stage: number;
+    active: boolean;
+  }>({ key: '', stage: 6, active: false });
+  const playbackTimersRef = useRef<number[]>([]);
   const lastMtfSymbolRef = useRef<string>('BTCUSDT');
   const [isFullChart, setIsFullChart] = useState<boolean>(false);
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState<boolean>(false);
@@ -212,7 +240,7 @@ export default function App() {
       return '';
     }
   });
-  const [strategyBookOpen, setStrategyBookOpen] = useState<boolean>(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'PUBLIC' | 'ADVANCE'>('PUBLIC');
 
   // Secret Admin Console State (8-tap trigger active ONLY when hardcoded admin is signed in)
@@ -235,7 +263,6 @@ export default function App() {
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [creditsModalOpen, setCreditsModalOpen] = useState<boolean>(false);
-  const [verificationModalOpen, setVerificationModalOpen] = useState<boolean>(false);
   const pendingAutoAnalyzeRef = useRef<{ symbol: string; timeframe: Timeframe } | null>(null);
   const lastLiveHistorySyncRef = useRef<number>(0);
   const [liveAlertToasts, setLiveAlertToasts] = useState<LiveAlertToastItem[]>([]);
@@ -1012,9 +1039,45 @@ export default function App() {
     [handleAnalyze]
   );
 
+  const clearAnalysisPlayback = useCallback(() => {
+    for (const id of playbackTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    playbackTimersRef.current = [];
+    setAnalysisPlayback({ key: '', stage: 6, active: false });
+  }, []);
+
+  const startAnalysisPlayback = useCallback(
+    (scopeKey: string) => {
+      for (const id of playbackTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      playbackTimersRef.current = [];
+      setAnalysisPlayback({ key: scopeKey, stage: 1, active: true });
+      const schedule: Array<[number, number, boolean]> = [
+        [450, 2, true],
+        [900, 3, true],
+        [1350, 4, true],
+        [1850, 5, true],
+        [2500, 6, true],
+        [4200, 6, false],
+      ];
+      playbackTimersRef.current = schedule.map(([delay, stage, active]) =>
+        window.setTimeout(() => {
+          setAnalysisPlayback((prev) =>
+            prev.key === scopeKey ? { key: scopeKey, stage, active } : prev
+          );
+        }, delay)
+      );
+    },
+    []
+  );
+
   useEffect(() => {
+    clearAnalysisPlayback();
     void loadMarketChart(selectedSymbol, timeframe, false);
     return () => {
+      clearAnalysisPlayback();
       wsServiceRef.current?.disconnect();
       if (liveTickTimerRef.current !== null) {
         clearTimeout(liveTickTimerRef.current);
@@ -1022,7 +1085,7 @@ export default function App() {
       }
       liveTickBufferRef.current = null;
     };
-  }, [selectedSymbol, timeframe]);
+  }, [selectedSymbol, timeframe, clearAnalysisPlayback]);
 
   const todayHistoryRecords = useMemo(
     () => trackedHistory.filter((r) => getUtcDayKey(r.lockedAt) === currentUtcDay),
@@ -1064,6 +1127,10 @@ export default function App() {
   );
 
   const isTimeframeTrackingActive = activeTrackedRecord?.status === 'TRACKING';
+  const currentPlaybackKey = `${selectedSymbol}:${timeframe}`;
+  const isPlaybackForCurrentPair =
+    analysisPlayback.active && analysisPlayback.key === currentPlaybackKey;
+  const playbackStage = isPlaybackForCurrentPair ? analysisPlayback.stage : 6;
 
   const reversalOpportunityReady = useMemo(() => {
     if (!activeTrackedRecord || activeTrackedRecord.status !== 'WAITING_REVERSAL') return false;
@@ -1146,12 +1213,6 @@ export default function App() {
         return;
       }
 
-      if (!authUser.isVerified) {
-        void loadUserProfile(authToken);
-        setVerificationModalOpen(true);
-        return;
-      }
-
       try {
         const creditRes = await AuthService.consumeAnalyzeCredit(authToken, {
           symbol: selectedSymbol,
@@ -1162,15 +1223,6 @@ export default function App() {
       } catch (err) {
         if (err instanceof AuthRequestError && err.status === 401) {
           handleSessionExpired();
-          return;
-        }
-        if (
-          err instanceof AuthRequestError &&
-          err.status === 403 &&
-          err.code === 'VERIFICATION_REQUIRED'
-        ) {
-          void loadUserProfile(authToken);
-          setVerificationModalOpen(true);
           return;
         }
         if (err instanceof AuthRequestError && err.status === 402) {
@@ -1201,8 +1253,10 @@ export default function App() {
         return;
       }
 
-      // Snap chart immediately to already zoomed-out full Peak-to-Bottom range on Analyze
-      setAnalyzeFitNonce((n) => n + 1);
+      if (effectiveAdvanceMode) {
+        // Snap chart immediately to already zoomed-out full Peak-to-Bottom range on Advance Analyze
+        setAnalyzeFitNonce((n) => n + 1);
+      }
       const computed =
         singleAnalysis ??
         StrategyValidationEngine.analyzeSingleTimeframe(
@@ -1227,8 +1281,14 @@ export default function App() {
         candles: analysisCandles,
       });
 
+      if (effectiveAdvanceMode) {
+        // Start sequential playbook/overlay reveal in Advance Mode
+        startAnalysisPlayback(`${selectedSymbol}:${timeframe}`);
+      } else {
+        clearAnalysisPlayback();
+      }
       await persistTrackedRecord(newRecord, archivePrevious);
-      if (newRecord.status === 'TRACKING') {
+      if (effectiveAdvanceMode && newRecord.status === 'TRACKING') {
         void handleAnalyze(selectedSymbol, mode, timeframe, analysisCandles, hasOrderSideVolume);
       }
     },
@@ -1246,11 +1306,14 @@ export default function App() {
       loadUserProfile,
       loadUserHistory,
       handleSessionExpired,
+      effectiveAdvanceMode,
       singleAnalysis,
       hasOrderSideVolume,
       fibOrientation,
       displayedVolumePool,
       mode,
+      startAnalysisPlayback,
+      clearAnalysisPlayback,
       persistTrackedRecord,
       handleAnalyze,
     ]
@@ -1420,10 +1483,10 @@ export default function App() {
     persistTrackedRecord,
   ]);
 
-  // Emit brief live alert toasts only on state transitions for the active analyzed timeframe
+  // Emit brief live alert toasts only on state transitions for Advance Mode active timeframes
   useEffect(() => {
     const pairKey = `${selectedSymbol}:${timeframe}`;
-    if (!isTimeframeTrackingActive || !liveAlert) {
+    if (!effectiveAdvanceMode || !isTimeframeTrackingActive || !liveAlert) {
       delete lastAlertSignatureByPairRef.current[pairKey];
       return;
     }
@@ -1443,6 +1506,7 @@ export default function App() {
       });
     }
   }, [
+    effectiveAdvanceMode,
     selectedSymbol,
     timeframe,
     isTimeframeTrackingActive,
@@ -1551,6 +1615,7 @@ export default function App() {
     }
     setSelectedSymbol(sym);
     setRecentSymbols(MarketDataService.recordViewed(sym));
+    setGuideOpen(false);
     setWorkspaceView('CHART');
   };
 
@@ -1567,6 +1632,7 @@ export default function App() {
       }
       setSelectedSymbol(resolved.symbol);
       setRecentSymbols(MarketDataService.recordViewed(resolved.symbol));
+      setGuideOpen(false);
       setWorkspaceView('CHART');
       return true;
     },
@@ -1647,7 +1713,7 @@ export default function App() {
 
   return (
     <>
-    <div className="app-shell-print-hide min-h-screen w-full bg-[#0B0E11] text-[#EAECEF] overflow-x-hidden flex justify-center">
+    <div className="min-h-screen w-full bg-[#0B0E11] text-[#EAECEF] overflow-x-hidden flex justify-center">
     <div
       className="w-[600px] min-w-[600px] max-w-[600px] shrink-0 flex flex-col p-2 gap-2.5 overflow-x-hidden"
       style={
@@ -1686,6 +1752,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    setGuideOpen(false);
                     setViewMode('PUBLIC');
                     setOverlaysMenuOpen(false);
                     setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
@@ -1700,7 +1767,10 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setViewMode('ADVANCE')}
+                  onClick={() => {
+                    setGuideOpen(false);
+                    setViewMode('ADVANCE');
+                  }}
                   className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                     viewMode === 'ADVANCE'
                       ? 'tactile-key text-[#F0B90B] font-semibold'
@@ -1716,12 +1786,13 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                setGuideOpen(false);
                 setIsFullChart(false);
                 setWorkspaceView((prev) => (prev === 'ADVANCE' ? 'CHART' : 'ADVANCE'));
               }}
               title="Open Advance Mode features and activation"
               className={`tactile-key h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
-                workspaceView === 'ADVANCE'
+                !guideOpen && workspaceView === 'ADVANCE'
                   ? 'text-[#FCD535] border border-[#F0B90B]/45'
                   : 'text-[#F0B90B] hover:text-[#FCD535]'
               }`}
@@ -1745,12 +1816,20 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setStrategyBookOpen(true)}
-            title="Open BLACKMONEY Platform & Trading Guide (Read & Download)"
-            className="tactile-key h-7 px-2 rounded-lg text-[11px] font-semibold text-[#EAECEF] hover:text-[#FCD535] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => {
+              setMobileDrawerOpen(false);
+              setIsFullChart(false);
+              setGuideOpen((prev) => !prev);
+            }}
+            title="Open BLACKMONEY Beginner Platform Guide"
+            className={`tactile-key h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+              guideOpen
+                ? 'text-[#FCD535] border border-[#F0B90B]/45'
+                : 'text-[#EAECEF] hover:text-[#FCD535]'
+            }`}
           >
             <BookOpen className="w-3 h-3 text-[#F0B90B] shrink-0" />
-            <span>Book</span>
+            <span>Guide</span>
           </button>
         </div>
       </header>
@@ -1774,8 +1853,13 @@ export default function App() {
         />
 
         <div className="flex-1 flex flex-col gap-2.5 min-w-0">
+          {/* Dedicated 600px Guide View */}
+          {!isFullChart && guideOpen && (
+            <GuidePage onClose={() => setGuideOpen(false)} />
+          )}
+
           {/* Top Workspace Navigation Strip (Hardcoded 48px single-row frame) */}
-          {!isFullChart && authUser && (
+          {!isFullChart && !guideOpen && authUser && (
             <nav
               aria-label="Workspace Views"
               className="slab-surface rounded-xl h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 flex-nowrap"
@@ -1886,7 +1970,7 @@ export default function App() {
             </nav>
           )}
 
-          {!isFullChart && authUser && workspaceView === 'OPPORTUNITIES' && (
+          {!isFullChart && !guideOpen && authUser && workspaceView === 'OPPORTUNITIES' && (
             <PoolScanner15mPanel
               data={effectiveAdvanceMode ? scannerData : null}
               loading={effectiveAdvanceMode ? scannerLoading : false}
@@ -1906,10 +1990,10 @@ export default function App() {
             />
           )}
 
-          {!isFullChart && authUser && workspaceView === 'HISTORY' && (
+          {!isFullChart && !guideOpen && authUser && workspaceView === 'HISTORY' && (
             <UserHistoryPanel
               records={todayHistoryRecords}
-              effectiveAdvanceMode={Boolean(authUser)}
+              effectiveAdvanceMode={effectiveAdvanceMode}
               loading={historyLoading}
               utcResetLabel={utcResetCountdown}
               onOpenRecord={handleOpenHistoryRecord}
@@ -1917,7 +2001,7 @@ export default function App() {
             />
           )}
 
-          {!isFullChart && authUser && workspaceView === 'PROFILE' && (
+          {!isFullChart && !guideOpen && authUser && workspaceView === 'PROFILE' && (
             <ProfilePage
               user={authUser}
               profileData={profileData}
@@ -1939,7 +2023,7 @@ export default function App() {
             />
           )}
 
-          {!isFullChart && authUser && workspaceView === 'ADVANCE' && (
+          {!isFullChart && !guideOpen && authUser && workspaceView === 'ADVANCE' && (
             <AdvanceModePage
               user={authUser}
               token={authToken}
@@ -1951,7 +2035,7 @@ export default function App() {
 
           <div
             className={
-              isFullChart || !authUser || workspaceView === 'CHART'
+              isFullChart || (!guideOpen && (!authUser || workspaceView === 'CHART'))
                 ? 'flex flex-col gap-2.5'
                 : 'hidden'
             }
@@ -2217,24 +2301,43 @@ export default function App() {
                   symbol={selectedSymbol}
                   timeframe={timeframe}
                   candles={candles}
-                  analysis={isTimeframeTrackingActive ? singleAnalysis : null}
-                  framingAnalysis={singleAnalysis}
-                  volumePool={isTimeframeTrackingActive ? displayedVolumePool : null}
-                  publicSignal={null}
-                  overlays={
-                    isTimeframeTrackingActive
-                      ? effectiveAdvanceMode
-                        ? overlays
-                        : DEFAULT_ANALYZED_OVERLAYS
-                      : CLEAN_PUBLIC_OVERLAYS
+                  analysis={effectiveAdvanceMode && isTimeframeTrackingActive ? singleAnalysis : null}
+                  framingAnalysis={effectiveAdvanceMode ? singleAnalysis : null}
+                  volumePool={effectiveAdvanceMode && isTimeframeTrackingActive ? displayedVolumePool : null}
+                  publicSignal={
+                    !effectiveAdvanceMode && isTimeframeTrackingActive && liveAlert
+                      ? {
+                          label: getPublicMoodSignalLabel(liveAlert),
+                          direction: liveAlert.chartDirection,
+                          severity: liveAlert.severity,
+                        }
+                      : null
                   }
+                  overlays={(() => {
+                    if (!effectiveAdvanceMode || !isTimeframeTrackingActive) {
+                      return CLEAN_PUBLIC_OVERLAYS;
+                    }
+                    if (!isPlaybackForCurrentPair) return overlays;
+                    return {
+                      volume: overlays.volume && playbackStage >= 1,
+                      mainChannel: overlays.mainChannel && playbackStage >= 2,
+                      secondaryChannel: overlays.secondaryChannel && playbackStage >= 3,
+                      fibonacci: overlays.fibonacci && playbackStage >= 4,
+                      formingFibonacci: overlays.formingFibonacci && playbackStage >= 4,
+                      markers: overlays.markers && playbackStage >= 5,
+                    };
+                  })()}
                   manualChannel={null}
                   testingMode={false}
                   onLoadMoreHistory={() => void handleLoadMoreHistory()}
                   isLoadingHistory={isLoadingHistory}
                   isFullScreen={isFullChart}
-                  cleanMode={!isTimeframeTrackingActive}
+                  cleanMode={!effectiveAdvanceMode || !isTimeframeTrackingActive}
                   fitFullNonce={analyzeFitNonce}
+                  analysisPlayback={{
+                    active: effectiveAdvanceMode && isPlaybackForCurrentPair,
+                    stage: effectiveAdvanceMode ? playbackStage : 6,
+                  }}
                 />
 
                 {chartError && (
@@ -2264,13 +2367,14 @@ export default function App() {
                 )}
               </main>
 
-              {!isFullChart && isTimeframeTrackingActive && (
+              {!isFullChart && effectiveAdvanceMode && isTimeframeTrackingActive && (
                   <AnalysisPanel
                     symbol={selectedSymbol}
                     analysis={singleAnalysis}
                     mtf={activeMtf}
                     validationRecord={validationRecord}
                     tradeFlow={tradeFlow}
+                    animateReveal={isPlaybackForCurrentPair}
                   />
                 )}
             </div>
@@ -2282,49 +2386,59 @@ export default function App() {
               symbol={selectedSymbol}
               timeframe={timeframe}
               currentPrice={displayPrice}
-              effectiveAdvanceMode={true}
+              effectiveAdvanceMode={effectiveAdvanceMode}
               isAnalyzing={isAnalyzing}
               isDailyLocked={isPairLockedTodayUtc}
               utcResetLabel={utcResetCountdown}
               activeRecord={activeTrackedRecord}
-              liveAnalysis={singleAnalysis}
-              livePool={displayedVolumePool}
+              liveAnalysis={effectiveAdvanceMode ? singleAnalysis : null}
+              livePool={effectiveAdvanceMode ? displayedVolumePool : null}
               reversalOpportunityReady={reversalOpportunityReady}
               onContinueFromLevel={() => void handleRunAnalyze(true)}
               onFindNextReversal={() => void handleFindNextReversal()}
               onLockNewReversal={() => void handleRunAnalyze(true)}
               onResetToIdle={() => void handleResetTimeframeToIdle()}
               onSwitchTimeframe={handleSelectTimeframe}
+              animateReveal={effectiveAdvanceMode && isPlaybackForCurrentPair}
             />
           )}
 
-          {!isFullChart && isTimeframeTrackingActive && (
+          {!isFullChart &&
+            isTimeframeTrackingActive &&
+            (!effectiveAdvanceMode || playbackStage >= 4) && (
             <MarketSummaryBox
               symbol={selectedSymbol}
               timeframe={timeframe}
               currentPrice={displayPrice}
               candles={analysisCandles}
               analysis={singleAnalysis}
-              volumePoolOverride={displayedVolumePool}
+              volumePoolOverride={effectiveAdvanceMode ? displayedVolumePool : null}
+              effectiveAdvanceMode={effectiveAdvanceMode}
               lastUpdatedAt={lastUpdateMs}
               activeRecord={activeTrackedRecord}
               isDailyLocked={isPairLockedTodayUtc}
               utcResetLabel={utcResetCountdown}
               onReAnalyze={() => void handleRunAnalyze(true)}
               onPauseTracking={isPairLockedTodayUtc ? undefined : () => void handleResetTimeframeToIdle()}
-              onCountLive={() => void handleCountLiveVolume()}
+              onCountLive={effectiveAdvanceMode ? () => void handleCountLiveVolume() : undefined}
               isCountingLive={isCountingLive}
               lastCountedAt={
+                effectiveAdvanceMode &&
                 countedPoolState?.key === `${selectedSymbol}:${timeframe}` &&
                 countedPoolState?.mainChannelId === (singleAnalysis?.mainChannel?.id ?? null)
                   ? countedPoolState.countedAt
                   : null
               }
-              hasPendingLiveDelta={hasPendingLiveDelta}
+              hasPendingLiveDelta={effectiveAdvanceMode && hasPendingLiveDelta}
+              animateReveal={effectiveAdvanceMode && isPlaybackForCurrentPair}
             />
           )}
 
-          {!isFullChart && isTimeframeTrackingActive && singleAnalysis && (
+          {!isFullChart &&
+            effectiveAdvanceMode &&
+            isTimeframeTrackingActive &&
+            singleAnalysis &&
+            playbackStage >= 6 && (
             <TradeCalculatorCard
               symbol={selectedSymbol}
               currentPrice={displayPrice}
@@ -2332,6 +2446,7 @@ export default function App() {
               analysis={singleAnalysis}
               volumePoolOverride={displayedVolumePool}
               activeRecord={activeTrackedRecord}
+              animateReveal={isPlaybackForCurrentPair}
             />
           )}
           </div>
@@ -2361,7 +2476,6 @@ export default function App() {
       open={creditsModalOpen}
       onClose={handleCloseCreditsModal}
       credits={authUser?.credits ?? 0}
-      isVerified={Boolean(authUser?.isVerified)}
       profileData={profileData}
       onDailyCheckin={handleDailyCheckin}
       onAnalyzeNow={() => void handleRunAnalyze(true)}
@@ -2375,88 +2489,6 @@ export default function App() {
         setWorkspaceView('ADVANCE');
       }}
     />
-    {verificationModalOpen && authUser && (
-      <div
-        className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="bm-verify-required-title"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) setVerificationModalOpen(false);
-        }}
-      >
-        <div className="w-full max-w-md slab-raised rounded-xl overflow-hidden bg-[#14181F]">
-          <div className="px-5 py-4 bg-[#181D25] border-b border-[#2B3139] flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#F0B90B]/12 border border-[#F0B90B]/35 flex items-center justify-center shrink-0 mt-0.5">
-                <ShieldAlert className="w-4 h-4 text-[#F0B90B]" />
-              </div>
-              <div className="min-w-0">
-                <h2
-                  id="bm-verify-required-title"
-                  className="font-display font-bold text-base text-[#EAECEF]"
-                >
-                  {authUser.verificationStatus === 'PENDING'
-                    ? 'Verification Pending Review'
-                    : 'Account Verification Required'}
-                </h2>
-                <p className="text-xs text-[#848E9C] mt-0.5">
-                  Official Ownership &amp; Security Check
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setVerificationModalOpen(false)}
-              aria-label="Close popup"
-              className="p-1 rounded-md text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="p-4 space-y-3 text-xs text-[#B7BDC6] leading-relaxed">
-            {authUser.verificationStatus === 'PENDING' ? (
-              <p>
-                Your verification request is currently under review. Once our verification desk
-                confirms your WhatsApp message from your registered mobile number, Daily Check-In,
-                Rewards, and Live Analysis will unlock automatically.
-              </p>
-            ) : (
-              <p>
-                To safeguard platform access and prevent duplicate accounts, open Verification in
-                your Profile and submit your registered details via our official WhatsApp desk. Use
-                the same mobile number registered to your account.
-              </p>
-            )}
-          </div>
-
-          <div className="px-4 py-3 bg-[#181D25] border-t border-[#2B3139] flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setVerificationModalOpen(false)}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
-            >
-              Stay on Chart
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setVerificationModalOpen(false);
-                setProfileTab('TASKS');
-                setWorkspaceView('PROFILE');
-                if (authToken) void loadUserProfile(authToken);
-              }}
-              className="tactile-cta h-8 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>Go to Verification</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
     <SecretAdminPanel
       open={adminPanelOpen}
       onClose={() => setAdminPanelOpen(false)}
@@ -2470,10 +2502,6 @@ export default function App() {
     <LiveAlertToasts
       toasts={liveAlertToasts}
       onDismiss={(id) => setLiveAlertToasts((prev) => prev.filter((t) => t.id !== id))}
-    />
-    <StrategyBookModal
-      open={strategyBookOpen}
-      onClose={() => setStrategyBookOpen(false)}
     />
     </>
   );

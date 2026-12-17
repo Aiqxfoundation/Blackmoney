@@ -172,7 +172,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             // Crisp highlighted origin marker tag at channel start (only when main channel overlaps viewport)
             if (ex > 0 && sx < bitmapSize.width) {
               const label = `MAIN · ${ch.direction}`;
-              const mainFont = `600 ${Math.round(10 * vRatio)}px "JetBrains Mono", monospace`;
+              const mainFont = `600 ${Math.round(10 * vRatio)}px "Inter", "Plus Jakarta Sans", sans-serif`;
               ctx.font = mainFont;
               const textWidth = this.measureCached(ctx, mainFont, label);
               const padX = 6 * hRatio;
@@ -309,7 +309,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
           const y = yRaw * vRatio;
           if (y >= 8 * vRatio && y <= bitmapSize.height - 8 * vRatio) {
             ctx.save();
-            const formFont = `600 ${Math.round(9.5 * vRatio)}px "JetBrains Mono", monospace`;
+            const formFont = `600 ${Math.round(9.5 * vRatio)}px "Inter", "Plus Jakarta Sans", sans-serif`;
             ctx.font = formFont;
             ctx.textBaseline = 'middle';
 

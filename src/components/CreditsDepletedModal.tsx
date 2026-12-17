@@ -15,7 +15,6 @@ interface CreditsDepletedModalProps {
   open: boolean;
   onClose: () => void;
   credits: number;
-  isVerified: boolean;
   profileData: UserProfileResponse | null;
   onDailyCheckin: () => Promise<void>;
   onAnalyzeNow: () => void;
@@ -27,7 +26,6 @@ export function CreditsDepletedModal({
   open,
   onClose,
   credits,
-  isVerified,
   profileData,
   onDailyCheckin,
   onAnalyzeNow,
@@ -158,27 +156,14 @@ export function CreditsDepletedModal({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#848E9C] mt-0.5 tabular-nums">
-                  {!isVerified
-                    ? 'Complete account verification in your Profile to unlock Daily Check-In'
-                    : claimedToday
-                      ? `Already claimed today UTC${streak ? ` · ${streak}d streak` : ''}`
-                      : 'Claim your free daily credits without leaving this chart'}
+                  {claimedToday
+                    ? `Already claimed today UTC${streak ? ` · ${streak}d streak` : ''}`
+                    : 'Claim your free daily credits without leaving this chart'}
                 </p>
               </div>
             </div>
 
-            {!isVerified ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenTasks();
-                }}
-                className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-[#F0B90B] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Verify First
-              </button>
-            ) : credits > 0 ? (
+            {credits > 0 ? (
               <button
                 type="button"
                 onClick={() => {

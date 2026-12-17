@@ -7,6 +7,7 @@ import {
   Coins,
   Copy,
   ExternalLink,
+  Gem,
   Gift,
   KeyRound,
   Layers,
@@ -14,6 +15,7 @@ import {
   LogOut,
   MessageCircle,
   RefreshCw,
+  Rocket,
   ShieldAlert,
   Sparkles,
   TrendingUp,
@@ -21,12 +23,15 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD,
+  HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD,
+  HARDCODED_VERIFIED_REFERRAL_GEM_REWARD,
   type PublicAuthUser,
   type UserProfileResponse,
 } from '../services/AuthService';
 import { formatTimestampUTC } from '../utils/formatters';
 
-export type ProfileTab = 'TASKS' | 'TEAM' | 'BALANCE';
+export type ProfileTab = 'TASKS' | 'TEAM' | 'REWARDS' | 'BALANCE';
 
 interface ProfilePageProps {
   user: PublicAuthUser;
@@ -86,11 +91,12 @@ export function ProfilePage({
 }: ProfilePageProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
-  const [copiedType, setCopiedType] = useState<'link' | 'code' | 'wa_num' | 'wa_msg' | null>(null);
+  const [copiedType, setCopiedType] = useState<string | null>(null);
 
   const profile = profileData?.profile ?? null;
   const invitedTeam = profileData?.invitedTeam ?? [];
   const ledger = profileData?.ledger ?? [];
+  const rewardLedger = profileData?.rewardLedger ?? [];
 
   const verificationStatus =
     profile?.verification.status ?? user.verificationStatus ?? 'UNVERIFIED';
@@ -150,10 +156,7 @@ export function ProfilePage({
     return () => window.clearTimeout(t);
   }, [copiedType]);
 
-  const handleCopy = async (
-    text: string,
-    type: 'link' | 'code' | 'wa_num' | 'wa_msg'
-  ) => {
+  const handleCopy = async (text: string, type: string) => {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -205,11 +208,9 @@ export function ProfilePage({
     submittedPhone
   );
 
-  const pendingMessageText = submittedPhone
-    ? `BLACKMONEY Account Verification Request\nUsername: ${submittedUsername}\nPhone: ${submittedPhone}`
-    : `BLACKMONEY Account Verification Request\nUsername: ${user.username}`;
-
   const currentCredits = profile?.credits ?? user.credits ?? 0;
+  const currentGems = profile?.gems ?? user.gems ?? 0;
+  const currentDiamonds = profile?.diamonds ?? user.diamonds ?? 0;
   const unlimited = profile?.unlimitedAccess ?? user.unlimitedAccess ?? user.premiumActive;
   const inviteProgress = profile?.tasks.inviteThree.progress ?? invitedTeam.length;
   const inviteTarget = profile?.tasks.inviteThree.target ?? 3;
@@ -295,7 +296,7 @@ export function ProfilePage({
             className="min-w-0 px-3.5 py-2.5 text-left hover:bg-[#151A23] transition-colors cursor-pointer"
           >
             <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-              Access / Balance
+              Balance
             </div>
             <div className="mt-0.5 font-mono font-semibold text-sm tabular-nums text-[#F0B90B] truncate">
               {unlimited ? 'Unlimited' : `${currentCredits} Credits`}
@@ -323,6 +324,48 @@ export function ProfilePage({
               {verificationLabel}
             </div>
           </div>
+        </div>
+
+        {/* Gems & Diamonds Vault Strip */}
+        <div className="px-3.5 py-2 bg-[#14181F] border-t border-[#232830] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Gem className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
+              <span className="font-mono font-semibold text-xs tabular-nums text-[#EAECEF]">
+                {currentGems}
+              </span>
+              <span className="text-[11px] text-[#848E9C]">
+                {currentGems === 1 ? 'Gem' : 'Gems'}
+              </span>
+              <span className="text-[10px] font-mono tabular-nums text-[#0ECB81] hidden sm:inline">
+                (+{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} per Verified Referral)
+              </span>
+            </div>
+
+            <div className="h-3.5 w-px bg-[#2B3139]" aria-hidden="true" />
+
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Gem className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+              <span className="font-mono font-semibold text-xs tabular-nums text-[#EAECEF]">
+                {currentDiamonds}
+              </span>
+              <span className="text-[11px] text-[#848E9C]">
+                {currentDiamonds === 1 ? 'Diamond' : 'Diamonds'}
+              </span>
+              <span className="text-[10px] font-mono tabular-nums text-[#38BDF8] hidden sm:inline">
+                (+{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} per Advance Referral)
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onTabChange('REWARDS')}
+            className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#F0B90B] hover:text-[#FCD535] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Rocket className="w-3 h-3 shrink-0" />
+            <span>Rewards Vault</span>
+          </button>
         </div>
       </div>
 
@@ -387,18 +430,18 @@ export function ProfilePage({
           <div className="px-3.5 py-2.5 space-y-0.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EAECEF]">
               <Layers className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
-              <span>Chart Overlays</span>
+              <span>Pools &amp; Overlays</span>
             </div>
-            <div className="text-[11px] text-[#848E9C]">Advance only layers</div>
+            <div className="text-[11px] text-[#848E9C]">Full chart &amp; pool tools</div>
           </div>
 
           <div className="px-3.5 py-2.5 space-y-0.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EAECEF]">
               <TrendingUp className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-              <span>Advance Features</span>
+              <span>15M Scanner</span>
             </div>
             <div className="text-[11px] text-[#848E9C]">
-              {unlimited ? 'Full Access' : '15M Scanner + Tools'}
+              {unlimited ? 'Full Unlimited Access' : 'Scanner + Calculator'}
             </div>
           </div>
         </div>
@@ -446,66 +489,46 @@ export function ProfilePage({
               </div>
 
               <div className="rounded-lg border border-[#F0B90B]/25 bg-[#F0B90B]/8 px-3 py-2 text-[11px] text-[#FCD535] leading-relaxed">
-                Dispatch your verification message from your registered mobile number to finalize
-                account ownership confirmation.
+                Your verification request is under security review. Daily Check-In, Tasks, and Public
+                Market Mood Analysis work anytime—WhatsApp verification confirms account ownership.
               </div>
 
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void handleCopy(pendingMessageText, 'wa_msg')}
-                  className="tactile-key h-8 px-2.5 rounded-lg text-[11px] font-medium text-[#EAECEF] inline-flex items-center gap-1 cursor-pointer"
+                  onClick={onRefresh}
+                  disabled={loading}
+                  className="tactile-key h-8 px-2.5 rounded-lg text-[11px] font-semibold text-[#F0B90B] inline-flex items-center gap-1 cursor-pointer"
                 >
-                  {copiedType === 'wa_msg' ? (
-                    <>
-                      <Check className="w-3 h-3 text-[#0ECB81]" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3 text-[#F0B90B]" />
-                      <span>Copy Details</span>
-                    </>
-                  )}
+                  <RefreshCw className="w-3 h-3" />
+                  <span>{loading ? 'Checking' : 'Refresh'}</span>
                 </button>
-
-                <div className="flex items-center gap-1.5">
+                {isCooldownActive ? (
                   <button
                     type="button"
-                    onClick={onRefresh}
-                    disabled={loading}
-                    className="tactile-key h-8 px-2.5 rounded-lg text-[11px] font-semibold text-[#F0B90B] inline-flex items-center gap-1 cursor-pointer"
+                    disabled
+                    aria-disabled="true"
+                    title="Verification request submitted. A follow-up request unlocks after 24 hours."
+                    className="h-8 px-3 rounded-lg bg-[#181D25] border border-[#2B3139] text-[#848E9C] text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
                   >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>{loading ? 'Checking' : 'Refresh'}</span>
+                    <Lock className="w-3 h-3 text-[#F0B90B] shrink-0" />
+                    <span>Sent · {cooldownRemainingLabel}</span>
                   </button>
-                  {isCooldownActive ? (
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      title="Verification request submitted. A follow-up request unlocks after 24 hours."
-                      className="h-8 px-3 rounded-lg bg-[#181D25] border border-[#2B3139] text-[#848E9C] text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
-                    >
-                      <Lock className="w-3 h-3 text-[#F0B90B] shrink-0" />
-                      <span>Sent · {cooldownRemainingLabel}</span>
-                    </button>
-                  ) : (
-                    <a
-                      href={pendingWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={handleDirectVerifyClick}
-                      className="tactile-cta h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {busyAction === 'verify-request' ? 'Submitting...' : 'Resubmit'}
-                      </span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                  )}
-                </div>
+                ) : (
+                  <a
+                    href={pendingWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={handleDirectVerifyClick}
+                    className="tactile-cta h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {busyAction === 'verify-request' ? 'Submitting...' : 'Resubmit'}
+                    </span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </a>
+                )}
               </div>
             </div>
           ) : (
@@ -518,8 +541,8 @@ export function ProfilePage({
 
               <div className="flex items-center justify-between gap-3">
                 <div className="text-xs text-[#B7BDC6] leading-relaxed">
-                  Complete one-time account ownership verification to unlock Daily Check-In,
-                  Rewards, and Live Market Analysis.
+                  Complete one-time WhatsApp ownership verification to confirm your account identity.
+                  Check-In, Tasks, and Public Market Mood stay open; Advance unlocks full access.
                 </div>
 
                 <a
@@ -550,14 +573,14 @@ export function ProfilePage({
         </div>
       )}
 
-      {/* 4. Separated Section Switcher (Tasks | Team | Balance) */}
+      {/* 4. Separated Section Switcher (Tasks | Team | Rewards | Balance) */}
       <div className="slab-surface rounded-xl overflow-hidden">
         <div className="px-3 h-11 bg-[#181D25] border-b border-[#2B3139] flex items-center justify-between gap-2">
-          <div className="grid grid-cols-3 recessed-well p-0.5 rounded-lg gap-0.5 w-full">
+          <div className="grid grid-cols-4 recessed-well p-0.5 rounded-lg gap-0.5 w-full">
             <button
               type="button"
               onClick={() => onTabChange('TASKS')}
-              className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`h-7 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                 activeTab === 'TASKS'
                   ? 'tactile-key text-[#EAECEF] font-semibold'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
@@ -570,20 +593,33 @@ export function ProfilePage({
             <button
               type="button"
               onClick={() => onTabChange('TEAM')}
-              className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`h-7 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                 activeTab === 'TEAM'
                   ? 'tactile-key text-[#EAECEF] font-semibold'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
               }`}
             >
               <Users className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
-              <span>Team ({invitedTeam.length})</span>
+              <span>Team</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onTabChange('REWARDS')}
+              className={`h-7 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                activeTab === 'REWARDS'
+                  ? 'tactile-key text-[#EAECEF] font-semibold'
+                  : 'text-[#848E9C] hover:text-[#EAECEF]'
+              }`}
+            >
+              <Gem className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
+              <span>Rewards</span>
             </button>
 
             <button
               type="button"
               onClick={() => onTabChange('BALANCE')}
-              className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+              className={`h-7 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                 activeTab === 'BALANCE'
                   ? 'tactile-key text-[#EAECEF] font-semibold'
                   : 'text-[#848E9C] hover:text-[#EAECEF]'
@@ -591,9 +627,6 @@ export function ProfilePage({
             >
               <Wallet className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
               <span>Balance</span>
-              <span className="font-mono text-[11px] tabular-nums text-[#F0B90B]">
-                {unlimited ? '∞' : currentCredits}
-              </span>
             </button>
           </div>
         </div>
@@ -618,56 +651,31 @@ export function ProfilePage({
                   </div>
                 </div>
 
-                {!isVerified ? (
-                  isCooldownActive ? (
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      className="h-8 w-full rounded-lg bg-[#181D25] border border-[#2B3139] text-[#848E9C] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-not-allowed"
-                    >
-                      <Lock className="w-3 h-3 text-[#848E9C]" />
-                      <span>Pending</span>
-                    </button>
+                <button
+                  type="button"
+                  disabled={Boolean(profile?.dailyCheckin.claimedToday) || busyAction === 'checkin'}
+                  onClick={() =>
+                    void runAction(
+                      'checkin',
+                      onDailyCheckin,
+                      '+3 credits added to balance.'
+                    )
+                  }
+                  className={`h-8 w-full rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
+                    profile?.dailyCheckin.claimedToday
+                      ? 'bg-[#1B2028] border border-[#2B3139] text-[#0ECB81] cursor-default'
+                      : 'tactile-cta cursor-pointer disabled:opacity-60'
+                  }`}
+                >
+                  {profile?.dailyCheckin.claimedToday ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>Claimed</span>
+                    </>
                   ) : (
-                    <a
-                      href={pendingWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={handleDirectVerifyClick}
-                      className="h-8 w-full rounded-lg bg-[#181D25] border border-[#2B3139] text-[#F0B90B] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <Lock className="w-3 h-3" />
-                      <span>{verificationStatus === 'PENDING' ? 'Re-Verify' : 'Verify'}</span>
-                    </a>
-                  )
-                ) : (
-                  <button
-                    type="button"
-                    disabled={Boolean(profile?.dailyCheckin.claimedToday) || busyAction === 'checkin'}
-                    onClick={() =>
-                      void runAction(
-                        'checkin',
-                        onDailyCheckin,
-                        '+3 credits added to balance.'
-                      )
-                    }
-                    className={`h-8 w-full rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                      profile?.dailyCheckin.claimedToday
-                        ? 'bg-[#1B2028] border border-[#2B3139] text-[#0ECB81] cursor-default'
-                        : 'tactile-cta cursor-pointer disabled:opacity-60'
-                    }`}
-                  >
-                    {profile?.dailyCheckin.claimedToday ? (
-                      <>
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Claimed</span>
-                      </>
-                    ) : (
-                      <span>{busyAction === 'checkin' ? '...' : 'Check In'}</span>
-                    )}
-                  </button>
-                )}
+                    <span>{busyAction === 'checkin' ? '...' : 'Check In'}</span>
+                  )}
+                </button>
               </div>
 
               {/* Grid 2: Follow WhatsApp */}
@@ -683,30 +691,7 @@ export function ProfilePage({
                   <div className="text-[11px] text-[#848E9C]">Official Channel</div>
                 </div>
 
-                {!isVerified ? (
-                  isCooldownActive ? (
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      className="h-8 w-full rounded-lg bg-[#181D25] border border-[#2B3139] text-[#848E9C] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-not-allowed"
-                    >
-                      <Lock className="w-3 h-3 text-[#848E9C]" />
-                      <span>Pending</span>
-                    </button>
-                  ) : (
-                    <a
-                      href={pendingWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={handleDirectVerifyClick}
-                      className="h-8 w-full rounded-lg bg-[#181D25] border border-[#2B3139] text-[#F0B90B] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <Lock className="w-3 h-3" />
-                      <span>{verificationStatus === 'PENDING' ? 'Re-Verify' : 'Verify'}</span>
-                    </a>
-                  )
-                ) : profile?.tasks.followWhatsapp.claimed ? (
+                {profile?.tasks.followWhatsapp.claimed ? (
                   <a
                     href={WHATSAPP_CHANNEL_URL}
                     target="_blank"
@@ -763,36 +748,13 @@ export function ProfilePage({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <Users className="w-4 h-4 text-[#F0B90B] shrink-0" />
-                  <span className="text-xs font-semibold text-[#EAECEF]">Invite 3 Users</span>
+                  <span className="text-xs font-semibold text-[#EAECEF]">Invite 3 Verified Users</span>
                   <span className="text-[11px] font-mono font-semibold text-[#F0B90B]">
                     +{profile?.tasks.inviteThree.reward ?? 10} Cr Bonus
                   </span>
                 </div>
 
-                {!isVerified ? (
-                  isCooldownActive ? (
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      className="h-8 px-3 rounded-lg bg-[#181D25] border border-[#2B3139] text-[#848E9C] text-[11px] font-semibold inline-flex items-center gap-1 cursor-not-allowed shrink-0"
-                    >
-                      <Lock className="w-3 h-3 text-[#848E9C]" />
-                      <span>Pending</span>
-                    </button>
-                  ) : (
-                    <a
-                      href={pendingWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={handleDirectVerifyClick}
-                      className="h-8 px-3 rounded-lg bg-[#181D25] border border-[#2B3139] text-[#F0B90B] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                    >
-                      <Lock className="w-3 h-3" />
-                      <span>{verificationStatus === 'PENDING' ? 'Re-Verify' : 'Verify'}</span>
-                    </a>
-                  )
-                ) : profile?.tasks.inviteThree.claimed ? (
+                {profile?.tasks.inviteThree.claimed ? (
                   <span className="h-8 px-3 rounded-lg bg-[#1B2028] border border-[#2B3139] text-[#0ECB81] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Claimed</span>
@@ -808,7 +770,7 @@ export function ProfilePage({
                         '+10 credits bonus added.'
                       )
                     }
-                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
+                    className={`h-8 px-3 rounded-lg text-[11px] font-mono tabular-nums font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
                       inviteProgress >= inviteTarget
                         ? 'tactile-cta cursor-pointer'
                         : 'bg-[#181D25] border border-[#2B3139] text-[#848E9C] cursor-not-allowed'
@@ -862,10 +824,20 @@ export function ProfilePage({
 
                 <div className="recessed-well rounded-lg px-3 py-2">
                   <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                    Referral Bonus
+                    Referral Rewards
                   </div>
-                  <div className="font-mono text-xs font-bold text-[#0ECB81] mt-0.5">
-                    +2 Cr / User
+                  <div className="font-mono tabular-nums text-xs font-bold mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span className="text-[#F0B90B]">
+                      +{HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD} Cr Verified
+                    </span>
+                    <span className="text-[#5E6673]">·</span>
+                    <span className="text-[#0ECB81]">
+                      +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} Gem Verified
+                    </span>
+                    <span className="text-[#5E6673]">·</span>
+                    <span className="text-[#38BDF8]">
+                      +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} Diamonds Advance
+                    </span>
                   </div>
                 </div>
               </div>
@@ -903,7 +875,7 @@ export function ProfilePage({
             <div>
               <div className="px-4 py-2 table-head-surface grid grid-cols-3 text-[11px] font-medium text-[#848E9C]">
                 <span>User</span>
-                <span>Tier</span>
+                <span>Tier / Reward</span>
                 <span className="text-right">Joined UTC</span>
               </div>
 
@@ -926,17 +898,157 @@ export function ProfilePage({
                           {member.phoneMasked}
                         </div>
                       </div>
-                      <div>
-                        <span
+                      <div className="space-y-0.5">
+                        <div
                           className={`text-[11px] font-semibold ${
-                            member.premiumActive ? 'text-[#F0B90B]' : 'text-[#0ECB81]'
+                            member.premiumActive
+                              ? 'text-[#F0B90B]'
+                              : member.isVerified
+                                ? 'text-[#0ECB81]'
+                                : 'text-[#848E9C]'
                           }`}
                         >
-                          {member.premiumActive ? 'Advance' : 'Member'}
-                        </span>
+                          {member.premiumActive
+                            ? 'Advance'
+                            : member.isVerified
+                              ? 'Verified'
+                              : 'Member'}
+                        </div>
+                        {member.verifiedCreditAwarded && (
+                          <div className="text-[10px] font-mono tabular-nums text-[#F0B90B] flex items-center gap-1">
+                            <Coins className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              +{HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD} Cr Earned
+                            </span>
+                          </div>
+                        )}
+                        {member.verifiedGemAwarded && (
+                          <div className="text-[10px] font-mono tabular-nums text-[#0ECB81] flex items-center gap-1">
+                            <Gem className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} Gem Earned
+                            </span>
+                          </div>
+                        )}
+                        {member.advanceDiamondAwarded && (
+                          <div className="text-[10px] font-mono tabular-nums text-[#38BDF8] flex items-center gap-1">
+                            <Gem className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} Diamonds Earned
+                            </span>
+                          </div>
+                        )}
                       </div>
                       <div className="text-right text-[11px] font-mono text-[#848E9C] tabular-nums">
                         {formatTimestampUTC(member.joinedAt)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'REWARDS' && (
+          <div className="divide-y divide-[#232830]">
+            {/* Gems & Diamonds Balance + Earning Rules */}
+            <div className="p-3.5 space-y-2.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="recessed-well rounded-xl p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                      Verified Gems
+                    </span>
+                    <Gem className="w-4 h-4 text-[#0ECB81] shrink-0" />
+                  </div>
+                  <div className="font-mono font-bold text-xl tabular-nums text-[#EAECEF]">
+                    {currentGems}{' '}
+                    <span className="text-xs font-medium text-[#0ECB81]">
+                      {currentGems === 1 ? 'Gem' : 'Gems'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#848E9C]">
+                    Earn{' '}
+                    <span className="text-[#0ECB81] font-mono tabular-nums font-semibold">
+                      +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} Gem
+                    </span>{' '}
+                    for every verified referral
+                  </div>
+                </div>
+
+                <div className="recessed-well rounded-xl p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                      Advance Diamonds
+                    </span>
+                    <Gem className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                  </div>
+                  <div className="font-mono font-bold text-xl tabular-nums text-[#EAECEF]">
+                    {currentDiamonds}{' '}
+                    <span className="text-xs font-medium text-[#38BDF8]">
+                      {currentDiamonds === 1 ? 'Diamond' : 'Diamonds'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#848E9C]">
+                    Earn{' '}
+                    <span className="text-[#38BDF8] font-mono tabular-nums font-semibold">
+                      +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} Diamonds
+                    </span>{' '}
+                    for every Advance referral
+                  </div>
+                </div>
+              </div>
+
+              {/* Redemption & Airdrop Notice */}
+              <div className="recessed-well rounded-xl p-3 flex items-start gap-2.5">
+                <Rocket className="w-4 h-4 text-[#F0B90B] shrink-0 mt-0.5" />
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs font-semibold text-[#EAECEF]">
+                    Redeem &amp; Airdrop Coming Soon
+                  </div>
+                  <p className="text-[11px] text-[#848E9C] leading-relaxed">
+                    Your earned Gems and Diamonds are safely stored in your vault and will be
+                    redeemable later into valuable rewards and Airdrop allocations.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Gems & Diamonds Vault Ledger */}
+            <div>
+              <div className="px-4 py-2 table-head-surface flex items-center justify-between text-[11px] font-medium text-[#848E9C]">
+                <span>Vault Activity</span>
+                <span className="font-mono tabular-nums">{rewardLedger.length} Entries</span>
+              </div>
+
+              {rewardLedger.length === 0 ? (
+                <div className="px-4 py-5 text-center text-xs text-[#848E9C]">
+                  No Gem or Diamond transactions yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#232830]">
+                  {rewardLedger.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[#EAECEF] font-medium truncate">{entry.reason}</div>
+                        <div className="text-[11px] font-mono text-[#848E9C] tabular-nums">
+                          {formatTimestampUTC(entry.createdAt)}
+                        </div>
+                      </div>
+                      <div
+                        className={`font-mono font-semibold tabular-nums shrink-0 ${
+                          entry.delta >= 0
+                            ? entry.asset === 'GEM'
+                              ? 'text-[#0ECB81]'
+                              : 'text-[#38BDF8]'
+                            : 'text-[#F6465D]'
+                        }`}
+                      >
+                        {entry.delta >= 0 ? `+${entry.delta}` : entry.delta} {entry.asset}
                       </div>
                     </div>
                   ))}
@@ -965,7 +1077,7 @@ export function ProfilePage({
                   )}
                 </div>
                 <div className="text-[11px] text-[#848E9C]">
-                  {unlimited ? 'No credits required' : '1 Credit per Analyze'}
+                  {unlimited ? 'No credits required' : 'Public Mood · 1 Cr / Analyze'}
                 </div>
               </div>
 
@@ -984,58 +1096,31 @@ export function ProfilePage({
                   </div>
                 </div>
 
-                {!isVerified ? (
-                  isCooldownActive ? (
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      className="h-8 w-full rounded-lg bg-[#181D25] border border-[#2B3139] text-[#848E9C] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-not-allowed"
-                    >
-                      <Lock className="w-3 h-3 text-[#848E9C]" />
-                      <span>Pending</span>
-                    </button>
+                <button
+                  type="button"
+                  disabled={Boolean(profile?.dailyCheckin.claimedToday) || busyAction === 'checkin'}
+                  onClick={() =>
+                    void runAction(
+                      'checkin',
+                      onDailyCheckin,
+                      '+3 free credits added.'
+                    )
+                  }
+                  className={`h-8 w-full rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
+                    profile?.dailyCheckin.claimedToday
+                      ? 'bg-[#1B2028] border border-[#2B3139] text-[#0ECB81] cursor-default'
+                      : 'tactile-cta cursor-pointer disabled:opacity-60'
+                  }`}
+                >
+                  {profile?.dailyCheckin.claimedToday ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>Claimed Today</span>
+                    </>
                   ) : (
-                    <a
-                      href={pendingWaUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={handleDirectVerifyClick}
-                      className="h-8 w-full rounded-lg bg-[#181D25] border border-[#2B3139] text-[#F0B90B] text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                    >
-                      <Lock className="w-3 h-3" />
-                      <span>
-                        {verificationStatus === 'PENDING' ? 'Re-Verify' : 'Verify First'}
-                      </span>
-                    </a>
-                  )
-                ) : (
-                  <button
-                    type="button"
-                    disabled={Boolean(profile?.dailyCheckin.claimedToday) || busyAction === 'checkin'}
-                    onClick={() =>
-                      void runAction(
-                        'checkin',
-                        onDailyCheckin,
-                        '+3 free credits added.'
-                      )
-                    }
-                    className={`h-8 w-full rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                      profile?.dailyCheckin.claimedToday
-                        ? 'bg-[#1B2028] border border-[#2B3139] text-[#0ECB81] cursor-default'
-                        : 'tactile-cta cursor-pointer disabled:opacity-60'
-                    }`}
-                  >
-                    {profile?.dailyCheckin.claimedToday ? (
-                      <>
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Claimed Today</span>
-                      </>
-                    ) : (
-                      <span>{busyAction === 'checkin' ? 'Claiming...' : 'Claim +3 Cr'}</span>
-                    )}
-                  </button>
-                )}
+                    <span>{busyAction === 'checkin' ? 'Claiming...' : 'Claim +3 Cr'}</span>
+                  )}
+                </button>
               </div>
             </div>
 
@@ -1043,7 +1128,7 @@ export function ProfilePage({
             <div>
               <div className="px-4 py-2 table-head-surface flex items-center justify-between text-[11px] font-medium text-[#848E9C]">
                 <span>Activity</span>
-                <span>{ledger.length} Entries</span>
+                <span className="font-mono tabular-nums">{ledger.length} Entries</span>
               </div>
 
               {ledger.length === 0 ? (
