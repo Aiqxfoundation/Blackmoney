@@ -207,11 +207,11 @@ export class XXXDetectionEngine {
 
     let summary = 'No recent XXX fake breakout detected.';
     if (status === 'XXX_BULLISH_REVERSAL') {
-      summary = `Bullish XXX detected (false breakdown below lower boundary followed by close back inside). 23.61% confirmation: ${
+      summary = `Bullish XXX detected (false breakdown below lower boundary followed by close back inside). Key zone confirmation: ${
         has2361Confirmation ? 'Yes' : 'Pending'
       }; Volume confirmation: ${hasVolumeConfirmation ? 'Yes' : 'Pending'}.`;
     } else if (status === 'XXX_BEARISH_REVERSAL') {
-      summary = `Bearish XXX detected (false breakout above upper boundary followed by close back inside). 23.61% confirmation: ${
+      summary = `Bearish XXX detected (false breakout above upper boundary followed by close back inside). Key zone confirmation: ${
         has2361Confirmation ? 'Yes' : 'Pending'
       }; Volume confirmation: ${hasVolumeConfirmation ? 'Yes' : 'Pending'}.`;
     } else if (status === 'WICK_ONLY_PENETRATION') {

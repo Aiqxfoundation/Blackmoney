@@ -11,7 +11,6 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type {
-  BlackmoneyPhase,
   ChannelDirection,
   PoolScannerItem,
   PoolScannerResponse,
@@ -134,29 +133,18 @@ function resolveVerdict(
   isBest: boolean,
   isHighProb: boolean
 ): string {
-  const dir = isShort ? 'SHORT' : isLong ? 'LONG' : 'WATCH';
-  const phase: BlackmoneyPhase | undefined = item.blackmoneyPhase;
+  const dir = isShort ? 'SHORT' : isLong ? 'LONG' : 'WAIT';
 
   if (isBest) {
     return `${dir} · READY`;
   }
-  if (
-    item.counterTargetCompleted ||
-    phase === 'COUNTER_TARGET_HIT_BULL_WATCH' ||
-    phase === 'COUNTER_TARGET_HIT_BEAR_WATCH'
-  ) {
-    return 'REVERSAL WATCH';
-  }
   if (item.missedEntry) {
-    return `${dir} · EXTENDED`;
-  }
-  if (item.isRiskyCounterTrade) {
-    return `COUNTER ${dir}`;
+    return 'WAIT · EXTENDED';
   }
   if (isHighProb) {
-    return item.conditions?.triggerConfirmed ? `${dir} · HIGH PROB` : `${dir} · WAIT CLOSE`;
+    return item.conditions?.triggerConfirmed ? `${dir} · READY` : `${dir} · WAIT CLOSE`;
   }
-  return `${dir} · WATCH`;
+  return `${dir} · WAIT CLOSE`;
 }
 
 function resolveItemPalette(item: PoolScannerItem): {
@@ -376,8 +364,8 @@ export function PoolScanner15mPanel({
               </h2>
               <p className="text-xs text-[#848E9C] leading-relaxed">
                 {hasAdvanceAccount
-                  ? 'Switch to Advance mode to scan live 15M pairs with ≥70% Volume Pool, confirmed candle closes, and entry targets.'
-                  : 'Activate Advance Mode to unlock live 15M scanning for confirmed Long and Short setups.'}
+                  ? 'Open Advance access to scan live 15M pairs with ≥70% Volume Pool, confirmed candle closes, and entry targets.'
+                  : 'Activate Advance Access to unlock live 15M scanning for confirmed Long and Short setups.'}
               </p>
             </div>
             {onUnlockAdvance && (
@@ -389,7 +377,7 @@ export function PoolScanner15mPanel({
                 {hasAdvanceAccount ? (
                   <>
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>Switch to Advance</span>
+                    <span>Open Advance</span>
                   </>
                 ) : (
                   <>

@@ -11,7 +11,7 @@ export const HARDCODED_STRATEGY_FIB_MODE: FibOrientationMode = 'USER_SPEC_6C';
 
 const FIB_RATIOS: Array<{ ratio: number; label: string; role: string }> = [
   { ratio: 0, label: '0%', role: 'Previous Channel Extreme' },
-  { ratio: 0.2361, label: '23.61%', role: 'Primary Decision Zone' },
+  { ratio: 0.2361, label: 'Key Entry', role: 'Primary Decision Zone' },
   { ratio: 0.382, label: '38.2%', role: 'First Reversal Milestone' },
   { ratio: 0.5, label: '50%', role: 'Equilibrium (50%)' },
   { ratio: 0.618, label: '61.8%', role: 'Golden Zone (61.8%)' },

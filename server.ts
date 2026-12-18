@@ -1199,15 +1199,16 @@ app.post('/api/analysis/explain', async (req, res) => {
       'Your ONLY job is to translate verified, deterministic mathematical output from the BLACKMONEY strategy engine into clear, plain-English technical analysis for traders and non-technical users.',
       'STRATEGY STRUCTURE:',
       '- The anchor channel is ALWAYS the PREVIOUS completed directional channel (mainChannel), with Fibonacci fitted from Peak to Bottom.',
-      '- If Previous Channel is BEARISH: holding above Main 23.61% & Forming 23.61% keeps Long direction active toward 100% Peak. If price breaks below Forming 23.61% & Main 23.61%: if Forming Pool is healthy (>30%), advise AVOID SHORT until pool drains <=30% or Forming Lower Band breaks with Net Sell leading. If Forming Pool drains <=30% toward 0%, execute a very short-term risky counter-trade Short targeting ONLY the Forming Lower Band; once hit, target is completed—watch bullish reversal/accumulation, or bearish revival toward Main 0% if Forming Lower Band breaks down with Net Sell leading (Long invalid until buyers lead).',
-      '- If Previous Channel is BULLISH: mirror rules symmetrically around Main 23.61%, Forming 23.61%, Bearish Pool (>30% avoid long / <=30% risky counter-long toward Forming Upper Band), and Forming Upper Band breakout with Net Buy leading.',
+      '- If Previous Channel is BEARISH: holding above the Main Entry Zone & Forming Entry Zone keeps Long direction active toward the Peak. If price breaks below both zones: if Forming Pool is healthy (>30%), advise WAIT until pool drains <=30% or Forming Lower Band breaks with Net Sell leading. Watch bullish reversal/accumulation, or bearish revival toward Main Bottom if Forming Lower Band breaks down with Net Sell leading.',
+      '- If Previous Channel is BULLISH: mirror rules symmetrically around the Main Entry Zone, Forming Entry Zone, Bearish Pool, and Forming Upper Band breakout with Net Buy leading.',
       '- Highlight MISSED ENTRY whenever a move has already traveled most of the distance toward its target so users do not chase late entries. Never use "Waiting Mode", "2 Scenarios", or "bias" phrasing.',
       'CRITICAL RULES:',
-      '1. NEVER invent, alter, or override prices, trends, Fibonacci levels, 23.61% zone bounds, channel quality, volumePool percentages, or signal statuses. Always repeat the exact values provided.',
-      '2. NEVER claim guaranteed accuracy, guaranteed profits, or arbitrary confidence percentages.',
-      '3. NEVER call a FORMING or NO SETUP status a CONFIRMED signal.',
-      '4. Do NOT recommend trading bots, wallets, or order execution — this is strictly analysis-only.',
-      '5. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the 23.61% zone, Forming Band, and pool health cleanly.',
+      '1. NEVER invent, alter, or override prices, trends, key entry zone bounds, channel quality, volumePool percentages, or signal statuses. Always repeat the exact values provided.',
+      '2. NEVER mention, expose, or reveal proprietary strategy ratio numbers or internal retracement percentages. Always refer to them simply as "Main Entry Zone", "Forming Entry Zone", or "Key Zone".',
+      '3. NEVER claim guaranteed accuracy, guaranteed profits, or arbitrary confidence percentages.',
+      '4. NEVER call a FORMING or NO SETUP status a CONFIRMED signal.',
+      '5. Do NOT recommend trading bots, wallets, or order execution — this is strictly analysis-only.',
+      '6. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the Key Entry Zone, Forming Band, and pool health cleanly.',
     ].join('\n');
 
     const prompt = `Explain this verified BLACKMONEY strategy engine result clearly:\n${JSON.stringify(body, null, 2)}`;
@@ -1228,16 +1229,16 @@ app.post('/api/analysis/explain', async (req, res) => {
             },
             narrative: {
               type: Type.STRING,
-              description: 'Clear 2-4 sentence explanation matching the mathematical engine results and signal status.',
+              description: 'Clear 2-4 sentence explanation matching the mathematical engine results and signal status without revealing proprietary ratios.',
             },
             conditionsToWatch: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: 'Up to 3 concrete objective conditions from the engine (e.g., 23.61% cross, volume confirmation, candle close).',
+              description: 'Up to 3 concrete objective conditions from the engine (e.g., key zone cross, volume confirmation, candle close).',
             },
             invalidationNote: {
               type: Type.STRING,
-              description: 'Clear invalidation condition based on the 23.61% level and channel boundary.',
+              description: 'Clear invalidation condition based on the key entry zone and channel boundary.',
             },
           },
           required: ['structuredHeader', 'narrative', 'conditionsToWatch', 'invalidationNote'],
@@ -1642,7 +1643,15 @@ async function run15mPoolScan(forceFreshCandles: boolean): Promise<PoolScannerRe
 
         const isDirectional =
           analysis.setupDirection === 'LONG' || analysis.setupDirection === 'SHORT';
-        if (!isDirectional || targetAlreadyHit) {
+        if (
+          !isDirectional ||
+          targetAlreadyHit ||
+          analysis.blackmoney.isRiskyCounterTrade ||
+          analysis.blackmoney.missedEntry ||
+          analysis.blackmoney.phase === 'CONSOLIDATING_FORMING' ||
+          analysis.blackmoney.phase === 'AVOID_SHORT_POOL_HEALTHY' ||
+          analysis.blackmoney.phase === 'AVOID_LONG_POOL_HEALTHY'
+        ) {
           return null;
         }
 
@@ -1660,23 +1669,22 @@ async function run15mPoolScan(forceFreshCandles: boolean): Promise<PoolScannerRe
           alert?.resolvedTargetPrice ?? analysis.primaryTarget ?? strictMainTarget;
         const resolvedStop = alert?.resolvedStopPrice ?? analysis.suggestedStopLoss;
 
-        const poolMet = Boolean(pool.meets70PctThreshold && alert?.poolMet70);
         const triggerConfirmed = Boolean(
-          alert &&
-            (alert.code === 'CONFIRMED_LONG' ||
-              alert.code === 'CONFIRMED_SHORT' ||
-              alert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
-              alert.code === 'FORMING_BREAK_BEARISH_REVIVED' ||
-              (alert.severity === 'CONFIRMED' && alert.closedBeyondEntry))
+          alert && alert.severity === 'CONFIRMED' && alert.closedBeyondEntry
         );
-        const freshWindow = Boolean(
-          !targetAlreadyHit &&
-            !analysis.blackmoney.missedEntry &&
-            !alert?.missedEntry &&
-            analysis.blackmoney.phase !== 'AVOID_SHORT_POOL_HEALTHY' &&
-            analysis.blackmoney.phase !== 'AVOID_LONG_POOL_HEALTHY' &&
-            analysis.blackmoney.phase !== 'CONSOLIDATING_FORMING'
+        const isFormingBreakConfirmed = Boolean(
+          triggerConfirmed &&
+            (alert?.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
+              alert?.code === 'FORMING_BREAK_BEARISH_REVIVED')
         );
+        const poolMet = Boolean(
+          (pool.meets70PctThreshold && alert?.poolMet70) || isFormingBreakConfirmed
+        );
+        if (!poolMet && !triggerConfirmed) {
+          return null;
+        }
+
+        const freshWindow = Boolean(!alert?.missedEntry);
         const riskDefined = Boolean(
           resolvedEntry !== null &&
             resolvedTarget !== null &&
@@ -1744,15 +1752,14 @@ async function run15mPoolScan(forceFreshCandles: boolean): Promise<PoolScannerRe
         const dirWord = analysis.setupDirection === 'LONG' ? 'Long' : 'Short';
 
         const alertHeadline = allConditionsMet
-          ? `BEST ${analysis.setupDirection} ALERT · All Conditions Met`
+          ? `CONFIRMED ${analysis.setupDirection} · Pool & Close Filled`
           : grade === 'HIGH_PROB'
-          ? `High Probability ${dirWord} · ${alert?.chartVerdictTitle || 'Structure Aligned'}`
-          : alert?.chartVerdictTitle || `${dirWord} Setup · Monitoring Trigger`;
+          ? `${dirWord} Wait Close · Pool ${pool.absorptionPct.toFixed(0)}% Ready`
+          : `${dirWord} · Awaiting Key Zone Close`;
 
         const alertMessage = allConditionsMet
-          ? `${symMeta.baseAsset}/USDT met all BLACKMONEY 15M conditions (${pool.absorptionPct.toFixed(1)}% pool, confirmed trigger close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
-          : alert?.advanceBrief ||
-            `${dirWord} setup active on 15M with ${pool.absorptionPct.toFixed(1)}% pool health. Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}.`;
+          ? `${symMeta.baseAsset}/USDT met all BLACKMONEY 15M rules (${pool.absorptionPct.toFixed(1)}% pool, confirmed key zone close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
+          : `${dirWord} watch on 15M (${pool.absorptionPct.toFixed(1)}% pool). Wait for closed candle across ${entryStr} before entering.`;
 
         const item: PoolScannerItem = {
           symbol: symMeta.symbol,

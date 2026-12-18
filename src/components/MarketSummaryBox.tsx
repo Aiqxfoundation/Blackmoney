@@ -55,6 +55,8 @@ interface MarketSummaryBoxProps {
   animateReveal?: boolean;
   advanceTab?: DeskTab;
   onAdvanceTabChange?: (tab: DeskTab) => void;
+  canUseMomentumChecklist?: boolean;
+  onUnlockAdvance?: () => void;
 }
 
 export type DeskTab = 'OVERVIEW' | 'MOMENTUM' | 'CHECKLIST';
@@ -63,36 +65,18 @@ type TradeColorSide = 'LONG' | 'SHORT' | 'NEUTRAL';
 
 function resolveTradeColorSide(
   alertState: StrategyAlertState,
-  analysis: SingleTimeframeAnalysis
+  _analysis: SingleTimeframeAnalysis
 ): TradeColorSide {
+  if (alertState.severity !== 'CONFIRMED') {
+    return 'NEUTRAL';
+  }
   switch (alertState.code) {
     case 'CONFIRMED_LONG':
-    case 'WATCH_LONG':
     case 'FORMING_BREAK_BULLISH_REVIVED':
-    case 'COUNTER_LONG_RISKY':
-    case 'AVOID_SHORT_POOL_HEALTHY':
-    case 'COUNTER_TARGET_HIT_BULL_WATCH':
       return 'LONG';
     case 'CONFIRMED_SHORT':
-    case 'WATCH_SHORT':
     case 'FORMING_BREAK_BEARISH_REVIVED':
-    case 'COUNTER_SHORT_RISKY':
-    case 'AVOID_LONG_POOL_HEALTHY':
-    case 'COUNTER_TARGET_HIT_BEAR_WATCH':
       return 'SHORT';
-    case 'CONSOLIDATING_FORMING':
-      return analysis.trend === 'BEARISH'
-        ? 'LONG'
-        : analysis.trend === 'BULLISH'
-        ? 'SHORT'
-        : 'NEUTRAL';
-    case 'MISSED_ENTRY':
-    case 'INVALIDATED':
-      return analysis.setupDirection === 'SHORT'
-        ? 'SHORT'
-        : analysis.setupDirection === 'LONG'
-        ? 'LONG'
-        : 'NEUTRAL';
     default:
       return 'NEUTRAL';
   }
@@ -162,38 +146,6 @@ function alertBannerTheme(
   iconColor: string;
   verdictColor: string;
 } {
-  if (decisionLabel === 'RISKY SHORT') {
-    return {
-      bg: 'bg-[#F0B90B]/10',
-      text: 'text-[#FCD535]',
-      iconColor: 'text-[#F6465D]',
-      verdictColor: 'text-[#F6465D]',
-    };
-  }
-  if (decisionLabel === 'RISKY LONG') {
-    return {
-      bg: 'bg-[#F0B90B]/10',
-      text: 'text-[#FCD535]',
-      iconColor: 'text-[#0ECB81]',
-      verdictColor: 'text-[#0ECB81]',
-    };
-  }
-  if (decisionLabel === 'MISSED ENTRY') {
-    return {
-      bg: 'bg-[#F0B90B]/10',
-      text: 'text-[#FCD535]',
-      iconColor: 'text-[#F0B90B]',
-      verdictColor: 'text-[#F0B90B]',
-    };
-  }
-  if (decisionLabel === 'WATCH REVERSAL') {
-    return {
-      bg: 'bg-[#F7931A]/10',
-      text: 'text-[#FFB347]',
-      iconColor: 'text-[#F7931A]',
-      verdictColor: 'text-[#F7931A]',
-    };
-  }
   if (severity === 'CONFIRMED') {
     if (decisionLabel === 'SHORT') {
       return {
@@ -218,7 +170,7 @@ function alertBannerTheme(
       verdictColor: 'text-[#F6465D]',
     };
   }
-  if (severity === 'TRAP') {
+  if (severity === 'TRAP' || decisionLabel === 'MISSED ENTRY') {
     return {
       bg: 'bg-[#F0B90B]/10',
       text: 'text-[#FCD535]',
@@ -230,16 +182,13 @@ function alertBannerTheme(
     bg: 'bg-[#10141B]',
     text: 'text-[#EAECEF]',
     iconColor: 'text-[#F0B90B]',
-    verdictColor: decisionLabel.includes('SHORT')
-      ? 'text-[#F6465D]'
-      : decisionLabel.includes('LONG')
-      ? 'text-[#0ECB81]'
-      : 'text-[#F0B90B]',
+    verdictColor: 'text-[#F0B90B]',
   };
 }
 
 function resolvePublicBrief(
   code: StrategyAlertState['code'],
+  severity: StrategyAlertSeverity,
   decisionLabel: string,
   tfLabel: string
 ): {
@@ -247,77 +196,61 @@ function resolvePublicBrief(
   tag: string;
   summary: string;
 } {
-  switch (code) {
-    case 'CONFIRMED_LONG':
-    case 'WATCH_LONG':
-    case 'FORMING_BREAK_BULLISH_REVIVED':
+  if (severity === 'CONFIRMED') {
+    if (code === 'CONFIRMED_LONG' || code === 'FORMING_BREAK_BULLISH_REVIVED') {
       return {
         title: 'Bullish Trend',
-        tag: code === 'WATCH_LONG' ? 'Building' : 'Confirmed',
-        summary: `Buyers lead on ${tfLabel} while support holds.`,
+        tag: 'Confirmed',
+        summary: `Buyers confirmed key entry zone and Pool support on ${tfLabel}.`,
       };
-    case 'CONFIRMED_SHORT':
-    case 'WATCH_SHORT':
-    case 'FORMING_BREAK_BEARISH_REVIVED':
+    }
+    if (code === 'CONFIRMED_SHORT' || code === 'FORMING_BREAK_BEARISH_REVIVED') {
       return {
         title: 'Bearish Trend',
-        tag: code === 'WATCH_SHORT' ? 'Building' : 'Confirmed',
-        summary: `Sellers lead on ${tfLabel} while resistance holds.`,
+        tag: 'Confirmed',
+        summary: `Sellers confirmed key entry zone and Pool pressure on ${tfLabel}.`,
       };
-    case 'COUNTER_LONG_RISKY':
-      return {
-        title: 'Short-Term Bounce',
-        tag: 'Counter Move',
-        summary: `Counter-trend bounce on ${tfLabel}. Keep position size small.`,
-      };
-    case 'COUNTER_SHORT_RISKY':
-      return {
-        title: 'Short-Term Pullback',
-        tag: 'Counter Move',
-        summary: `Counter-trend pullback on ${tfLabel}. Keep position size small.`,
-      };
+    }
+  }
+
+  switch (code) {
     case 'AVOID_SHORT_POOL_HEALTHY':
-      return {
-        title: 'Support Holds',
-        tag: 'Buyers Active',
-        summary: `Buyers defend support on ${tfLabel}. Avoid short entries.`,
-      };
     case 'AVOID_LONG_POOL_HEALTHY':
       return {
-        title: 'Resistance Holds',
-        tag: 'Sellers Active',
-        summary: `Sellers cap resistance on ${tfLabel}. Avoid long entries.`,
+        title: 'Wait · Zone Defended',
+        tag: 'Stay Patient',
+        summary: `Opposite pool holds on ${tfLabel}. Stay patient and do not force an entry.`,
       };
     case 'COUNTER_TARGET_HIT_BULL_WATCH':
     case 'COUNTER_TARGET_HIT_BEAR_WATCH':
       return {
-        title: 'Turning Zone',
-        tag: 'Watch Turn',
-        summary: `Price hit a turning area on ${tfLabel}. Wait for clear direction.`,
+        title: 'Wait · Key Zone Reached',
+        tag: 'Stay Patient',
+        summary: `Price reached a key band on ${tfLabel}. Wait for Pool & candle-close confirmation.`,
       };
     case 'CONSOLIDATING_FORMING':
       return {
-        title: 'Sideways Range',
-        tag: 'Consolidating',
-        summary: `Price is range-bound on ${tfLabel}. Wait for a breakout close.`,
+        title: 'Wait · Between Zones',
+        tag: 'Stay Patient',
+        summary: `Price is between Main and Forming entry zones on ${tfLabel}. Stay patient for a confirmed cross.`,
       };
     case 'MISSED_ENTRY':
       return {
         title: 'Extended Move',
-        tag: 'Late Move',
+        tag: 'Wait Pullback',
         summary: `Move on ${tfLabel} is already far along. Do not chase.`,
       };
     case 'INVALIDATED':
       return {
-        title: decisionLabel,
-        tag: 'Wait',
-        summary: `Prior ${tfLabel} direction failed. Wait for a fresh setup.`,
+        title: `Wait · ${decisionLabel}`,
+        tag: 'Invalidated',
+        summary: `Prior ${tfLabel} zone failed to hold. Wait for a fresh confirmed setup.`,
       };
     default:
       return {
-        title: 'Neutral Range',
-        tag: 'Wait',
-        summary: `No clear trend on ${tfLabel}. Check other timeframes.`,
+        title: 'Wait · Stay Patient',
+        tag: 'Awaiting Confirm',
+        summary: `Waiting on ${tfLabel} for full Pool and key entry candle-close confirmation.`,
       };
   }
 }
@@ -434,24 +367,21 @@ function computePublicMetrics(
       ? 'Recent candles show stronger selling.'
       : 'Buying and selling are evenly balanced.';
 
-  let riskPosture = 'Wait for Close';
-  let riskDetail = 'Wait for candle confirmation.';
+  let riskPosture = 'Wait & Stay Patient';
+  let riskDetail = 'Wait for Pool & key entry candle-close confirmation.';
   if (
-    alertState.code === 'INVALIDATED' ||
+    alertState.severity === 'INVALIDATED' ||
     alertState.code === 'AVOID_SHORT_POOL_HEALTHY' ||
     alertState.code === 'AVOID_LONG_POOL_HEALTHY'
   ) {
     riskPosture = 'Stand Aside';
-    riskDetail = 'Opposite side holds firm. Protect capital.';
+    riskDetail = 'Opposite pool holds firm. Stay patient and protect capital.';
   } else if (alertState.missedEntry) {
     riskPosture = 'Do Not Chase';
-    riskDetail = 'Move is extended. Wait for a pullback.';
-  } else if (alertState.isRiskyCounterTrade) {
-    riskPosture = 'Small Size';
-    riskDetail = 'Counter move only. Keep size small.';
+    riskDetail = 'Move is extended. Wait for a fresh key zone setup.';
   } else if (alertState.severity === 'CONFIRMED') {
     riskPosture = 'Confirmed';
-    riskDetail = 'Trend and candle close align.';
+    riskDetail = 'Pool, volume, and key entry candle close align.';
   }
 
   const isConfirmedTrade = alertState.severity === 'CONFIRMED';
@@ -473,9 +403,9 @@ function computePublicMetrics(
       ? 'WARN'
       : 'WAIT';
   const windowState: CheckStatus =
-    isConfirmedTrade && !alertState.missedEntry && !alertState.isRiskyCounterTrade
+    isConfirmedTrade && !alertState.missedEntry
       ? 'PASS'
-      : alertState.missedEntry || alertState.isRiskyCounterTrade
+      : alertState.missedEntry
       ? 'WARN'
       : 'WAIT';
 
@@ -541,10 +471,10 @@ function computePublicMetrics(
 
   const shiftTrigger =
     alertState.chartDirection === 'UP'
-      ? 'Close below support shifts setup to Wait.'
+      ? 'Close below key support invalidates setup.'
       : alertState.chartDirection === 'DOWN'
-      ? 'Reclaim with buying shifts setup to Wait.'
-      : 'Close outside range sets next direction.';
+      ? 'Reclaim above key resistance invalidates setup.'
+      : 'Closed candle beyond Main/Forming key zone + Pool confirmation triggers entry.';
 
   return {
     rangePct,
@@ -590,11 +520,17 @@ export function MarketSummaryBox({
   animateReveal = false,
   advanceTab: controlledAdvanceTab,
   onAdvanceTabChange,
+  canUseMomentumChecklist = true,
+  onUnlockAdvance,
 }: MarketSummaryBoxProps) {
-  const [publicTab, setPublicTab] = useState<DeskTab>('OVERVIEW');
   const [internalAdvanceTab, setInternalAdvanceTab] = useState<DeskTab>('OVERVIEW');
-  const advanceTab = controlledAdvanceTab ?? internalAdvanceTab;
+  const rawAdvanceTab = controlledAdvanceTab ?? internalAdvanceTab;
+  const advanceTab: DeskTab = canUseMomentumChecklist ? rawAdvanceTab : 'OVERVIEW';
   const handleSelectAdvanceTab = (tab: DeskTab) => {
+    if (!canUseMomentumChecklist && tab !== 'OVERVIEW') {
+      onUnlockAdvance?.();
+      return;
+    }
     setInternalAdvanceTab(tab);
     onAdvanceTabChange?.(tab);
   };
@@ -641,17 +577,20 @@ export function MarketSummaryBox({
       : 'bg-[#F0B90B]';
 
   // ==========================
-  // PUBLIC MODE (3 TABS + MINIMAL GRIDS)
+  // UNVERIFIED PUBLIC VIEW (OVERVIEW ONLY — NO STRATEGY POOLS, MOMENTUM, OR CHECKLIST)
   // ==========================
   if (!effectiveAdvanceMode) {
-    const brief = resolvePublicBrief(alertState.code, alertState.decisionLabel, tfLabel);
+    const brief = resolvePublicBrief(
+      alertState.code,
+      alertState.severity,
+      alertState.decisionLabel,
+      tfLabel
+    );
     const metrics = computePublicMetrics(candles, currentPrice, analysis, alertState);
-    const publicTickedCount = metrics.checklist.filter((c) => c.status === 'PASS').length;
-    const isPublicAllConfirmed = publicTickedCount === metrics.checklist.length;
 
     return (
       <section
-        aria-label="Public Market Brief Desk"
+        aria-label="Public View Overview"
         className={`w-full min-w-0 slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139] ${
           animateReveal ? 'bm-reveal-row bm-d-0' : ''
         }`}
@@ -703,34 +642,11 @@ export function MarketSummaryBox({
           </div>
         </div>
 
-        {/* 3 Clean Tabs */}
+        {/* Public View Status Strip */}
         <div className="px-4 py-2 bg-[#14181F] flex items-center justify-between gap-2">
-          <div className="flex items-center recessed-well p-1 rounded-lg gap-0.5 shrink-0">
-            {(
-              [
-                ['OVERVIEW', 'Overview', Compass],
-                ['MOMENTUM', 'Momentum', Gauge],
-                ['CHECKLIST', 'Checklist', ListChecks],
-              ] as Array<[DeskTab, string, typeof Compass]>
-            ).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setPublicTab(key)}
-                className={`h-7 px-2.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                  publicTab === key
-                    ? 'tactile-key text-[#EAECEF] font-semibold'
-                    : 'text-[#848E9C] hover:text-[#EAECEF]'
-                }`}
-              >
-                <Icon
-                  className={`w-3 h-3 shrink-0 ${
-                    publicTab === key ? 'text-[#F0B90B]' : 'text-[#848E9C]'
-                  }`}
-                />
-                <span>{label}</span>
-              </button>
-            ))}
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EAECEF]">
+            <Compass className="w-3 h-3 text-[#F0B90B] shrink-0" />
+            <span>Public View</span>
           </div>
 
           <span className={`text-[11px] font-mono font-semibold truncate ${theme.verdictColor}`}>
@@ -738,268 +654,74 @@ export function MarketSummaryBox({
           </span>
         </div>
 
-        {/* Public Tab 1: Overview */}
-        {publicTab === 'OVERVIEW' && (
-          <div className="divide-y divide-[#2B3139]">
-            <div className={`px-4 py-3.5 space-y-1 ${theme.bg}`}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
-                  Market Brief
-                </span>
-                <span className="text-[11px] font-mono text-[#848E9C]">{brief.tag}</span>
-              </div>
-
-              <div
-                className={`flex items-center gap-2 text-lg font-display font-bold tracking-tight ${theme.verdictColor}`}
-              >
-                {renderSignalDirectionIcon(alertState.chartDirection, 'w-4 h-4 shrink-0')}
-                <span>{brief.title}</span>
-              </div>
-
-              <p className="text-xs text-[#B7BDC6] leading-snug">{brief.summary}</p>
-            </div>
-
-            <div className="grid grid-cols-3 divide-x divide-[#2B3139] bg-[#14181F] text-xs">
-              <div className="px-3.5 py-3 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Signal
-                </div>
-                <div className={`font-display font-bold text-sm ${theme.verdictColor}`}>
-                  {alertState.publicDecisionLabel}
-                </div>
-                <div className="text-[11px] text-[#848E9C] leading-snug">
-                  {alertState.severity === 'CONFIRMED'
-                    ? 'Confirmed'
-                    : alertState.isRiskyCounterTrade
-                    ? 'Counter'
-                    : alertState.missedEntry
-                    ? 'Extended'
-                    : 'Waiting'}
-                </div>
-              </div>
-
-              <div className="px-3.5 py-3 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Trend Alignment
-                </div>
-                <div className="font-display font-bold text-sm text-[#EAECEF]">
-                  {metrics.alignmentStatus}
-                </div>
-                <div className="text-[11px] text-[#848E9C] leading-snug truncate">
-                  {metrics.mainTrendLabel} · {metrics.shortTermLabel}
-                </div>
-              </div>
-
-              <div className="px-3.5 py-3 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Candle Status
-                </div>
-                <div className="font-display font-bold text-sm text-[#EAECEF]">
-                  {analysis.candleCloseConfirmed ? 'Closed' : 'Live'}
-                </div>
-                <div className="text-[11px] font-mono tabular-nums text-[#848E9C] leading-snug">
-                  {tfLabel} · {metrics.sessionBars} bars
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 divide-x divide-[#2B3139] bg-[#10141B] text-xs">
-              <div className="px-4 py-3 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                    24-Bar Range Position
-                  </span>
-                  <span className="font-mono tabular-nums text-[11px] font-semibold text-[#EAECEF]">
-                    {metrics.rangePct.toFixed(0)}%
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#EAECEF]">
-                    {metrics.rangeZoneLabel}
-                  </span>
-                  <span
-                    className={`font-mono tabular-nums text-[11px] font-medium ${
-                      metrics.sessionChangePct >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'
-                    }`}
-                  >
-                    {metrics.sessionChangePct >= 0 ? '+' : ''}
-                    {metrics.sessionChangePct.toFixed(2)}%
-                  </span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-[#1E2329] overflow-hidden">
-                  <div
-                    className={`h-full ${rangeBarFillClass}`}
-                    style={{ width: `${Math.max(4, Math.min(100, metrics.rangePct))}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="px-4 py-3 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Suggested Action
-                </div>
-                <div className="text-xs font-semibold text-[#F0B90B]">{metrics.riskPosture}</div>
-                <p className="text-[11px] text-[#B7BDC6] leading-snug">{metrics.riskDetail}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Public Tab 2: Momentum */}
-        {publicTab === 'MOMENTUM' && (
-          <div className="divide-y divide-[#2B3139]">
-            <div className="grid grid-cols-3 divide-x divide-[#2B3139] bg-[#14181F] text-xs">
-              <div className="px-3.5 py-3.5 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Move Stage
-                </div>
-                <div
-                  className={`font-display font-bold text-sm ${
-                    metrics.maturityLabel === 'Late Move'
-                      ? 'text-[#F0B90B]'
-                      : metrics.maturityLabel === 'Early Stage'
-                      ? confirmTextClass
-                      : 'text-[#EAECEF]'
-                  }`}
-                >
-                  {metrics.maturityLabel}
-                </div>
-                <div className="text-[11px] font-mono tabular-nums text-[#848E9C] leading-snug">
-                  {metrics.maturitySub}
-                </div>
-              </div>
-
-              <div className="px-3.5 py-3.5 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Price Swings
-                </div>
-                <div className="font-display font-bold text-sm text-[#EAECEF]">
-                  {metrics.volatilityLabel}
-                </div>
-                <div className="text-[11px] font-mono tabular-nums text-[#848E9C] leading-snug">
-                  {metrics.atrPct.toFixed(2)}% avg
-                </div>
-              </div>
-
-              <div className="px-3.5 py-3.5 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Trading Volume
-                </div>
-                <div className="font-display font-bold text-sm text-[#EAECEF]">
-                  {metrics.paceLabel}
-                </div>
-                <div className="text-[11px] font-mono tabular-nums text-[#848E9C] leading-snug">
-                  {metrics.paceRatio.toFixed(2)}x avg
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 divide-x divide-[#2B3139] bg-[#10141B] text-xs">
-              <div className="px-4 py-3.5 space-y-1">
-                <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  <Activity className="w-3 h-3 text-[#F0B90B] shrink-0" />
-                  <span>Buying vs Selling</span>
-                </div>
-                <div
-                  className={`text-sm font-display font-bold ${
-                    metrics.flowTiltLabel.includes('Buyer')
-                      ? 'text-[#0ECB81]'
-                      : metrics.flowTiltLabel.includes('Seller')
-                      ? 'text-[#F6465D]'
-                      : 'text-[#EAECEF]'
-                  }`}
-                >
-                  {metrics.flowTiltLabel}
-                </div>
-                <p className="text-[11px] text-[#B7BDC6] leading-snug">
-                  {metrics.flowTiltDetail}
-                </p>
-              </div>
-
-              <div className="px-4 py-3.5 space-y-1">
-                <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  <ShieldAlert className="w-3 h-3 text-[#F0B90B] shrink-0" />
-                  <span>Risk Guide</span>
-                </div>
-                <div className="text-sm font-display font-bold text-[#F0B90B]">
-                  {metrics.riskPosture}
-                </div>
-                <p className="text-[11px] text-[#B7BDC6] leading-snug">{metrics.riskDetail}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Public Tab 3: Checklist */}
-        {publicTab === 'CHECKLIST' && (
-          <div className="divide-y divide-[#2B3139]">
-            <div className="px-4 py-2 bg-[#14181F] flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-medium text-[#848E9C]">Signal Checks</span>
-              <span
-                className={`font-mono font-semibold tabular-nums ${
-                  isPublicAllConfirmed ? confirmTextClass : 'text-[#EAECEF]'
-                }`}
-              >
-                {publicTickedCount}/{metrics.checklist.length}{' '}
-                {isPublicAllConfirmed && tradeSide === 'SHORT'
-                  ? 'Confirmed Short'
-                  : isPublicAllConfirmed && tradeSide === 'LONG'
-                  ? 'Confirmed Long'
-                  : 'Confirmed'}
+        <div className="divide-y divide-[#2B3139]">
+          <div className={`px-4 py-3.5 space-y-1 ${theme.bg}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
+                Market Brief
               </span>
+              <span className="text-[11px] font-mono text-[#848E9C]">{brief.tag}</span>
             </div>
 
-            <div className="divide-y divide-[#2B3139] bg-[#14181F] text-xs">
-              {metrics.checklist.map((item) => (
-                <div key={item.id} className="px-4 py-2.5 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="pt-0.5">{renderCheckBox(item.status, tradeSide)}</div>
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="font-semibold text-[#EAECEF] truncate">{item.title}</div>
-                      <p className="text-[11px] text-[#848E9C] leading-snug">{item.detail}</p>
-                    </div>
-                  </div>
-                  <span
-                    className={`text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 ${
-                      item.status === 'PASS'
-                        ? confirmTextClass
-                        : item.status === 'WARN'
-                        ? 'text-[#F0B90B]'
-                        : 'text-[#848E9C]'
-                    }`}
-                  >
-                    {item.statusLabel}
-                  </span>
-                </div>
-              ))}
+            <div
+              className={`flex items-center gap-2 text-lg font-display font-bold tracking-tight ${theme.verdictColor}`}
+            >
+              {renderSignalDirectionIcon(alertState.chartDirection, 'w-4 h-4 shrink-0')}
+              <span>{brief.title}</span>
             </div>
 
-            <div className="grid grid-cols-2 divide-x divide-[#2B3139] bg-[#10141B] text-xs">
-              <div className="px-4 py-3 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  What Changes This View
-                </div>
-                <p className="text-[11px] text-[#B7BDC6] leading-snug">
-                  {metrics.shiftTrigger}
-                </p>
+            <p className="text-xs text-[#B7BDC6] leading-snug">{brief.summary}</p>
+          </div>
+
+          <div className="grid grid-cols-3 divide-x divide-[#2B3139] bg-[#14181F] text-xs">
+            <div className="px-3.5 py-3 space-y-1">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+                Signal
               </div>
+              <div className={`font-display font-bold text-sm ${theme.verdictColor}`}>
+                {alertState.publicDecisionLabel}
+              </div>
+              <div className="text-[11px] text-[#848E9C] leading-snug">
+                {alertState.severity === 'CONFIRMED'
+                  ? 'Confirmed'
+                  : alertState.isRiskyCounterTrade
+                  ? 'Counter'
+                  : alertState.missedEntry
+                  ? 'Extended'
+                  : 'Waiting'}
+              </div>
+            </div>
 
-              <div className="px-4 py-3 space-y-1">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Timeframe Tip
-                </div>
-                <p className="text-[11px] text-[#B7BDC6] leading-snug">
-                  Compare 15M, 1H, 4H, and 1D together for clearer direction.
-                </p>
+            <div className="px-3.5 py-3 space-y-1">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+                Trend Alignment
+              </div>
+              <div className="font-display font-bold text-sm text-[#EAECEF]">
+                {metrics.alignmentStatus}
+              </div>
+              <div className="text-[11px] text-[#848E9C] leading-snug truncate">
+                {metrics.mainTrendLabel} · {metrics.shortTermLabel}
+              </div>
+            </div>
+
+            <div className="px-3.5 py-3 space-y-1">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+                Candle Status
+              </div>
+              <div className="font-display font-bold text-sm text-[#EAECEF]">
+                {analysis.candleCloseConfirmed ? 'Closed' : 'Live'}
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-[#848E9C] leading-snug">
+                {tfLabel} · {metrics.sessionBars} bars
               </div>
             </div>
           </div>
-        )}
+        </div>
 
-        {/* Public Footer */}
+        {/* Public View Footer */}
         <div className="px-4 py-2 bg-[#10141B] text-[11px] text-[#848E9C] flex items-center justify-between gap-2">
-          <span>Public Market Brief · Overlays &amp; Pools Hidden</span>
-          <span className="text-[#F0B90B] font-medium">Switch to Advance for Full Levels</span>
+          <span>Public View · Verify account for full Overview</span>
+          <span className="text-[#F0B90B] font-medium">Upgrade for Full Access</span>
         </div>
       </section>
     );
@@ -1144,39 +866,33 @@ export function MarketSummaryBox({
     (alertState.code === 'FORMING_BREAK_BEARISH_REVIVED' ||
       alertState.code === 'FORMING_BREAK_BULLISH_REVIVED');
 
-  // Checklist — every step verifies its actual condition (no fake overrides)
+  // Checklist — every step verifies its actual condition strictly (Wait until confirmed)
   const setupCheckStatus: CheckStatus =
     alertState.severity === 'INVALIDATED'
       ? 'WARN'
-      : isConfirmedTrade ||
-        (analysis.setupDirection !== 'NONE' &&
-          alertState.code !== 'AVOID_SHORT_POOL_HEALTHY' &&
-          alertState.code !== 'AVOID_LONG_POOL_HEALTHY' &&
-          alertState.code !== 'CONSOLIDATING_FORMING' &&
-          alertState.code !== 'COUNTER_TARGET_HIT_BEAR_WATCH' &&
-          alertState.code !== 'COUNTER_TARGET_HIT_BULL_WATCH')
+      : isConfirmedTrade
       ? 'PASS'
       : 'WAIT';
 
-  const candleCheckStatus: CheckStatus = alertState.closedBeyondEntry
-    ? 'PASS'
-    : alertState.severity === 'INVALIDATED'
-    ? 'WARN'
-    : 'WAIT';
+  const candleCheckStatus: CheckStatus =
+    isConfirmedTrade || alertState.closedBeyondEntry
+      ? 'PASS'
+      : alertState.severity === 'INVALIDATED'
+      ? 'WARN'
+      : 'WAIT';
 
   const poolCheckStatus: CheckStatus =
     alertState.poolMet70 || isFormingBreakFlowConfirmed
       ? 'PASS'
       : alertState.code === 'AVOID_SHORT_POOL_HEALTHY' ||
-        alertState.code === 'AVOID_LONG_POOL_HEALTHY' ||
-        (alertState.isRiskyCounterTrade && !alertState.poolMet70)
+        alertState.code === 'AVOID_LONG_POOL_HEALTHY'
       ? 'WARN'
       : 'WAIT';
 
   const timingCheckStatus: CheckStatus =
-    isConfirmedTrade && !alertState.missedEntry && !alertState.isRiskyCounterTrade
+    isConfirmedTrade && !alertState.missedEntry
       ? 'PASS'
-      : alertState.missedEntry || alertState.isRiskyCounterTrade
+      : alertState.missedEntry
       ? 'WARN'
       : 'WAIT';
 
@@ -1190,16 +906,14 @@ export function MarketSummaryBox({
     statusLabel: string;
   }> = [
     {
-      title: 'Channel & Trend',
+      title: 'Channel & Key Zone',
       detail: `${analysis.trend} → ${analysis.formingTrend} (${analysis.setupType})`,
       status: setupCheckStatus,
       statusLabel:
         setupCheckStatus === 'PASS'
-          ? alertState.isRiskyCounterTrade
-            ? 'Counter'
-            : 'Aligned'
+          ? 'Aligned'
           : setupCheckStatus === 'WARN'
-          ? 'Failed'
+          ? 'Invalid'
           : 'Waiting',
     },
     {
@@ -1235,21 +949,17 @@ export function MarketSummaryBox({
       title: 'Entry Timing',
       detail: alertState.missedEntry
         ? `${moveProgressInt}% moved — do not chase`
-        : alertState.isRiskyCounterTrade
-        ? 'Counter move — keep size small'
         : isConfirmedTrade
         ? `Clean window (${moveProgressInt}% moved)`
         : isWatchTrigger
-        ? `Pending close ${alertState.entryPriceLabel}`
-        : 'Stand aside until trigger hits',
+        ? `Stay patient — pending Pool & close ${alertState.entryPriceLabel}`
+        : 'Wait between zones until Pool & cross confirm',
       status: timingCheckStatus,
       statusLabel:
         timingCheckStatus === 'PASS'
           ? 'Valid'
           : timingCheckStatus === 'WARN'
-          ? alertState.missedEntry
-            ? 'Too Late'
-            : 'Risky'
+          ? 'Too Late'
           : 'Waiting',
     },
   ];
@@ -1359,25 +1069,40 @@ export function MarketSummaryBox({
               ['MOMENTUM', 'Momentum', Gauge],
               ['CHECKLIST', 'Checklist', ListChecks],
             ] as Array<[DeskTab, string, typeof Compass]>
-          ).map(([key, label, Icon]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => handleSelectAdvanceTab(key)}
-              className={`h-7 px-2.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                advanceTab === key
-                  ? 'tactile-key text-[#EAECEF] font-semibold'
-                  : 'text-[#848E9C] hover:text-[#EAECEF]'
-              }`}
-            >
-              <Icon
-                className={`w-3 h-3 shrink-0 ${
-                  advanceTab === key ? 'text-[#F0B90B]' : 'text-[#848E9C]'
+          ).map(([key, label, Icon]) => {
+            const isLockedTab = !canUseMomentumChecklist && key !== 'OVERVIEW';
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleSelectAdvanceTab(key)}
+                title={
+                  isLockedTab
+                    ? `Advance Feature · Upgrade to unlock ${label}`
+                    : label
+                }
+                className={`h-7 px-2.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  advanceTab === key
+                    ? 'tactile-key text-[#EAECEF] font-semibold'
+                    : isLockedTab
+                    ? 'text-[#6C7582] hover:text-[#FCD535]'
+                    : 'text-[#848E9C] hover:text-[#EAECEF]'
                 }`}
-              />
-              <span>{label}</span>
-            </button>
-          ))}
+              >
+                <Icon
+                  className={`w-3 h-3 shrink-0 ${
+                    advanceTab === key
+                      ? 'text-[#F0B90B]'
+                      : isLockedTab
+                      ? 'text-[#6C7582]'
+                      : 'text-[#848E9C]'
+                  }`}
+                />
+                <span>{label}</span>
+                {isLockedTab && <Lock className="w-2.5 h-2.5 text-[#F0B90B] shrink-0" />}
+              </button>
+            );
+          })}
         </div>
 
         <div className="text-[11px] font-mono tabular-nums flex items-center gap-1.5 truncate">
@@ -1448,11 +1173,11 @@ export function MarketSummaryBox({
               </div>
               <div
                 className={`text-sm font-mono font-bold tabular-nums whitespace-nowrap ${
-                  analysis.setupDirection === 'SHORT'
+                  isConfirmedTrade && analysis.setupDirection === 'SHORT'
                     ? 'text-[#F6465D]'
-                    : analysis.setupDirection === 'LONG'
+                    : isConfirmedTrade && analysis.setupDirection === 'LONG'
                     ? 'text-[#0ECB81]'
-                    : 'text-[#EAECEF]'
+                    : 'text-[#F0B90B]'
                 }`}
               >
                 {alertState.entryPriceLabel}
@@ -1470,7 +1195,13 @@ export function MarketSummaryBox({
               <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C] truncate">
                 {alertState.stopRowLabel}
               </div>
-              <div className="text-sm font-mono font-bold tabular-nums text-[#F6465D] whitespace-nowrap">
+              <div
+                className={`text-sm font-mono font-bold tabular-nums whitespace-nowrap ${
+                  alertState.stopLabel === 'Wait Confirmation' || alertState.stopLabel === '—'
+                    ? 'text-[#848E9C]'
+                    : 'text-[#F6465D]'
+                }`}
+              >
                 {alertState.stopLabel}
               </div>
               <div className="text-[11px] font-mono tabular-nums text-[#F0B90B] truncate">
@@ -1487,14 +1218,22 @@ export function MarketSummaryBox({
                 <span className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C] truncate">
                   {alertState.targetColumnTitle}
                 </span>
-                {expectedTargetMovePct !== null && Number.isFinite(expectedTargetMovePct) && (
-                  <span className="text-[11px] font-mono tabular-nums font-semibold text-[#0ECB81] shrink-0">
-                    {expectedTargetMovePct >= 0 ? '+' : ''}
-                    {expectedTargetMovePct.toFixed(2)}%
-                  </span>
-                )}
+                {isConfirmedTrade &&
+                  expectedTargetMovePct !== null &&
+                  Number.isFinite(expectedTargetMovePct) && (
+                    <span className="text-[11px] font-mono tabular-nums font-semibold text-[#0ECB81] shrink-0">
+                      {expectedTargetMovePct >= 0 ? '+' : ''}
+                      {expectedTargetMovePct.toFixed(2)}%
+                    </span>
+                  )}
               </div>
-              <div className="text-sm font-mono font-bold tabular-nums text-[#0ECB81] whitespace-nowrap">
+              <div
+                className={`text-sm font-mono font-bold tabular-nums whitespace-nowrap ${
+                  alertState.targetLabel === 'Wait Confirmation' || alertState.targetLabel === '—'
+                    ? 'text-[#848E9C]'
+                    : 'text-[#0ECB81]'
+                }`}
+              >
                 {alertState.targetLabel}
               </div>
               <div className="text-[11px] font-mono tabular-nums text-[#848E9C] truncate">
@@ -1598,7 +1337,7 @@ export function MarketSummaryBox({
       )}
 
       {/* ADVANCE TAB 2: MOMENTUM (CLEAN STRUCTURED POOL BREAKDOWN & FULL-WIDTH METER) */}
-      {advanceTab === 'MOMENTUM' && (
+      {canUseMomentumChecklist && advanceTab === 'MOMENTUM' && (
         <div className="divide-y divide-[#2B3139]">
           {/* 3-Column Metrics Header */}
           <div className="grid grid-cols-3 divide-x divide-[#2B3139] bg-[#14181F] text-xs">
@@ -1847,7 +1586,7 @@ export function MarketSummaryBox({
       )}
 
       {/* ADVANCE TAB 3: CHECKLIST (Red Ticks for Short · Green Ticks for Long) */}
-      {advanceTab === 'CHECKLIST' && (
+      {canUseMomentumChecklist && advanceTab === 'CHECKLIST' && (
         <div className="divide-y divide-[#2B3139]">
           <div className="px-4 py-2 bg-[#14181F] flex items-center justify-between gap-2 text-[11px]">
             <span className="font-medium text-[#848E9C]">Trade Checklist</span>
@@ -1931,13 +1670,18 @@ export function MarketSummaryBox({
         </div>
       )}
 
-      {/* Advance Footer */}
+      {/* Desk Footer */}
       <div className="px-4 py-2 bg-[#10141B] text-[11px] text-[#848E9C] flex items-center justify-between gap-2">
         <span>
-          Advance Desk · {analysis.trend} → {analysis.formingTrend}
+          {canUseMomentumChecklist ? 'Advance Desk' : 'Overview Desk'} · {analysis.trend} →{' '}
+          {analysis.formingTrend}
         </span>
         <span className="font-mono text-[#EAECEF]">
-          {analysis.candleCloseConfirmed ? 'Closed Candle Confirmed' : 'Live Candle Updating'}
+          {canUseMomentumChecklist
+            ? analysis.candleCloseConfirmed
+              ? 'Closed Candle Confirmed'
+              : 'Live Candle Updating'
+            : 'Upgrade for Overlays, Momentum & Checklist'}
         </span>
       </div>
     </section>

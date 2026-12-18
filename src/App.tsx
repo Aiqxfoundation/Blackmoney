@@ -109,33 +109,34 @@ const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
 function getPublicSignalLabel(
   alert: ReturnType<typeof evaluateLiveStrategyAlert>
 ): string {
-  if (!alert) return 'Neutral · Wait';
+  if (!alert) return 'Wait · Stay Patient';
+  if (alert.severity === 'CONFIRMED') {
+    if (
+      alert.code === 'CONFIRMED_LONG' ||
+      alert.code === 'FORMING_BREAK_BULLISH_REVIVED'
+    ) {
+      return 'Bullish Trend · Confirmed';
+    }
+    if (
+      alert.code === 'CONFIRMED_SHORT' ||
+      alert.code === 'FORMING_BREAK_BEARISH_REVIVED'
+    ) {
+      return 'Bearish Trend · Confirmed';
+    }
+  }
   switch (alert.code) {
-    case 'CONFIRMED_LONG':
-    case 'WATCH_LONG':
-    case 'FORMING_BREAK_BULLISH_REVIVED':
-      return 'Bullish Trend · Upward';
-    case 'CONFIRMED_SHORT':
-    case 'WATCH_SHORT':
-    case 'FORMING_BREAK_BEARISH_REVIVED':
-      return 'Bearish Trend · Downward';
-    case 'COUNTER_LONG_RISKY':
-      return 'Counter Move · Bounce';
-    case 'COUNTER_SHORT_RISKY':
-      return 'Counter Move · Pullback';
+    case 'INVALIDATED':
+      return 'Setup Invalidated · Wait';
     case 'AVOID_SHORT_POOL_HEALTHY':
-      return 'Support Holding · Avoid Short';
+      return 'Support Holds · Wait';
     case 'AVOID_LONG_POOL_HEALTHY':
-      return 'Resistance Holding · Avoid Long';
-    case 'COUNTER_TARGET_HIT_BULL_WATCH':
-    case 'COUNTER_TARGET_HIT_BEAR_WATCH':
-      return 'Turning Zone · Watch';
+      return 'Resistance Holds · Wait';
     case 'CONSOLIDATING_FORMING':
-      return 'Sideways · Narrow Range';
+      return 'Between Zones · Wait';
     case 'MISSED_ENTRY':
-      return 'Late Move · Extended';
+      return 'Late Move · Wait';
     default:
-      return 'Neutral · Wait';
+      return 'Wait · Stay Patient';
   }
 }
 
@@ -245,7 +246,6 @@ export default function App() {
     }
   });
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<'PUBLIC' | 'ADVANCE'>('PUBLIC');
 
   // Secret Admin Console State (8-tap trigger active ONLY when hardcoded admin is signed in)
   const [adminToken, setAdminToken] = useState<string | null>(null);
@@ -281,7 +281,17 @@ export default function App() {
     formatUtcResetCountdown(getMsUntilNextUtcReset())
   );
 
-  const effectiveAdvanceMode = Boolean(authUser?.premiumActive && viewMode === 'ADVANCE');
+  const isAdvanceUser = Boolean(authUser?.premiumActive || authUser?.unlimitedAccess);
+  const isVerifiedUser = Boolean(
+    authUser?.isVerified ||
+      authUser?.verificationStatus === 'VERIFIED' ||
+      authUser?.isAdmin ||
+      isAdvanceUser
+  );
+  const canSeeFullOverview = isVerifiedUser;
+  const canUseOverlays = isAdvanceUser;
+  const canUseMomentumChecklist = isAdvanceUser;
+  const effectiveAdvanceMode = isAdvanceUser;
 
   useEffect(() => {
     let active = true;
@@ -291,9 +301,6 @@ export default function App() {
         if (res.user) {
           if (res.token) setAuthToken(res.token);
           setAuthUser(res.user);
-          if (res.user.premiumActive) {
-            setViewMode('ADVANCE');
-          }
         } else if (referralCodeFromUrl) {
           setAccessModalTab('signup');
           setAccessModalOpen(true);
@@ -324,10 +331,7 @@ export default function App() {
   const handleSessionUpdated = useCallback((res: AuthSessionResponse) => {
     if (res.token) setAuthToken(res.token);
     setAuthUser(res.user);
-    if (res.user?.premiumActive) {
-      setViewMode('ADVANCE');
-    } else {
-      setViewMode('PUBLIC');
+    if (!res.user?.premiumActive && !res.user?.unlimitedAccess) {
       setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
     }
     if (!res.user?.isAdmin) {
@@ -343,7 +347,6 @@ export default function App() {
     setAdminToken(null);
     setAdminPanelOpen(false);
     brandTapCountRef.current = 0;
-    setViewMode('PUBLIC');
     setWorkspaceView('CHART');
     setProfileTab('TASKS');
     setProfileData(null);
@@ -1493,7 +1496,7 @@ export default function App() {
     persistTrackedRecord,
   ]);
 
-  // Emit brief live alert toasts only on state transitions for Advance Mode active timeframes
+  // Emit brief live alert toasts strictly for CONFIRMED or INVALIDATED transitions (never on WAIT / between-zones noise)
   useEffect(() => {
     const pairKey = `${selectedSymbol}:${timeframe}`;
     if (!effectiveAdvanceMode || !isTimeframeTrackingActive || !liveAlert) {
@@ -1507,14 +1510,16 @@ export default function App() {
     }
     if (prevSig !== liveAlert.stateKey) {
       lastAlertSignatureByPairRef.current[pairKey] = liveAlert.stateKey;
-      pushAlertToast({
-        symbol: selectedSymbol,
-        timeframe,
-        severity: liveAlert.severity,
-        kind: 'SIGNAL',
-        title: liveAlert.toastTitle,
-        message: liveAlert.toastMessage,
-      });
+      if (liveAlert.severity === 'CONFIRMED' || liveAlert.severity === 'INVALIDATED') {
+        pushAlertToast({
+          symbol: selectedSymbol,
+          timeframe,
+          severity: liveAlert.severity,
+          kind: 'SIGNAL',
+          title: liveAlert.toastTitle,
+          message: liveAlert.toastMessage,
+        });
+      }
     }
   }, [
     effectiveAdvanceMode,
@@ -1830,42 +1835,14 @@ export default function App() {
         {/* Zone 2: View Mode, Book & Account Controls */}
         <div className="flex items-center gap-1 shrink-0">
 
-          {authUser?.premiumActive ? (
-            <div className="flex items-center gap-1">
-              <div className="flex items-center recessed-well p-0.5 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGuideOpen(false);
-                    setViewMode('PUBLIC');
-                    setOverlaysMenuOpen(false);
-                    setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
-                  }}
-                  className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    viewMode === 'PUBLIC'
-                      ? 'tactile-key text-[#EAECEF] font-semibold'
-                      : 'text-[#848E9C] hover:text-[#EAECEF]'
-                  }`}
-                >
-                  Public
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGuideOpen(false);
-                    setViewMode('ADVANCE');
-                  }}
-                  className={`h-7 px-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
-                    viewMode === 'ADVANCE'
-                      ? 'tactile-key text-[#F0B90B] font-semibold'
-                      : 'text-[#848E9C] hover:text-[#EAECEF]'
-                  }`}
-                >
-                  <ShieldCheck className="w-3 h-3 shrink-0" />
-                  <span>Advance</span>
-                </button>
-              </div>
-            </div>
+          {isAdvanceUser ? (
+            <span
+              title="Advance access active"
+              className="h-7 px-2.5 rounded-lg recessed-well text-[11px] font-semibold text-[#F0B90B] inline-flex items-center gap-1 whitespace-nowrap shrink-0 select-none"
+            >
+              <ShieldCheck className="w-3 h-3 shrink-0" />
+              <span>Advance</span>
+            </span>
           ) : authUser ? (
             <button
               type="button"
@@ -1925,7 +1902,7 @@ export default function App() {
           selectedSymbol={selectedSymbol}
           favorites={favorites}
           recentSymbols={recentSymbols}
-          backgroundSummaries={effectiveAdvanceMode ? backgroundSummaries : {}}
+          backgroundSummaries={canSeeFullOverview ? backgroundSummaries : {}}
           onSelectSymbol={handleSelectSymbol}
           onResolveAndSelectSymbol={handleResolveAndSelectSymbol}
           onToggleFavorite={handleToggleFavorite}
@@ -2060,14 +2037,11 @@ export default function App() {
               loading={effectiveAdvanceMode ? scannerLoading : false}
               error={effectiveAdvanceMode ? scannerError : null}
               isAdvanceLocked={!effectiveAdvanceMode}
-              hasAdvanceAccount={Boolean(authUser.premiumActive)}
+              hasAdvanceAccount={isAdvanceUser}
               onUnlockAdvance={() => {
-                if (authUser.premiumActive) {
-                  setViewMode('ADVANCE');
-                } else {
-                  setIsFullChart(false);
-                  setWorkspaceView('ADVANCE');
-                }
+                setGuideOpen(false);
+                setIsFullChart(false);
+                setWorkspaceView('ADVANCE');
               }}
               onRefresh={(fresh) => void load15mScanner(Boolean(fresh))}
               onSelectAndAnalyze15m={handleOpenOpportunity15m}
@@ -2077,7 +2051,7 @@ export default function App() {
           {!isFullChart && !guideOpen && authUser && workspaceView === 'HISTORY' && (
             <UserHistoryPanel
               records={todayHistoryRecords}
-              effectiveAdvanceMode={effectiveAdvanceMode}
+              effectiveAdvanceMode={canSeeFullOverview}
               loading={historyLoading}
               utcResetLabel={utcResetCountdown}
               onOpenRecord={handleOpenHistoryRecord}
@@ -2264,7 +2238,7 @@ export default function App() {
 
                 {/* Chart Display Actions */}
                 <div className="flex items-center gap-1.5 text-xs shrink-0">
-                  {effectiveAdvanceMode && (
+                  {canUseOverlays ? (
                     <div className="relative" ref={overlaysMenuRef}>
                       <button
                         type="button"
@@ -2345,7 +2319,22 @@ export default function App() {
                         </div>
                       )}
                     </div>
-                  )}
+                  ) : canSeeFullOverview ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGuideOpen(false);
+                        setIsFullChart(false);
+                        setWorkspaceView('ADVANCE');
+                      }}
+                      title="Advance Feature · Upgrade to unlock chart overlays"
+                      className="tactile-key h-8 px-3 rounded-lg text-[#848E9C] hover:text-[#FCD535] transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 font-medium"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-[#848E9C] shrink-0" />
+                      <span>Overlays</span>
+                      <Lock className="w-3 h-3 text-[#F0B90B] shrink-0" />
+                    </button>
+                  ) : null}
 
                   <button
                     type="button"
@@ -2400,11 +2389,11 @@ export default function App() {
                   symbol={selectedSymbol}
                   timeframe={timeframe}
                   candles={candles}
-                  analysis={effectiveAdvanceMode && isTimeframeTrackingActive ? singleAnalysis : null}
-                  framingAnalysis={effectiveAdvanceMode ? singleAnalysis : null}
-                  volumePool={effectiveAdvanceMode && isTimeframeTrackingActive ? displayedVolumePool : null}
+                  analysis={canUseOverlays && isTimeframeTrackingActive ? singleAnalysis : null}
+                  framingAnalysis={canUseOverlays ? singleAnalysis : null}
+                  volumePool={canUseOverlays && isTimeframeTrackingActive ? displayedVolumePool : null}
                   publicSignal={
-                    !effectiveAdvanceMode && isTimeframeTrackingActive && liveAlert
+                    !canUseOverlays && isTimeframeTrackingActive && liveAlert
                       ? {
                           label: getPublicSignalLabel(liveAlert),
                           direction: liveAlert.chartDirection,
@@ -2413,7 +2402,7 @@ export default function App() {
                       : null
                   }
                   overlays={(() => {
-                    if (!effectiveAdvanceMode || !isTimeframeTrackingActive) {
+                    if (!canUseOverlays || !isTimeframeTrackingActive) {
                       return CLEAN_PUBLIC_OVERLAYS;
                     }
                     if (!isPlaybackForCurrentPair) return overlays;
@@ -2431,12 +2420,12 @@ export default function App() {
                   onLoadMoreHistory={() => void handleLoadMoreHistory()}
                   isLoadingHistory={isLoadingHistory}
                   isFullScreen={isFullChart}
-                  cleanMode={!effectiveAdvanceMode || !isTimeframeTrackingActive}
-                  hideAttributionLogo={!effectiveAdvanceMode}
+                  cleanMode={!canUseOverlays || !isTimeframeTrackingActive}
+                  hideAttributionLogo={!canUseOverlays}
                   fitFullNonce={analyzeFitNonce}
                   analysisPlayback={{
-                    active: effectiveAdvanceMode && isPlaybackForCurrentPair,
-                    stage: effectiveAdvanceMode ? playbackStage : 6,
+                    active: canUseOverlays && isPlaybackForCurrentPair,
+                    stage: canUseOverlays ? playbackStage : 6,
                   }}
                 />
 
@@ -2473,14 +2462,14 @@ export default function App() {
                 )}
               </main>
 
-              {!isFullChart && effectiveAdvanceMode && isTimeframeTrackingActive && (
+              {!isFullChart && canSeeFullOverview && isTimeframeTrackingActive && (
                   <AnalysisPanel
                     symbol={selectedSymbol}
                     analysis={singleAnalysis}
                     mtf={activeMtf}
                     validationRecord={validationRecord}
                     tradeFlow={tradeFlow}
-                    animateReveal={isPlaybackForCurrentPair}
+                    animateReveal={canUseOverlays && isPlaybackForCurrentPair}
                   />
                 )}
             </div>
@@ -2492,62 +2481,72 @@ export default function App() {
               symbol={selectedSymbol}
               timeframe={timeframe}
               currentPrice={displayPrice}
-              effectiveAdvanceMode={effectiveAdvanceMode}
+              effectiveAdvanceMode={canSeeFullOverview}
               isAnalyzing={isAnalyzing}
               isDailyLocked={isPairLockedTodayUtc}
               utcResetLabel={utcResetCountdown}
               activeRecord={activeTrackedRecord}
-              liveAnalysis={effectiveAdvanceMode ? singleAnalysis : null}
-              livePool={effectiveAdvanceMode ? displayedVolumePool : null}
+              liveAnalysis={canSeeFullOverview ? singleAnalysis : null}
+              livePool={canSeeFullOverview ? displayedVolumePool : null}
               reversalOpportunityReady={reversalOpportunityReady}
               onContinueFromLevel={() => void handleRunAnalyze(true)}
               onFindNextReversal={() => void handleFindNextReversal()}
               onLockNewReversal={() => void handleRunAnalyze(true)}
               onResetToIdle={() => void handleResetTimeframeToIdle()}
               onSwitchTimeframe={handleSelectTimeframe}
-              animateReveal={effectiveAdvanceMode && isPlaybackForCurrentPair}
+              animateReveal={canUseOverlays && isPlaybackForCurrentPair}
             />
           )}
 
           {!isFullChart &&
             isTimeframeTrackingActive &&
-            (!effectiveAdvanceMode || playbackStage >= 4) && (
+            (!canUseOverlays || playbackStage >= 4) && (
             <MarketSummaryBox
               symbol={selectedSymbol}
               timeframe={timeframe}
               currentPrice={displayPrice}
               candles={analysisCandles}
               analysis={singleAnalysis}
-              volumePoolOverride={effectiveAdvanceMode ? displayedVolumePool : null}
-              effectiveAdvanceMode={effectiveAdvanceMode}
+              volumePoolOverride={canSeeFullOverview ? displayedVolumePool : null}
+              effectiveAdvanceMode={canSeeFullOverview}
+              canUseMomentumChecklist={canUseMomentumChecklist}
+              onUnlockAdvance={() => {
+                if (authUser) {
+                  setGuideOpen(false);
+                  setIsFullChart(false);
+                  setWorkspaceView('ADVANCE');
+                } else {
+                  setAccessModalTab(referralCodeFromUrl ? 'signup' : 'login');
+                  setAccessModalOpen(true);
+                }
+              }}
               lastUpdatedAt={lastUpdateMs}
               activeRecord={activeTrackedRecord}
               isDailyLocked={isPairLockedTodayUtc}
               utcResetLabel={utcResetCountdown}
               onReAnalyze={() => void handleRunAnalyze(true)}
               onPauseTracking={isPairLockedTodayUtc ? undefined : () => void handleResetTimeframeToIdle()}
-              onCountLive={effectiveAdvanceMode ? () => void handleCountLiveVolume() : undefined}
+              onCountLive={canSeeFullOverview ? () => void handleCountLiveVolume() : undefined}
               isCountingLive={isCountingLive}
               lastCountedAt={
-                effectiveAdvanceMode &&
+                canSeeFullOverview &&
                 countedPoolState?.key === `${selectedSymbol}:${timeframe}` &&
                 countedPoolState?.mainChannelId === (singleAnalysis?.mainChannel?.id ?? null)
                   ? countedPoolState.countedAt
                   : null
               }
-              hasPendingLiveDelta={effectiveAdvanceMode && hasPendingLiveDelta}
-              animateReveal={effectiveAdvanceMode && isPlaybackForCurrentPair}
-              advanceTab={effectiveAdvanceMode ? advanceDeskTab : undefined}
-              onAdvanceTabChange={effectiveAdvanceMode ? setAdvanceDeskTab : undefined}
+              hasPendingLiveDelta={canSeeFullOverview && hasPendingLiveDelta}
+              animateReveal={canUseOverlays && isPlaybackForCurrentPair}
+              advanceTab={canUseMomentumChecklist ? advanceDeskTab : 'OVERVIEW'}
+              onAdvanceTabChange={canUseMomentumChecklist ? setAdvanceDeskTab : undefined}
             />
           )}
 
           {!isFullChart &&
-            effectiveAdvanceMode &&
+            canSeeFullOverview &&
             isTimeframeTrackingActive &&
             singleAnalysis &&
-            playbackStage >= 6 &&
-            advanceDeskTab === 'OVERVIEW' && (
+            (!canUseOverlays || (playbackStage >= 6 && advanceDeskTab === 'OVERVIEW')) && (
             <TradeCalculatorCard
               symbol={selectedSymbol}
               currentPrice={displayPrice}

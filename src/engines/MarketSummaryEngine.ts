@@ -267,43 +267,51 @@ function buildConditionSummary(
   const bm = analysis.blackmoney;
   const dirText =
     bm.phase === 'AVOID_SHORT_POOL_HEALTHY'
-      ? 'Avoid Short (Pool >30%)'
+      ? 'Wait · Pool >30% (Avoid Short)'
       : bm.phase === 'AVOID_LONG_POOL_HEALTHY'
-      ? 'Avoid Long (Sell Pool >30%)'
+      ? 'Wait · Sell Pool >30% (Avoid Long)'
       : bm.phase === 'COUNTER_SHORT_RISKY'
       ? bm.missedEntry
-        ? 'Missed Risky Short'
-        : 'Risky Counter-Short -> Form Lower'
+        ? 'Wait · Missed Pullback'
+        : 'Wait · Unconfirmed Pullback (Stay Patient)'
       : bm.phase === 'COUNTER_LONG_RISKY'
       ? bm.missedEntry
-        ? 'Missed Risky Long'
-        : 'Risky Counter-Long -> Form Upper'
+        ? 'Wait · Missed Bounce'
+        : 'Wait · Unconfirmed Bounce (Stay Patient)'
       : bm.phase === 'COUNTER_TARGET_HIT_BULL_WATCH'
-      ? 'Form Lower Hit · Watch Bullish Reversal'
+      ? 'Form Lower Hit · Wait Reversal or Breakdown'
       : bm.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH'
-      ? 'Form Upper Hit · Watch Bearish Reversal'
+      ? 'Form Upper Hit · Wait Reversal or Breakout'
       : bm.phase === 'FORMING_BREAK_BEARISH_REVIVED'
-      ? 'Long Invalid · Bearish Revived'
+      ? analysis.signalStatus === 'CONFIRMED'
+        ? 'Confirmed Short · Bearish Revived'
+        : 'Wait · Bearish Continuation Forming'
       : bm.phase === 'FORMING_BREAK_BULLISH_REVIVED'
-      ? 'Short Invalid · Bullish Revived'
+      ? analysis.signalStatus === 'CONFIRMED'
+        ? 'Confirmed Long · Bullish Revived'
+        : 'Wait · Bullish Continuation Forming'
       : bm.phase === 'CONSOLIDATING_FORMING'
-      ? 'Consolidating Inside Forming'
+      ? 'Between Key Zones · Wait & Stay Patient'
       : analysis.setupDirection === 'NONE'
-      ? 'Neutral'
+      ? 'Wait · Stay Patient'
       : bm.missedEntry
-      ? `Missed ${analysis.setupDirection} (${Math.round(bm.moveProgressPct)}%)`
+      ? `Wait · Missed ${analysis.setupDirection} (${Math.round(bm.moveProgressPct)}%)`
       : `${analysis.setupDirection} ${analysis.setupType}`;
   const headline = `${analysis.signalStatus} · ${dirText} (Main ${analysis.trend} / Forming ${analysis.formingTrend})`;
 
   const entryTargetNote =
-    analysis.potentialEntry !== null && analysis.primaryTarget !== null
-      ? ` Setup watches entry near $${formatPrice(analysis.potentialEntry)} targeting $${formatPrice(
+    analysis.signalStatus === 'CONFIRMED' &&
+    analysis.potentialEntry !== null &&
+    analysis.primaryTarget !== null
+      ? ` Confirmed entry near $${formatPrice(analysis.potentialEntry)} targeting $${formatPrice(
           analysis.primaryTarget
         )}${
           analysis.suggestedStopLoss !== null
             ? ` with invalidation around $${formatPrice(analysis.suggestedStopLoss)}`
             : ''
         }.`
+      : analysis.potentialEntry !== null
+      ? ` Watching key entry zone around $${formatPrice(analysis.potentialEntry)} — stay patient for Pool & close confirmation.`
       : '';
 
   const blackmoneyNote =
@@ -415,13 +423,17 @@ export class MarketSummaryEngine {
     const htfTags = HTF_TIMEFRAMES.map((tf) => {
       const a = analysesMap[tf];
       if (!a) return `${tf.toUpperCase()} —`;
-      return `${tf.toUpperCase()} ${a.setupDirection === 'NONE' ? a.trend : a.setupDirection}`;
+      return `${tf.toUpperCase()} ${
+        a.signalStatus === 'CONFIRMED' && a.setupDirection !== 'NONE' ? a.setupDirection : 'WAIT'
+      }`;
     }).join(' · ');
 
     const ltfTags = LTF_TIMEFRAMES.map((tf) => {
       const a = analysesMap[tf];
       if (!a) return `${tf.toUpperCase()} —`;
-      return `${tf.toUpperCase()} ${a.setupDirection === 'NONE' ? a.trend : a.setupDirection}`;
+      return `${tf.toUpperCase()} ${
+        a.signalStatus === 'CONFIRMED' && a.setupDirection !== 'NONE' ? a.setupDirection : 'WAIT'
+      }`;
     }).join(' · ');
 
     // Determine Overall Decision & Action Bias strictly from gathered signals
@@ -472,35 +484,31 @@ export class MarketSummaryEngine {
     } else if (hasAnyCounterShortLtf) {
       actionBias = 'WAIT';
       overallVerdict =
-        'Short-Term Counter Pullback to Forming Lower Band — Watch Reversal vs Breakdown';
+        'Wait · Counter Pullback Between Zones — Stay Patient Until Key Zone Reclaim or Breakdown';
     } else if (hasAnyCounterLongLtf) {
       actionBias = 'WAIT';
       overallVerdict =
-        'Short-Term Counter Bounce to Forming Upper Band — Watch Reversal vs Breakout';
+        'Wait · Counter Bounce Between Zones — Stay Patient Until Key Zone Breakdown or Breakout';
     } else if (htfBias === 'BULLISH' && formingLongs + confirmedLongs > formingShorts + confirmedShorts) {
       actionBias = 'WAIT';
       overallVerdict =
-        ltfBias === 'BEARISH'
-          ? 'HTF Bullish vs LTF Short-Term Pullback — Watch LTF Forming Lower Support'
-          : 'Bullish Structure Active — Confirm Above Key Entry With Pool Support';
+        'Wait · Stay Patient Around Key Zones — Await Pool & Closed-Candle Confirmation';
     } else if (htfBias === 'BEARISH' && formingShorts + confirmedShorts > formingLongs + confirmedLongs) {
       actionBias = 'WAIT';
       overallVerdict =
-        ltfBias === 'BULLISH'
-          ? 'HTF Bearish vs LTF Rebound — Track Forming Trigger & Pool Health'
-          : 'Bearish Structure Active — Watch Breakdown Confirmation';
+        'Wait · Stay Patient Around Key Zones — Await Pool & Breakdown Confirmation';
     } else if (htfBias !== ltfBias && htfBias !== 'SIDEWAYS' && ltfBias !== 'SIDEWAYS') {
       actionBias = 'WAIT';
-      overallVerdict = `HTF ${htfBias} vs LTF ${ltfBias} — Trade Forming Band Reactions Only If Pool Drains ≤ 30%`;
+      overallVerdict = `Wait · HTF ${htfBias} vs LTF ${ltfBias} — Stay Patient Between Key Zones`;
     } else if (formingLongs > formingShorts && met70PctCount >= 1) {
       actionBias = 'WAIT';
-      overallVerdict = 'Early Bullish Absorption Building — Watch Key Entry Reclaim';
+      overallVerdict = 'Wait · Bullish Absorption Building — Await Key Zone Close Confirmation';
     } else if (formingShorts > formingLongs && met70PctCount >= 1) {
       actionBias = 'WAIT';
-      overallVerdict = 'Distribution Pressure Building — Watch Key Entry Breakdown';
+      overallVerdict = 'Wait · Distribution Building — Await Key Zone Breakdown Confirmation';
     } else {
       actionBias = 'WAIT';
-      overallVerdict = 'Mixed Conditions Across Timeframes — Follow Individual TF Guidance';
+      overallVerdict = 'Wait & Stay Patient — Between Zones or Awaiting Pool + Close Confirmation';
     }
 
     // Domain Pillars Overview
@@ -615,7 +623,7 @@ export class MarketSummaryEngine {
         ? `Final Decision: Favor LONG setups while price holds above ${keyDecisionLevel}, watching ${upsideFocusLevel} with invalidation below ${downsideRiskLevel}.`
         : actionBias === 'SHORT'
         ? `Final Decision: Favor SHORT setups while price stays capped below ${keyDecisionLevel}, watching downside targets with invalidation above ${downsideRiskLevel}.`
-        : `Final Decision: WAIT for clean candle-close confirmation around ${keyDecisionLevel}. Look for LTF (${ltfTags}) and volume absorption (70%+) to align with HTF (${htfTags}) before committing capital.`;
+        : `Final Decision: WAIT & Stay Patient around ${keyDecisionLevel}. Only enter after Pool confirmation (70%+ reversal or drained continuation) and a closed candle cross/breakdown beyond the Key Entry/Exit/Revive zone.`;
 
     const xxxNarrativeClause =
       xxxBullishTfs.length || xxxBearishTfs.length ? `${xxxParts.join(' and ')}. ` : '';

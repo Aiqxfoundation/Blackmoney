@@ -348,28 +348,28 @@ function renderSvgBody(id: GuideDiagramId) {
             fontWeight="700"
             letterSpacing="0.06em"
           >
-            PUBLIC MODE VS ADVANCE MODE
+            CREDIT OVERVIEW VS ADVANCE
           </text>
 
-          {/* Public */}
+          {/* Credit Users */}
           <rect x="20" y="42" width="250" height="138" rx="8" fill="#14181F" stroke="#2B3139" />
           <text x="34" y="64" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="12" fontWeight="700">
-            Public Mode (Credits)
+            Verified Credit Users
           </text>
           <text x="34" y="84" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
-            • Market Brief Desk (1 Cr / Analyze)
+            • Full Overview Desk (1 Cr / Analyze)
           </text>
           <text x="34" y="102" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
-            • Check-In (+3/day) &amp; Tasks open free
+            • Overlays, Momentum &amp; Checklist locked
           </text>
           <text x="34" y="120" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
-            • Clean price chart (No Pools / Overlays)
+            • Check-In (+3/day) &amp; Tasks open free
           </text>
           <text x="34" y="138" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
-            • Verified keeps Public Credits tier
+            • Unverified sees Public View only
           </text>
           <text x="34" y="158" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
-            Focused Market Brief for all members
+            Overview access with pro tools locked
           </text>
 
           {/* Advance */}

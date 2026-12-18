@@ -251,15 +251,16 @@ export function ChartEngine({
 
   const activeSignalHud = useMemo(() => {
     if (chartAlert) {
+      const isConfirmed = chartAlert.severity === 'CONFIRMED';
       return {
         label: chartAlert.chartVerdictTitle,
         direction: chartAlert.chartDirection,
         severity: chartAlert.severity,
         entryLabel: chartAlert.chartEntryLabel,
-        entry: analysis?.potentialEntry ?? analysis?.fibonacci?.fib2361 ?? null,
+        entry: isConfirmed ? (analysis?.potentialEntry ?? analysis?.fibonacci?.fib2361 ?? null) : null,
         targetLabel: chartAlert.chartTargetLabel,
-        target: analysis?.primaryTarget ?? null,
-        stop: analysis?.suggestedStopLoss ?? null,
+        target: isConfirmed ? (analysis?.primaryTarget ?? null) : null,
+        stop: isConfirmed ? (analysis?.suggestedStopLoss ?? null) : null,
       };
     }
     if (publicSignal) {
@@ -690,51 +691,27 @@ export function ChartEngine({
     }
 
     const hasActiveTrigger = Boolean(analysis?.extraFibonacci);
-    let formingActionTag: string | null = hasActiveTrigger ? 'Key Trigger' : 'Form Trigger';
+    let formingActionTag: string | null = hasActiveTrigger ? 'Key Zone · Wait' : 'Form Zone · Wait';
     let formingActionTone: 'SHORT' | 'LONG' | 'NEUTRAL' = 'NEUTRAL';
-    if (chartAlert) {
+    if (chartAlert && chartAlert.severity === 'CONFIRMED') {
       if (
-        chartAlert.code === 'COUNTER_SHORT_RISKY' ||
-        chartAlert.code === 'FORMING_BREAK_BEARISH_REVIVED' ||
         chartAlert.code === 'CONFIRMED_SHORT' ||
-        chartAlert.code === 'WATCH_SHORT'
+        chartAlert.code === 'FORMING_BREAK_BEARISH_REVIVED'
       ) {
         formingActionTone = 'SHORT';
         formingActionTag =
-          chartAlert.decisionLabel === 'WATCH SHORT' ? 'Short Trigger' : 'Shorted From';
+          chartAlert.code === 'FORMING_BREAK_BEARISH_REVIVED' ? 'Short Revived' : 'Short Entry';
       } else if (
-        chartAlert.code === 'COUNTER_LONG_RISKY' ||
-        chartAlert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
         chartAlert.code === 'CONFIRMED_LONG' ||
-        chartAlert.code === 'WATCH_LONG'
+        chartAlert.code === 'FORMING_BREAK_BULLISH_REVIVED'
       ) {
         formingActionTone = 'LONG';
         formingActionTag =
-          chartAlert.decisionLabel === 'WATCH LONG' ? 'Long Trigger' : 'Long From';
-      } else if (chartAlert.code === 'MISSED_ENTRY') {
-        if (analysis?.setupDirection === 'SHORT') {
-          formingActionTone = 'SHORT';
-          formingActionTag = hasActiveTrigger ? 'Short Trigger' : 'Shorted From';
-        } else if (analysis?.setupDirection === 'LONG') {
-          formingActionTone = 'LONG';
-          formingActionTag = hasActiveTrigger ? 'Reclaim Trigger' : 'Long From';
-        }
-      } else if (
-        chartAlert.code === 'COUNTER_TARGET_HIT_BULL_WATCH' ||
-        chartAlert.code === 'AVOID_SHORT_POOL_HEALTHY'
-      ) {
-        formingActionTone = 'LONG';
-        formingActionTag = 'Reclaim Trigger';
-      } else if (
-        chartAlert.code === 'COUNTER_TARGET_HIT_BEAR_WATCH' ||
-        chartAlert.code === 'AVOID_LONG_POOL_HEALTHY'
-      ) {
-        formingActionTone = 'SHORT';
-        formingActionTag = 'Break Trigger';
-      } else if (chartAlert.code === 'CONSOLIDATING_FORMING') {
-        formingActionTone = analysis?.trend === 'BEARISH' ? 'LONG' : 'SHORT';
-        formingActionTag = analysis?.trend === 'BEARISH' ? 'Long Trigger' : 'Short Trigger';
+          chartAlert.code === 'FORMING_BREAK_BULLISH_REVIVED' ? 'Long Revived' : 'Long Entry';
       }
+    } else if (chartAlert?.severity === 'INVALIDATED') {
+      formingActionTone = 'NEUTRAL';
+      formingActionTag = hasActiveTrigger ? 'Key Zone · Invalid' : 'Form Zone · Invalid';
     }
 
     highlightPrimitiveRef.current?.setData({
@@ -834,9 +811,9 @@ export function ChartEngine({
       if (overlays.fibonacci && analysis.fibonacci) {
         const isBearishPrev = analysis.fibonacci.channelDirection === 'BEARISH';
         const isNarrowChart = containerWidthRef.current < 640;
-        const entryLvl = analysis.fibonacci.levels.find((l) => l.label === '23.61%');
-        const extremeLvl0 = analysis.fibonacci.levels.find((l) => l.label === '0%');
-        const extremeLvl100 = analysis.fibonacci.levels.find((l) => l.label === '100%');
+        const entryLvl = analysis.fibonacci.levels.find((l) => Math.abs(l.ratio - 0.2361) < 0.001);
+        const extremeLvl0 = analysis.fibonacci.levels.find((l) => l.ratio === 0);
+        const extremeLvl100 = analysis.fibonacci.levels.find((l) => l.ratio === 1);
 
         if (extremeLvl0) {
           priceLinesRef.current.push(
@@ -869,19 +846,20 @@ export function ChartEngine({
         }
 
         if (entryLvl) {
+          const isConfirmedAlert = chartAlert?.severity === 'CONFIRMED';
           const mainEntryTitle = isBearishPrev
-            ? analysis.setupDirection === 'LONG' &&
-              !analysis.blackmoney?.isRiskyCounterTrade &&
+            ? isConfirmedAlert &&
+              analysis.setupDirection === 'LONG' &&
               !analysis.formingFibonacci &&
               !analysis.extraFibonacci
               ? 'Long Entry'
-              : 'Main Long'
-            : analysis.setupDirection === 'SHORT' &&
-              !analysis.blackmoney?.isRiskyCounterTrade &&
+              : 'Main Zone'
+            : isConfirmedAlert &&
+              analysis.setupDirection === 'SHORT' &&
               !analysis.formingFibonacci &&
               !analysis.extraFibonacci
             ? 'Short Entry'
-            : 'Main Short';
+            : 'Main Zone';
           priceLinesRef.current.push(
             candleSeries.createPriceLine({
               price: entryLvl.price,
@@ -914,7 +892,14 @@ export function ChartEngine({
           (p) => Math.abs(p - analysis.primaryTarget!) <= Math.max(p * 0.0005, 1e-12)
         );
 
-      if (analysis.primaryTarget !== null && analysis.setupDirection !== 'NONE' && !targetMatchesRenderedLine) {
+      const showConfirmedTradeLevels = chartAlert?.severity === 'CONFIRMED';
+
+      if (
+        showConfirmedTradeLevels &&
+        analysis.primaryTarget !== null &&
+        analysis.setupDirection !== 'NONE' &&
+        !targetMatchesRenderedLine
+      ) {
         const bmTargetTitle =
           analysis.extraFibonacci &&
           analysis.blackmoney?.formingUpperBand !== null &&
@@ -926,13 +911,9 @@ export function ChartEngine({
               Math.abs(analysis.primaryTarget - analysis.blackmoney.formingLowerBand) <=
                 Math.max(analysis.primaryTarget * 0.005, 1e-12)
             ? 'Form Low'
-            : analysis.blackmoney?.isRiskyCounterTrade
-            ? analysis.setupDirection === 'SHORT'
-              ? 'Buy / Cover'
-              : 'Sell / Cover'
             : analysis.setupDirection === 'SHORT'
-            ? 'Buy / Cover'
-            : 'Sell / Peak';
+            ? 'Target'
+            : 'Target';
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.primaryTarget,
@@ -955,7 +936,7 @@ export function ChartEngine({
               lineWidth: 2,
               lineStyle: LineStyle.Dotted,
               axisLabelVisible: true,
-              title: 'Key Trigger',
+              title: 'Form Zone',
             })
           );
           plottedPrices.push(analysis.extraFibonacci.fib2361);
@@ -1023,7 +1004,11 @@ export function ChartEngine({
         }
       }
 
-      if (analysis.suggestedStopLoss !== null && analysis.setupDirection !== 'NONE') {
+      if (
+        showConfirmedTradeLevels &&
+        analysis.suggestedStopLoss !== null &&
+        analysis.setupDirection !== 'NONE'
+      ) {
         priceLinesRef.current.push(
           candleSeries.createPriceLine({
             price: analysis.suggestedStopLoss,
@@ -1066,7 +1051,6 @@ export function ChartEngine({
 
     if (!cleanMode && overlays.markers && analysis) {
       const rawMarkers: SeriesMarker<Time>[] = [];
-      const milestoneSlots = new Set<string>();
       const vp = analysis.volumePool;
 
       if (vp.mainPool) {
@@ -1083,7 +1067,6 @@ export function ChartEngine({
           shape: isBearMain ? 'arrowDown' : 'arrowUp',
           text: isBearMain ? 'Main Top' : isBullMain ? 'Main Bot' : 'Main Start',
         });
-        milestoneSlots.add(`${vp.mainPool.startTime}:${startPos}`);
 
         rawMarkers.push({
           time: vp.mainPool.endTime as UTCTimestamp,
@@ -1092,145 +1075,41 @@ export function ChartEngine({
           shape: isBearMain ? 'arrowUp' : 'arrowDown',
           text: isBearMain ? 'Final Sell' : isBullMain ? 'Final Buy' : 'Main End',
         });
-        milestoneSlots.add(`${vp.mainPool.endTime}:${endPos}`);
-
-        if (vp.formingPool) {
-          const liveStartPos = isBearMain ? 'belowBar' : 'aboveBar';
-          rawMarkers.push({
-            time: vp.formingPool.startTime as UTCTimestamp,
-            position: liveStartPos,
-            color: '#0284C7',
-            shape: isBearMain ? 'arrowUp' : 'arrowDown',
-            text: 'Live Start',
-          });
-          milestoneSlots.add(`${vp.formingPool.startTime}:${liveStartPos}`);
-
-          if (vp.formingPool.highestVolumeTime !== null) {
-            const gTime = vp.formingPool.highestVolumeTime;
-            const gPos = !milestoneSlots.has(`${gTime}:aboveBar`)
-              ? 'aboveBar'
-              : !milestoneSlots.has(`${gTime}:belowBar`)
-              ? 'belowBar'
-              : null;
-            if (gPos) {
-              rawMarkers.push({
-                time: gTime as UTCTimestamp,
-                position: gPos,
-                color: '#D97706',
-                shape: 'circle',
-                text: 'Gold Vol',
-              });
-              milestoneSlots.add(`${gTime}:${gPos}`);
-            }
-          }
-        }
-
-        if (vp.mainPool.highestVolumeTime !== null) {
-          const gTime = vp.mainPool.highestVolumeTime;
-          const gPos = !milestoneSlots.has(`${gTime}:aboveBar`)
-            ? 'aboveBar'
-            : !milestoneSlots.has(`${gTime}:belowBar`)
-            ? 'belowBar'
-            : null;
-          if (gPos) {
-            rawMarkers.push({
-              time: gTime as UTCTimestamp,
-              position: gPos,
-              color: '#D97706',
-              shape: 'circle',
-              text: 'Gold Vol',
-            });
-            milestoneSlots.add(`${gTime}:${gPos}`);
-          }
-        }
       }
 
-      const activeCh = analysis.mainChannel ?? analysis.secondaryChannel;
-
-      if (activeCh) {
-        let lastUpperTouchIdx = -99;
-        let upperShown = 0;
-        for (const tp of activeCh.upperTouches) {
-          if (upperShown >= 3) break;
-          if (tp.index - lastUpperTouchIdx < 24) continue;
-          if (milestoneSlots.has(`${tp.time}:aboveBar`)) continue;
-          lastUpperTouchIdx = tp.index;
-          upperShown += 1;
-          rawMarkers.push({
-            time: tp.time as UTCTimestamp,
-            position: 'aboveBar',
-            color: '#0284C7',
-            shape: 'circle',
-            text: 'T',
-          });
-        }
-        let lastLowerTouchIdx = -99;
-        let lowerShown = 0;
-        for (const tp of activeCh.lowerTouches) {
-          if (lowerShown >= 3) break;
-          if (tp.index - lastLowerTouchIdx < 24) continue;
-          if (milestoneSlots.has(`${tp.time}:belowBar`)) continue;
-          lastLowerTouchIdx = tp.index;
-          lowerShown += 1;
-          rawMarkers.push({
-            time: tp.time as UTCTimestamp,
-            position: 'belowBar',
-            color: '#0284C7',
-            shape: 'circle',
-            text: 'T',
-          });
-        }
+      // Keep only the latest structural XXX reversal markers to eliminate historical marker noise
+      const xxxBullMarkers = analysis.xxx.markers.filter((m) => m.type === 'XXX_BULLISH_REVERSAL');
+      const xxxBearMarkers = analysis.xxx.markers.filter((m) => m.type === 'XXX_BEARISH_REVERSAL');
+      const latestBullXxx = xxxBullMarkers[xxxBullMarkers.length - 1];
+      const latestBearXxx = xxxBearMarkers[xxxBearMarkers.length - 1];
+      if (latestBullXxx) {
+        rawMarkers.push({
+          time: latestBullXxx.time as UTCTimestamp,
+          position: 'belowBar',
+          color: '#059669',
+          shape: 'arrowUp',
+          text: 'XXX',
+        });
+      }
+      if (latestBearXxx) {
+        rawMarkers.push({
+          time: latestBearXxx.time as UTCTimestamp,
+          position: 'aboveBar',
+          color: '#E11D48',
+          shape: 'arrowDown',
+          text: 'XXX',
+        });
       }
 
-      const mainIdxForSpan = analysis.mainChannel
-        ? candles.findIndex((c) => c.time >= analysis.mainChannel!.startTime)
-        : -1;
-      const structureBarSpan =
-        candles.length - (mainIdxForSpan >= 0 ? mainIdxForSpan : 0);
-      for (const m of analysis.xxx.markers) {
-        if (m.type === 'XXX_BULLISH_REVERSAL') {
-          rawMarkers.push({
-            time: m.time as UTCTimestamp,
-            position: 'belowBar',
-            color: '#059669',
-            shape: 'arrowUp',
-            text: 'XXX',
-          });
-        } else if (m.type === 'XXX_BEARISH_REVERSAL') {
-          rawMarkers.push({
-            time: m.time as UTCTimestamp,
-            position: 'aboveBar',
-            color: '#E11D48',
-            shape: 'arrowDown',
-            text: 'XXX',
-          });
-        } else if (m.type === 'WICK_PENETRATION' && structureBarSpan <= 220) {
-          rawMarkers.push({
-            time: m.time as UTCTimestamp,
-            position: m.boundary === 'UPPER' ? 'aboveBar' : 'belowBar',
-            color: '#64748B',
-            shape: 'square',
-            text: 'Wick',
-          });
-        }
-      }
-
-      // Always plot clear live decision arrow marker on latest bar
-      if (chartAlert) {
+      // Plot live signal marker strictly on CONFIRMED or INVALIDATED states (no WAIT/unconfirmed dots on live bar)
+      if (chartAlert && (chartAlert.severity === 'CONFIRMED' || chartAlert.severity === 'INVALIDATED')) {
         const isUp = chartAlert.chartDirection === 'UP';
         const isDown = chartAlert.chartDirection === 'DOWN';
-        const isConsolidate = chartAlert.chartDirection === 'CONSOLIDATE';
         rawMarkers.push({
           time: analysis.latestCandleTime as UTCTimestamp,
-          position: isDown ? 'aboveBar' : 'belowBar',
-          color: isUp
-            ? '#059669'
-            : isDown
-            ? '#E11D48'
-            : isConsolidate
-            ? '#D97706'
-            : '#475569',
-          shape: isUp ? 'arrowUp' : isDown ? 'arrowDown' : isConsolidate ? 'square' : 'circle',
+          position: isDown ? 'aboveBar' : isUp ? 'belowBar' : 'aboveBar',
+          color: isUp ? '#059669' : isDown ? '#E11D48' : '#D97706',
+          shape: isUp ? 'arrowUp' : isDown ? 'arrowDown' : 'square',
           text: chartAlert.chartMarkerLabel,
         });
       }

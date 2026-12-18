@@ -88,8 +88,7 @@ export function TradeCalculatorCard({
   const strategyRules = useMemo(() => {
     if (!analysis) return null;
 
-    const isRiskyShort = alertState?.decisionLabel === 'RISKY SHORT';
-    const isRiskyLong = alertState?.decisionLabel === 'RISKY LONG';
+    const isSetupConfirmed = alertState?.severity === 'CONFIRMED';
 
     let direction: CalcDirection =
       analysis.setupDirection === 'SHORT'
@@ -100,11 +99,9 @@ export function TradeCalculatorCard({
         ? 'LONG'
         : 'SHORT';
 
-    if (isRiskyShort) direction = 'SHORT';
-    else if (isRiskyLong) direction = 'LONG';
-    else if (alertState?.decisionLabel === 'SHORT' || alertState?.decisionLabel === 'WATCH SHORT') {
+    if (alertState?.decisionLabel === 'SHORT') {
       direction = 'SHORT';
-    } else if (alertState?.decisionLabel === 'LONG' || alertState?.decisionLabel === 'WATCH LONG') {
+    } else if (alertState?.decisionLabel === 'LONG') {
       direction = 'LONG';
     } else if (alertState?.chartDirection === 'DOWN') {
       direction = 'SHORT';
@@ -125,14 +122,6 @@ export function TradeCalculatorCard({
       analysis.primaryTarget ??
       analysis.fibonacci?.fib100 ??
       (direction === 'LONG' ? entry * 1.05 : entry * 0.95);
-
-    if (
-      (isRiskyShort || isRiskyLong) &&
-      analysis.blackmoney.counterTargetPrice !== null &&
-      analysis.blackmoney.counterTargetPrice > 0
-    ) {
-      target = analysis.blackmoney.counterTargetPrice;
-    }
 
     const resolveSafeLongStop = (entryPriceVal: number, baseStop: number): number => {
       if (direction !== 'LONG' || entryPriceVal <= 0 || baseStop < entryPriceVal) {
@@ -159,7 +148,7 @@ export function TradeCalculatorCard({
         (direction === 'LONG' ? entry * 0.98 : entry * 1.02)
     );
 
-    // Ensure directional sanity for fallback math if strategy is neutral
+    // Ensure directional sanity for fallback math if strategy is waiting
     if (direction === 'LONG' && target <= entry && analysis.fibonacci) {
       target = Math.max(analysis.fibonacci.topPrice, entry * 1.03);
     } else if (direction === 'SHORT' && target >= entry && analysis.fibonacci) {
@@ -167,18 +156,18 @@ export function TradeCalculatorCard({
     }
 
     return {
+      isSetupConfirmed,
       direction,
       entry,
       target,
       stop,
       resolveSafeLongStop,
-      ruleSourceLabel: alertState?.decisionLabel
-        ? `${alertState.decisionLabel} Rules`
-        : isRiskyShort || isRiskyLong
-        ? 'Counter Setup Rules'
-        : activeRecord?.status === 'TRACKING'
-        ? 'Locked Strategy Rules'
-        : 'Main Strategy Rules',
+      ruleSourceLabel:
+        isSetupConfirmed && alertState?.decisionLabel
+          ? `Confirmed ${alertState.decisionLabel} Rules`
+          : activeRecord?.status === 'TRACKING'
+          ? 'Locked Strategy Rules'
+          : 'Wait · Preview Simulation',
     };
   }, [analysis, alertState, activeRecord, liveMarketPrice]);
 
@@ -442,6 +431,15 @@ export function TradeCalculatorCard({
 
       {!isCollapsed && (
         <>
+          {!strategyRules.isSetupConfirmed && (
+            <div className="px-4 py-2 bg-[#F0B90B]/10 text-[#FCD535] text-[11px] flex items-center gap-2">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
+              <span>
+                Wait &amp; Stay Patient: Strategy is between zones or awaiting Pool &amp; candle-close confirmation. Levels below are simulation preview only.
+              </span>
+            </div>
+          )}
+
           {/* Inputs Grid */}
           <div className="grid grid-cols-2 text-xs">
         {/* Capital Amount */}

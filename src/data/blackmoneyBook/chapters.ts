@@ -103,8 +103,8 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
             detail: 'Your referral bonuses (`+2 Credits` & `+1 Gem`) are only issued when invited users pass Verification.',
           },
           {
-            label: 'Does Not Unlock Full Advance Access',
-            detail: 'WhatsApp-verified accounts keep the focused **Public Mode** features (Credits + Market Brief). **Advance Mode** is required for full unlimited access.',
+            label: 'Unlocks Full Overview Access',
+            detail: 'WhatsApp-verified credit accounts unlock the full **Overview** desk while **Overlays**, **Momentum**, **Checklist**, and the **15M Scanner** remain exclusive to **Advance**.',
           },
         ],
       },
@@ -180,30 +180,30 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
     shortLabel: 'Advance',
     partLabel: 'Membership Tiers',
     kicker: '',
-    title: 'Benefits of Advance Mode',
-    lead: 'Public Mode (both unverified and verified) provides the Market Brief desk using Credits, while Advance Mode unlocks full unlimited access with zero credits needed.',
+    title: 'Account Tiers & Advance Access',
+    lead: 'Unverified accounts see only the clean Public View, verified credit users unlock the full Overview desk with Overlays, Momentum, and Checklist locked, and Advance unlocks everything unlimited.',
     diagramId: 'advance-benefits',
     diagramCaption:
-      'Clear comparison: Public Mode shows the Market Brief desk with Credits vs. Advance Mode Full Unlimited Access.',
+      'Tier comparison: Credit users see Overview only with locked pro tabs vs. Advance full unlimited access.',
     blocks: [
       {
         type: 'twoCol',
         left: {
-          title: 'Public Mode (Unverified & Verified)',
+          title: 'Verified Credit Users (Overview)',
           tone: 'neutral',
           points: [
-            '**1 Credit per Analyze**: Access the **Market Brief** desk across any pair or timeframe.',
-            '**Check-In & Tasks Open**: Earn free daily credits (`+3/day`) and complete tasks without waiting for verification.',
-            '**Focused Public View**: Clean chart + Market Brief desk only (no Pools, Overlays, or Blackmoney Opportunities).',
+            '**Full Overview Desk**: View trade decisions, entry/target/stop summaries, and calculators using Credits (`1 Cr / Analyze`).',
+            '**Locked Pro Features**: **Overlays**, **Momentum**, **Checklist**, and the **15M Scanner** remain locked.',
+            '**Unverified Guests**: See only the minimal **Public View** until account verification is completed.',
           ],
         },
         right: {
-          title: 'Advance Mode (Full Access)',
+          title: 'Advance Access (Full Access)',
           tone: 'gold',
           points: [
             '**Unlimited · No Credits Required**: Run Analyze and Re-Analyze anytime across every pair and timeframe.',
-            '**Full Pools, Overlays & Trade Desk**: Unlocks chart overlays, volume pools, action levels, and Position Calculator.',
-            '**Blackmoney Opportunities & Toggle**: Automated 15M opportunity feed plus instant switching between Public and Advance views.',
+            '**Full Overlays, Momentum & Checklist**: Unlocks chart overlays, volume pools, momentum breakdown, and strict checklist.',
+            '**Blackmoney 15M Scanner**: Automated opportunity feed with live alerts and full access across every tool.',
           ],
         },
       },

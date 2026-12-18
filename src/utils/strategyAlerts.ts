@@ -29,6 +29,7 @@ export type StrategyAlertCode =
 export type StrategyDecisionLabel =
   | 'LONG'
   | 'SHORT'
+  | 'WAIT'
   | 'RISKY SHORT'
   | 'RISKY LONG'
   | 'AVOID SHORT'
@@ -43,6 +44,7 @@ export type StrategyDecisionLabel =
 export type PublicDecisionLabel =
   | 'LONG'
   | 'SHORT'
+  | 'WAIT'
   | 'RISKY SHORT'
   | 'RISKY LONG'
   | 'AVOID SHORT'
@@ -400,34 +402,34 @@ export function evaluateLiveStrategyAlert(params: {
     };
   }
 
-  // 2. AVOID SHORT — Forming Bullish Pool Healthy (> 30%) & Forming Lower Band intact
+  // 2. AVOID SHORT — Forming Bullish Pool Healthy (> 30%) & Forming Lower Band intact -> WAIT
   if (bm.phase === 'AVOID_SHORT_POOL_HEALTHY') {
     return {
       code: 'AVOID_SHORT_POOL_HEALTHY',
-      severity: 'TRAP',
+      severity: 'WAIT',
       stateKey: `AVOID_SHORT_POOL_HEALTHY:${fLowerStr}:${pool.meets70PctThreshold ? '70' : '30'}`,
       chartDirection: 'WAIT',
-      decisionLabel: 'AVOID SHORT',
-      publicDecisionLabel: 'AVOID SHORT',
-      chartVerdictTitle: 'AVOID SHORT · Support Holds',
-      chartMarkerLabel: 'AVOID SHORT · BULL HOLD',
-      chartEntryLabel: 'Long >',
-      chartTargetLabel: 'Target',
-      badgeHint: `Pool ${poolPctStr}`,
-      advanceHeadline: `Buying pool holds at ${poolPctStr} (> 30%) — avoid shorting support.`,
-      publicHeadline: `Buying support holds (${poolPctStr}) — avoid shorting.`,
-      advanceBrief: `Buyers defend ${fLowerStr} with ${poolPctStr} absorption. Avoid shorts; Long resumes above ${resumeTriggerStr}.`,
-      publicBrief: `Buying demand remains healthy (${poolPctStr}). Avoid shorting while support holds.`,
-      entryActionTitle: 'Long Entry Trigger',
-      entryPriceLabel: `Long > ${resumeTriggerStr}`,
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      chartVerdictTitle: 'WAIT · Support Holds (Stay Patient)',
+      chartMarkerLabel: 'WAIT',
+      chartEntryLabel: 'Trigger >',
+      chartTargetLabel: 'Form Low',
+      badgeHint: `Wait · Pool ${poolPctStr}`,
+      advanceHeadline: `Buying pool holds at ${poolPctStr} (> 30%) — stay patient and wait for Key Zone + Pool or band breakdown.`,
+      publicHeadline: `Buying support holds (${poolPctStr}) — stay patient and wait for confirmation.`,
+      advanceBrief: `Buyers defend ${fLowerStr} with ${poolPctStr} absorption. Wait for confirmed close above ${resumeTriggerStr} + 70% Pool or breakdown below ${fLowerStr}.`,
+      publicBrief: `Buying demand remains above 30% on ${tfLabel}. Stay patient for a confirmed entry.`,
+      entryActionTitle: 'Confirmed Entry Trigger',
+      entryPriceLabel: `Reclaim > ${resumeTriggerStr}`,
       invalidationLabel: `Break < ${fLowerStr}`,
-      targetColumnTitle: 'Target',
+      targetColumnTitle: 'Reference Zone',
       targetLabel: mainOriginTargetStr,
       stopRowLabel: 'Support Floor',
       stopLabel: fLowerStr,
       resolvedEntryPrice: analysis.potentialEntry ?? (formFib ? formFib.fib2361 : mainEntry ?? null),
-      resolvedTargetPrice: fib ? fib.fib100 : targetPriceNum,
-      resolvedStopPrice: fLowerPrice,
+      resolvedTargetPrice: null,
+      resolvedStopPrice: null,
       closedBeyondEntry: false,
       poolMet70: poolMet70ForLong,
       hasGoldenBoost,
@@ -436,51 +438,51 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: false,
       guidelines: [
         {
-          title: 'Why Wait',
-          detail: `Wait for reclaim above ${resumeTriggerStr}, or short only if pool drops ≤ 30%.`,
+          title: 'Stay Patient',
+          detail: `Wait for confirmed close above ${resumeTriggerStr} with 70%+ Pool, or breakdown below ${fLowerStr} on Net Sell.`,
         },
         {
           title: 'Short Gate',
-          detail: `Shorts unlock only at pool ≤ 30% or breakdown below ${fLowerStr} on Net Sell.`,
+          detail: `Shorts remain locked while pool stays > 30% above ${fLowerStr}.`,
         },
         {
-          title: 'Long Path',
-          detail: `Reclaim above ${resumeTriggerStr} targets ${mainOriginTargetStr}.`,
+          title: 'Main Zone',
+          detail: `Main Zone (${triggerStr}) & Forming Zone (${formTriggerStr}) are your Entry/Exit gates.`,
         },
       ],
-      toastTitle: `Avoid Short · ${tfLabel}`,
-      toastMessage: `Pool holds ${poolPctStr} (> 30%). Avoid shorting above ${fLowerStr}.`,
+      toastTitle: `Wait · ${tfLabel}`,
+      toastMessage: `Pool holds ${poolPctStr} (> 30%). Stay patient above ${fLowerStr}.`,
     };
   }
 
-  // 3. MIRROR: AVOID LONG — Bearish Forming Pool Healthy (> 30%) & Forming Upper Band intact
+  // 3. MIRROR: AVOID LONG — Bearish Forming Pool Healthy (> 30%) & Forming Upper Band intact -> WAIT
   if (bm.phase === 'AVOID_LONG_POOL_HEALTHY') {
     return {
       code: 'AVOID_LONG_POOL_HEALTHY',
-      severity: 'TRAP',
+      severity: 'WAIT',
       stateKey: `AVOID_LONG_POOL_HEALTHY:${fUpperStr}:${pool.meets70PctThreshold ? '70' : '30'}`,
       chartDirection: 'WAIT',
-      decisionLabel: 'AVOID LONG',
-      publicDecisionLabel: 'AVOID LONG',
-      chartVerdictTitle: 'AVOID LONG · Supply Holds',
-      chartMarkerLabel: 'AVOID LONG · BEAR HOLD',
-      chartEntryLabel: 'Short <',
-      chartTargetLabel: 'Target',
-      badgeHint: `Pool ${poolPctStr}`,
-      advanceHeadline: `Selling pool holds at ${poolPctStr} (> 30%) — avoid longing resistance.`,
-      publicHeadline: `Overhead supply holds (${poolPctStr}) — avoid longing.`,
-      advanceBrief: `Sellers defend ${fUpperStr} with ${poolPctStr} distribution. Avoid longs; Short resumes below ${resumeTriggerStr}.`,
-      publicBrief: `Selling pressure remains healthy (${poolPctStr}). Avoid longing into resistance.`,
-      entryActionTitle: 'Short Entry Trigger',
-      entryPriceLabel: `Short < ${resumeTriggerStr}`,
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      chartVerdictTitle: 'WAIT · Supply Holds (Stay Patient)',
+      chartMarkerLabel: 'WAIT',
+      chartEntryLabel: 'Trigger <',
+      chartTargetLabel: 'Form High',
+      badgeHint: `Wait · Pool ${poolPctStr}`,
+      advanceHeadline: `Selling pool holds at ${poolPctStr} (> 30%) — stay patient and wait for Key Zone + Pool or band breakout.`,
+      publicHeadline: `Overhead supply holds (${poolPctStr}) — stay patient and wait for confirmation.`,
+      advanceBrief: `Sellers defend ${fUpperStr} with ${poolPctStr} distribution. Wait for confirmed close below ${resumeTriggerStr} + 70% Pool or breakout above ${fUpperStr}.`,
+      publicBrief: `Selling pressure remains above 30% on ${tfLabel}. Stay patient for a confirmed entry.`,
+      entryActionTitle: 'Confirmed Entry Trigger',
+      entryPriceLabel: `Break < ${resumeTriggerStr}`,
       invalidationLabel: `Break > ${fUpperStr}`,
-      targetColumnTitle: 'Target',
+      targetColumnTitle: 'Reference Zone',
       targetLabel: mainOriginTargetStr,
-      stopRowLabel: 'Supply Floor',
+      stopRowLabel: 'Supply Ceiling',
       stopLabel: fUpperStr,
       resolvedEntryPrice: analysis.potentialEntry ?? (formFib ? formFib.fib2361 : mainEntry ?? null),
-      resolvedTargetPrice: fib ? fib.fib100 : targetPriceNum,
-      resolvedStopPrice: fUpperPrice,
+      resolvedTargetPrice: null,
+      resolvedStopPrice: null,
       closedBeyondEntry: false,
       poolMet70: poolMet70ForShort,
       hasGoldenBoost,
@@ -489,63 +491,53 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: false,
       guidelines: [
         {
-          title: 'Why Wait',
-          detail: `Wait for close below ${resumeTriggerStr}, or long only if pool drops ≤ 30%.`,
+          title: 'Stay Patient',
+          detail: `Wait for confirmed close below ${resumeTriggerStr} with 70%+ Pool, or breakout above ${fUpperStr} on Net Buy.`,
         },
         {
           title: 'Long Gate',
-          detail: `Longs unlock only at pool ≤ 30% or breakout above ${fUpperStr} on Net Buy.`,
+          detail: `Longs remain locked while supply pool stays > 30% under ${fUpperStr}.`,
         },
         {
-          title: 'Short Path',
-          detail: `Close below ${resumeTriggerStr} targets ${mainOriginTargetStr}.`,
+          title: 'Main Zone',
+          detail: `Main Zone (${triggerStr}) & Forming Zone (${formTriggerStr}) are your Entry/Exit gates.`,
         },
       ],
-      toastTitle: `Avoid Long · ${tfLabel}`,
-      toastMessage: `Pool holds ${poolPctStr} (> 30%). Avoid longing under ${fUpperStr}.`,
+      toastTitle: `Wait · ${tfLabel}`,
+      toastMessage: `Pool holds ${poolPctStr} (> 30%). Stay patient under ${fUpperStr}.`,
     };
   }
 
-  // 4. RISKY COUNTER-TRADE SHORT (Pool drained <= 30% -> 0%, targeting Forming Lower Band)
+  // 4. UNCONFIRMED COUNTER PULLBACK -> WAIT & STAY PATIENT
   if (bm.phase === 'COUNTER_SHORT_RISKY') {
     const isMissed = bm.missedEntry;
     return {
       code: isMissed ? 'MISSED_ENTRY' : 'COUNTER_SHORT_RISKY',
-      severity: 'TRAP',
-      stateKey: `COUNTER_SHORT_RISKY:${fLowerStr}:${isMissed ? 'MISSED' : 'ACTIVE'}`,
-      chartDirection: isMissed ? 'WAIT' : 'DOWN',
-      decisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY SHORT',
-      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY SHORT',
-      chartVerdictTitle: isMissed
-        ? 'MISSED SHORT · Near Form Support'
-        : 'SHORT (RISKY) · Counter Pullback',
-      chartMarkerLabel: isMissed ? 'MISSED SHORT' : 'SHORT (RISKY)',
-      chartEntryLabel: 'Short',
-      chartTargetLabel: 'Cover Target',
-      badgeHint: isMissed ? `${progressInt}% Moved` : 'Counter Short',
-      advanceHeadline: isMissed
-        ? `${progressInt}% moved toward ${fLowerStr} — avoid chasing near support.`
-        : `Counter pullback active below ${resumeTriggerStr} (Pool ${poolPctStr}) toward ${fLowerStr}.`,
-      publicHeadline: isMissed
-        ? 'Late move near support — avoid chasing.'
-        : 'Short-term pullback only — keep size small.',
-      advanceBrief: isMissed
-        ? `${progressInt}% of move to ${fLowerStr} completed. Wait for reaction at support.`
-        : `Pool drained to ${poolPctStr} (≤ 30%). Target ${fLowerStr}; watch reversal there.`,
-      publicBrief: isMissed
-        ? `Pullback on ${tfLabel} is ${progressInt}% complete. Avoid chasing.`
-        : `Counter-short active on ${tfLabel}. Watch support reaction.`,
-      entryActionTitle: isMissed ? 'Counter Short (Late)' : 'Counter Short Entry',
-      entryPriceLabel: `Short < ${resumeTriggerStr}`,
-      invalidationLabel: `Reclaim > ${resumeTriggerStr}`,
-      targetColumnTitle: 'Target (Buy/Cover)',
+      severity: 'WAIT',
+      stateKey: `COUNTER_SHORT_RISKY:${fLowerStr}:${isMissed ? 'MISSED' : 'WAIT'}`,
+      chartDirection: 'WAIT',
+      decisionLabel: isMissed ? 'MISSED ENTRY' : 'WAIT',
+      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'WAIT',
+      chartVerdictTitle: 'WAIT · Stay Patient (Unconfirmed)',
+      chartMarkerLabel: 'WAIT',
+      chartEntryLabel: 'Wait Band',
+      chartTargetLabel: 'Form Low',
+      badgeHint: 'Stay Patient',
+      advanceHeadline: `Unconfirmed pullback (${poolPctStr} pool) — stay patient and wait for Forming Lower Band (${fLowerStr}) breakdown or Key Zone + 70% Pool reclaim.`,
+      publicHeadline: 'No confirmed entry yet — stay patient and wait for confirmation.',
+      advanceBrief: `Between Main (${triggerStr}) and Forming support (${fLowerStr}). Wait for closed breakdown < ${fLowerStr} with Net Sell + Volume or reclaim > ${triggerStr} with 70% Pool.`,
+      publicBrief: `Waiting for full confirmation on ${tfLabel}. Stay patient before entering.`,
+      entryActionTitle: 'Wait for Confirmation',
+      entryPriceLabel: `Break < ${fLowerStr} or > ${resumeTriggerStr}`,
+      invalidationLabel: `Key Zone ${resumeTriggerStr}`,
+      targetColumnTitle: 'Reference Zone',
       targetLabel: fLowerStr,
-      stopRowLabel: 'Stop-Loss',
-      stopLabel: stopPriceStr,
+      stopRowLabel: 'Status',
+      stopLabel: 'Wait · Unconfirmed',
       resolvedEntryPrice: analysis.potentialEntry ?? (formFib ? formFib.fib2361 : mainEntry ?? null),
-      resolvedTargetPrice: fLowerPrice,
-      resolvedStopPrice: resolvedStopNum,
-      closedBeyondEntry: true,
+      resolvedTargetPrice: null,
+      resolvedStopPrice: null,
+      closedBeyondEntry: false,
       poolMet70: false,
       hasGoldenBoost,
       missedEntry: isMissed,
@@ -553,67 +545,53 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: true,
       guidelines: [
         {
-          title: 'Window',
-          detail: isMissed
-            ? `Move ${progressInt}% complete toward ${fLowerStr}. Wait for support reaction.`
-            : `Counter-trend scalp below ${resumeTriggerStr} with tight stop at ${stopPriceStr}.`,
+          title: 'Stay Patient',
+          detail: `Do not chase unconfirmed pullbacks inside Forming structure. Wait for a confirmed breakout or Key Zone + 70% Pool reclaim.`,
         },
         {
-          title: 'Pool Drain',
-          detail: `Pool drained to ${poolPctStr} (≤ 30%), opening room to ${fLowerStr}.`,
+          title: 'Pool & Close Gate',
+          detail: `Pool at ${poolPctStr}; full confirmation requires closed candle beyond ${fLowerStr} with Net Sell + Volume or ${triggerStr} with 70%+ Pool.`,
         },
         {
-          title: 'Target Plan',
-          detail: `Take profit near ${fLowerStr}; watch for bullish reversal.`,
+          title: 'Key Zones',
+          detail: `Use Main (${triggerStr}) & Forming (${formTriggerStr}) Zones strictly as Entry/Exit/Invalid/Revive gates.`,
         },
       ],
-      toastTitle: isMissed ? `Missed Short · ${tfLabel}` : `Risky Short · ${tfLabel}`,
-      toastMessage: isMissed
-        ? `Already ${progressInt}% toward ${fLowerStr}.`
-        : `Pool drained to ${poolPctStr}. Target ${fLowerStr}.`,
+      toastTitle: `Wait · ${tfLabel}`,
+      toastMessage: `Unconfirmed pullback — waiting for close and pool confirmation.`,
     };
   }
 
-  // 5. MIRROR: RISKY COUNTER-TRADE LONG (Bearish Pool drained <= 30% -> 0%, targeting Forming Upper Band)
+  // 5. MIRROR: UNCONFIRMED COUNTER BOUNCE -> WAIT & STAY PATIENT
   if (bm.phase === 'COUNTER_LONG_RISKY') {
     const isMissed = bm.missedEntry;
     return {
       code: isMissed ? 'MISSED_ENTRY' : 'COUNTER_LONG_RISKY',
-      severity: 'TRAP',
-      stateKey: `COUNTER_LONG_RISKY:${fUpperStr}:${isMissed ? 'MISSED' : 'ACTIVE'}`,
-      chartDirection: isMissed ? 'WAIT' : 'UP',
-      decisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY LONG',
-      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'RISKY LONG',
-      chartVerdictTitle: isMissed
-        ? 'MISSED LONG · Near Form Resistance'
-        : 'LONG (RISKY) · Counter Bounce',
-      chartMarkerLabel: isMissed ? 'MISSED LONG' : 'LONG (RISKY)',
-      chartEntryLabel: 'Long',
-      chartTargetLabel: 'Cover Target',
-      badgeHint: isMissed ? `${progressInt}% Moved` : 'Counter Long',
-      advanceHeadline: isMissed
-        ? `${progressInt}% moved toward ${fUpperStr} — avoid chasing into resistance.`
-        : `Counter bounce active above ${resumeTriggerStr} (Pool ${poolPctStr}) toward ${fUpperStr}.`,
-      publicHeadline: isMissed
-        ? 'Late move near resistance — avoid chasing.'
-        : 'Short-term bounce only — keep size small.',
-      advanceBrief: isMissed
-        ? `${progressInt}% of move to ${fUpperStr} completed. Wait for reaction at resistance.`
-        : `Sell pool drained to ${poolPctStr} (≤ 30%). Target ${fUpperStr}; watch rejection there.`,
-      publicBrief: isMissed
-        ? `Bounce on ${tfLabel} is ${progressInt}% complete. Avoid chasing.`
-        : `Counter-long active on ${tfLabel}. Watch resistance reaction.`,
-      entryActionTitle: isMissed ? 'Counter Long (Late)' : 'Counter Long Entry',
-      entryPriceLabel: `Long > ${resumeTriggerStr}`,
-      invalidationLabel: `Break < ${resumeTriggerStr}`,
-      targetColumnTitle: 'Target (Sell/Cover)',
+      severity: 'WAIT',
+      stateKey: `COUNTER_LONG_RISKY:${fUpperStr}:${isMissed ? 'MISSED' : 'WAIT'}`,
+      chartDirection: 'WAIT',
+      decisionLabel: isMissed ? 'MISSED ENTRY' : 'WAIT',
+      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'WAIT',
+      chartVerdictTitle: 'WAIT · Stay Patient (Unconfirmed)',
+      chartMarkerLabel: 'WAIT',
+      chartEntryLabel: 'Wait Band',
+      chartTargetLabel: 'Form High',
+      badgeHint: 'Stay Patient',
+      advanceHeadline: `Unconfirmed bounce (${poolPctStr} pool) — stay patient and wait for Forming Upper Band (${fUpperStr}) breakout or Key Zone + 70% Pool break.`,
+      publicHeadline: 'No confirmed entry yet — stay patient and wait for confirmation.',
+      advanceBrief: `Between Main (${triggerStr}) and Forming resistance (${fUpperStr}). Wait for closed breakout > ${fUpperStr} with Net Buy + Volume or break < ${triggerStr} with 70% Pool.`,
+      publicBrief: `Waiting for full confirmation on ${tfLabel}. Stay patient before entering.`,
+      entryActionTitle: 'Wait for Confirmation',
+      entryPriceLabel: `Break > ${fUpperStr} or < ${resumeTriggerStr}`,
+      invalidationLabel: `Key Zone ${resumeTriggerStr}`,
+      targetColumnTitle: 'Reference Zone',
       targetLabel: fUpperStr,
-      stopRowLabel: 'Stop-Loss',
-      stopLabel: stopPriceStr,
+      stopRowLabel: 'Status',
+      stopLabel: 'Wait · Unconfirmed',
       resolvedEntryPrice: analysis.potentialEntry ?? (formFib ? formFib.fib2361 : mainEntry ?? null),
-      resolvedTargetPrice: fUpperPrice,
-      resolvedStopPrice: resolvedStopNum,
-      closedBeyondEntry: true,
+      resolvedTargetPrice: null,
+      resolvedStopPrice: null,
+      closedBeyondEntry: false,
       poolMet70: false,
       hasGoldenBoost,
       missedEntry: isMissed,
@@ -621,28 +599,24 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: true,
       guidelines: [
         {
-          title: 'Window',
-          detail: isMissed
-            ? `Move ${progressInt}% complete toward ${fUpperStr}. Wait for resistance reaction.`
-            : `Counter-trend bounce above ${resumeTriggerStr} with tight stop at ${stopPriceStr}.`,
+          title: 'Stay Patient',
+          detail: `Do not chase unconfirmed bounces inside Forming structure. Wait for a confirmed breakout or Key Zone + 70% Pool breakdown.`,
         },
         {
-          title: 'Pool Drain',
-          detail: `Sell pool drained to ${poolPctStr} (≤ 30%), opening room to ${fUpperStr}.`,
+          title: 'Pool & Close Gate',
+          detail: `Pool at ${poolPctStr}; full confirmation requires closed candle beyond ${fUpperStr} with Net Buy + Volume or ${triggerStr} with 70%+ Pool.`,
         },
         {
-          title: 'Target Plan',
-          detail: `Take profit near ${fUpperStr}; watch for bearish rejection.`,
+          title: 'Key Zones',
+          detail: `Use Main (${triggerStr}) & Forming (${formTriggerStr}) Zones strictly as Entry/Exit/Invalid/Revive gates.`,
         },
       ],
-      toastTitle: isMissed ? `Missed Long · ${tfLabel}` : `Risky Long · ${tfLabel}`,
-      toastMessage: isMissed
-        ? `Already ${progressInt}% toward ${fUpperStr}.`
-        : `Pool drained to ${poolPctStr}. Target ${fUpperStr}.`,
+      toastTitle: `Wait · ${tfLabel}`,
+      toastMessage: `Unconfirmed bounce — waiting for close and pool confirmation.`,
     };
   }
 
-  // 6. COUNTER-TRADE COMPLETED AT FORMING LOWER BAND -> LOOK FOR BULLISH REVERSAL OR BREAKDOWN
+  // 6. COUNTER-TRADE COMPLETED AT FORMING LOWER BAND -> WAIT & STAY PATIENT
   if (bm.phase === 'COUNTER_TARGET_HIT_BULL_WATCH') {
     if (xFib) {
       const watchBullTarget =
@@ -656,30 +630,30 @@ export function evaluateLiveStrategyAlert(params: {
       const watchBullTargetStr = `$${formatPrice(watchBullTarget)}`;
       return {
         code: 'COUNTER_TARGET_HIT_BULL_WATCH',
-        severity: 'TRAP',
+        severity: 'WAIT',
         stateKey: `HTF_LOWER_REACHED_BULL_WATCH:${fLowerStr}:${xTriggerStr}`,
         chartDirection: 'WAIT',
-        decisionLabel: 'WATCH REVERSAL',
-        publicDecisionLabel: 'WATCH REVERSAL',
-        chartVerdictTitle: 'LOWER BAND HIT · Watch Reversal',
-        chartMarkerLabel: 'WATCH REVERSAL',
+        decisionLabel: 'WAIT',
+        publicDecisionLabel: 'WAIT',
+        chartVerdictTitle: 'WAIT · Lower Band Reached',
+        chartMarkerLabel: 'WAIT',
         chartEntryLabel: 'Reclaim >',
         chartTargetLabel: 'Form High',
-        badgeHint: 'Support Zone',
-        advanceHeadline: `Lower band (${fLowerStr}) reached — avoid shorting; reclaim ${xTriggerStr} shifts bullish.`,
-        publicHeadline: 'Support zone reached — watch for bullish reversal.',
-        advanceBrief: `Avoid new shorts at ${fLowerStr}. Reclaiming ${xTriggerStr} targets ${watchBullTargetStr}; clearing ${watchBullTargetStr} opens ${triggerStr}.`,
-        publicBrief: `Lower support reached on ${tfLabel}. Watch for reversal or confirmed breakdown.`,
-        entryActionTitle: 'Bullish Reclaim',
+        badgeHint: 'Support Zone · Wait',
+        advanceHeadline: `Lower band (${fLowerStr}) reached — stay patient and wait for confirmed reclaim > ${xTriggerStr} (+ 70% Pool) or breakdown < ${fLowerStr}.`,
+        publicHeadline: 'Support zone reached — stay patient for confirmed direction.',
+        advanceBrief: `Do not enter at ${fLowerStr} without confirmation. Wait for reclaim > ${xTriggerStr} with 70% Pool or breakdown < ${fLowerStr} with Net Sell + Volume.`,
+        publicBrief: `Lower support reached on ${tfLabel}. Waiting for confirmed reversal or breakdown.`,
+        entryActionTitle: 'Wait for Confirmation',
         entryPriceLabel: `Reclaim > ${xTriggerStr}`,
-        invalidationLabel: 'Needs Net Sell Vol',
-        targetColumnTitle: 'Reclaim Target',
+        invalidationLabel: `Break < ${fLowerStr}`,
+        targetColumnTitle: 'Reference Zone',
         targetLabel: watchBullTargetStr,
-        stopRowLabel: 'Breakdown',
+        stopRowLabel: 'Breakdown Gate',
         stopLabel: `Break < ${fLowerStr}`,
         resolvedEntryPrice: xFib.fib2361,
-        resolvedTargetPrice: watchBullTarget,
-        resolvedStopPrice: fLowerPrice,
+        resolvedTargetPrice: null,
+        resolvedStopPrice: null,
         closedBeyondEntry: false,
         poolMet70: poolMet70ForLong,
         hasGoldenBoost,
@@ -688,49 +662,49 @@ export function evaluateLiveStrategyAlert(params: {
         isRiskyCounterTrade: false,
         guidelines: [
           {
-            title: 'Next Trigger',
-            detail: `Reclaim above ${xTriggerStr} targets Forming High (${watchBullTargetStr}); avoid shorting into ${fLowerStr}.`,
+            title: 'Stay Patient',
+            detail: `Wait for closed reclaim above ${xTriggerStr} with 70% Pool, or confirmed breakdown below ${fLowerStr}.`,
           },
           {
             title: 'Breakout Path',
-            detail: `Crossing ${watchBullTargetStr} on buying volume opens Main Entry (${triggerStr}) and ${mainPeakStr}.`,
+            detail: `Crossing ${watchBullTargetStr} with buying volume opens Main Zone (${triggerStr}).`,
           },
           {
             title: 'Breakdown Gate',
-            detail: `Bearish trend resumes only below ${fLowerStr} with selling volume.`,
+            detail: `Bearish continuation unlocks only on closed candle below ${fLowerStr} with selling volume.`,
           },
         ],
-        toastTitle: `Lower Band Hit · ${tfLabel}`,
-        toastMessage: `${fLowerStr} reached — avoid shorting. Watch reclaim > ${xTriggerStr}.`,
+        toastTitle: `Wait · ${tfLabel}`,
+        toastMessage: `${fLowerStr} reached — waiting for confirmed signal.`,
       };
     }
 
     return {
       code: 'COUNTER_TARGET_HIT_BULL_WATCH',
-      severity: 'TRAP',
+      severity: 'WAIT',
       stateKey: `COUNTER_TARGET_HIT_BULL:${fLowerStr}`,
       chartDirection: 'WAIT',
-      decisionLabel: 'WATCH REVERSAL',
-      publicDecisionLabel: 'WATCH REVERSAL',
-      chartVerdictTitle: 'TARGET HIT · Watch Bull Reversal',
-      chartMarkerLabel: 'WATCH BULL REVERSAL',
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      chartVerdictTitle: 'WAIT · Support Reached',
+      chartMarkerLabel: 'WAIT',
       chartEntryLabel: 'Reclaim >',
-      chartTargetLabel: 'Target',
-      badgeHint: 'Support Zone',
-      advanceHeadline: `Support (${fLowerStr}) reached — close shorts; watch reclaim above ${triggerStr}.`,
-      publicHeadline: 'Pullback completed — watch for bullish bounce.',
-      advanceBrief: `Counter-short hit ${fLowerStr} (Pool ${poolPctStr}). Watch buyer reclaim above ${triggerStr} or break below ${fLowerStr}.`,
-      publicBrief: `Pullback completed at support on ${tfLabel}. Watch for fresh buying.`,
-      entryActionTitle: 'Watch Bull Reversal',
+      chartTargetLabel: 'Main Zone',
+      badgeHint: 'Support Zone · Wait',
+      advanceHeadline: `Support (${fLowerStr}) reached — stay patient and wait for reclaim > ${triggerStr} (+ 70% Pool) or breakdown < ${fLowerStr}.`,
+      publicHeadline: 'Support reached — stay patient for confirmed direction.',
+      advanceBrief: `Price reached ${fLowerStr} (Pool ${poolPctStr}). Wait for buyer reclaim > ${triggerStr} with 70% Pool or breakdown < ${fLowerStr}.`,
+      publicBrief: `Support reached on ${tfLabel}. Waiting for confirmed buying or breakdown.`,
+      entryActionTitle: 'Wait for Confirmation',
       entryPriceLabel: `Reclaim > ${triggerStr}`,
-      invalidationLabel: 'Needs Net Sell Vol',
-      targetColumnTitle: 'Reversal Target',
+      invalidationLabel: `Break < ${fLowerStr}`,
+      targetColumnTitle: 'Reference Zone',
       targetLabel: mainOriginTargetStr,
-      stopRowLabel: 'Breakdown',
+      stopRowLabel: 'Breakdown Gate',
       stopLabel: `Break < ${fLowerStr}`,
       resolvedEntryPrice: mainEntry ?? null,
-      resolvedTargetPrice: fib ? fib.fib100 : targetPriceNum,
-      resolvedStopPrice: fLowerPrice,
+      resolvedTargetPrice: null,
+      resolvedStopPrice: null,
       closedBeyondEntry: false,
       poolMet70: poolMet70ForLong,
       hasGoldenBoost,
@@ -739,24 +713,24 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: false,
       guidelines: [
         {
-          title: 'Next Trigger',
-          detail: `Pullback to ${fLowerStr} complete — avoid shorting; wait for reclaim above ${triggerStr}.`,
+          title: 'Stay Patient',
+          detail: `Wait for confirmed reclaim above ${triggerStr} with 70% Pool before entering.`,
         },
         {
           title: 'Pool Shift',
-          detail: `Watch Forming Pool for buyers regaining control above ${triggerStr}.`,
+          detail: `Forming Pool at ${poolPctStr}; wait for decisive directional volume.`,
         },
         {
           title: 'Breakdown Gate',
-          detail: `Close below ${fLowerStr} on Net Sell opens ${mainExtremeStr}.`,
+          detail: `Confirmed close below ${fLowerStr} with Net Sell opens ${mainExtremeStr}.`,
         },
       ],
-      toastTitle: `Support Hit · ${tfLabel}`,
-      toastMessage: `Hit ${fLowerStr}. Watch reclaim or volume breakdown.`,
+      toastTitle: `Wait · ${tfLabel}`,
+      toastMessage: `Hit ${fLowerStr}. Waiting for confirmed signal.`,
     };
   }
 
-  // 7. MIRROR: COUNTER-TRADE COMPLETED AT FORMING UPPER BAND -> LOOK FOR BEARISH REVERSAL OR BREAKOUT
+  // 7. MIRROR: COUNTER-TRADE COMPLETED AT FORMING UPPER BAND -> WAIT & STAY PATIENT
   if (bm.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH') {
     if (xFib) {
       const watchBearTarget =
@@ -770,30 +744,30 @@ export function evaluateLiveStrategyAlert(params: {
       const watchBearTargetStr = `$${formatPrice(watchBearTarget)}`;
       return {
         code: 'COUNTER_TARGET_HIT_BEAR_WATCH',
-        severity: 'TRAP',
+        severity: 'WAIT',
         stateKey: `HTF_UPPER_REACHED_BEAR_WATCH:${fUpperStr}:${xTriggerStr}`,
         chartDirection: 'WAIT',
-        decisionLabel: 'WATCH REVERSAL',
-        publicDecisionLabel: 'WATCH REVERSAL',
-        chartVerdictTitle: 'UPPER BAND HIT · Watch Reversal',
-        chartMarkerLabel: 'WATCH REVERSAL',
-        chartEntryLabel: 'Reject <',
+        decisionLabel: 'WAIT',
+        publicDecisionLabel: 'WAIT',
+        chartVerdictTitle: 'WAIT · Upper Band Reached',
+        chartMarkerLabel: 'WAIT',
+        chartEntryLabel: 'Break <',
         chartTargetLabel: 'Form Low',
-        badgeHint: 'Resistance Zone',
-        advanceHeadline: `Upper band (${fUpperStr}) reached — avoid longing; close below ${xTriggerStr} shifts bearish.`,
-        publicHeadline: 'Resistance zone reached — watch for bearish rejection.',
-        advanceBrief: `Avoid new longs at ${fUpperStr}. Closing below ${xTriggerStr} targets ${watchBearTargetStr}; breaking ${watchBearTargetStr} opens ${triggerStr}.`,
-        publicBrief: `Upper resistance reached on ${tfLabel}. Watch for rejection or confirmed breakout.`,
-        entryActionTitle: 'Bearish Reject',
-        entryPriceLabel: `Reject < ${xTriggerStr}`,
-        invalidationLabel: 'Needs Net Buy Vol',
-        targetColumnTitle: 'Pullback Target',
+        badgeHint: 'Resistance Zone · Wait',
+        advanceHeadline: `Upper band (${fUpperStr}) reached — stay patient and wait for confirmed break < ${xTriggerStr} (+ 70% Pool) or breakout > ${fUpperStr}.`,
+        publicHeadline: 'Resistance zone reached — stay patient for confirmed direction.',
+        advanceBrief: `Do not enter at ${fUpperStr} without confirmation. Wait for close < ${xTriggerStr} with 70% Pool or breakout > ${fUpperStr} with Net Buy + Volume.`,
+        publicBrief: `Upper resistance reached on ${tfLabel}. Waiting for confirmed rejection or breakout.`,
+        entryActionTitle: 'Wait for Confirmation',
+        entryPriceLabel: `Break < ${xTriggerStr}`,
+        invalidationLabel: `Break > ${fUpperStr}`,
+        targetColumnTitle: 'Reference Zone',
         targetLabel: watchBearTargetStr,
-        stopRowLabel: 'Breakout',
+        stopRowLabel: 'Breakout Gate',
         stopLabel: `Break > ${fUpperStr}`,
         resolvedEntryPrice: xFib.fib2361,
-        resolvedTargetPrice: watchBearTarget,
-        resolvedStopPrice: fUpperPrice,
+        resolvedTargetPrice: null,
+        resolvedStopPrice: null,
         closedBeyondEntry: false,
         poolMet70: poolMet70ForShort,
         hasGoldenBoost,
@@ -802,49 +776,49 @@ export function evaluateLiveStrategyAlert(params: {
         isRiskyCounterTrade: false,
         guidelines: [
           {
-            title: 'Next Trigger',
-            detail: `Close below ${xTriggerStr} targets Forming Low (${watchBearTargetStr}); avoid longing into ${fUpperStr}.`,
+            title: 'Stay Patient',
+            detail: `Wait for closed break below ${xTriggerStr} with 70% Pool, or confirmed breakout above ${fUpperStr}.`,
           },
           {
             title: 'Breakdown Path',
-            detail: `Breaking ${watchBearTargetStr} on selling volume opens Main Entry (${triggerStr}) and ${mainBottomStr}.`,
+            detail: `Breaking ${watchBearTargetStr} with selling volume opens Main Zone (${triggerStr}).`,
           },
           {
             title: 'Breakout Gate',
-            detail: `Bullish trend resumes only above ${fUpperStr} with buying volume.`,
+            detail: `Bullish continuation unlocks only on closed candle above ${fUpperStr} with buying volume.`,
           },
         ],
-        toastTitle: `Upper Band Hit · ${tfLabel}`,
-        toastMessage: `${fUpperStr} reached — avoid longing. Watch reject < ${xTriggerStr}.`,
+        toastTitle: `Wait · ${tfLabel}`,
+        toastMessage: `${fUpperStr} reached — waiting for confirmed signal.`,
       };
     }
 
     return {
       code: 'COUNTER_TARGET_HIT_BEAR_WATCH',
-      severity: 'TRAP',
+      severity: 'WAIT',
       stateKey: `COUNTER_TARGET_HIT_BEAR:${fUpperStr}`,
       chartDirection: 'WAIT',
-      decisionLabel: 'WATCH REVERSAL',
-      publicDecisionLabel: 'WATCH REVERSAL',
-      chartVerdictTitle: 'TARGET HIT · Watch Bear Reversal',
-      chartMarkerLabel: 'WATCH BEAR REVERSAL',
-      chartEntryLabel: 'Reject <',
-      chartTargetLabel: 'Target',
-      badgeHint: 'Resistance Zone',
-      advanceHeadline: `Resistance (${fUpperStr}) reached — lock longs; watch rejection below ${triggerStr}.`,
-      publicHeadline: 'Bounce completed — watch for bearish rejection.',
-      advanceBrief: `Counter-long hit ${fUpperStr} (Pool ${poolPctStr}). Watch seller rejection below ${triggerStr} or break above ${fUpperStr}.`,
-      publicBrief: `Bounce completed at resistance on ${tfLabel}. Watch for renewed selling.`,
-      entryActionTitle: 'Watch Bear Reversal',
-      entryPriceLabel: `Reject < ${triggerStr}`,
-      invalidationLabel: 'Needs Net Buy Vol',
-      targetColumnTitle: 'Reversal Target',
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      chartVerdictTitle: 'WAIT · Resistance Reached',
+      chartMarkerLabel: 'WAIT',
+      chartEntryLabel: 'Break <',
+      chartTargetLabel: 'Main Zone',
+      badgeHint: 'Resistance Zone · Wait',
+      advanceHeadline: `Resistance (${fUpperStr}) reached — stay patient and wait for break < ${triggerStr} (+ 70% Pool) or breakout > ${fUpperStr}.`,
+      publicHeadline: 'Resistance reached — stay patient for confirmed direction.',
+      advanceBrief: `Price reached ${fUpperStr} (Pool ${poolPctStr}). Wait for seller break < ${triggerStr} with 70% Pool or breakout > ${fUpperStr}.`,
+      publicBrief: `Resistance reached on ${tfLabel}. Waiting for confirmed selling or breakout.`,
+      entryActionTitle: 'Wait for Confirmation',
+      entryPriceLabel: `Break < ${triggerStr}`,
+      invalidationLabel: `Break > ${fUpperStr}`,
+      targetColumnTitle: 'Reference Zone',
       targetLabel: mainOriginTargetStr,
-      stopRowLabel: 'Breakout',
+      stopRowLabel: 'Breakout Gate',
       stopLabel: `Break > ${fUpperStr}`,
       resolvedEntryPrice: mainEntry ?? null,
-      resolvedTargetPrice: fib ? fib.fib100 : targetPriceNum,
-      resolvedStopPrice: fUpperPrice,
+      resolvedTargetPrice: null,
+      resolvedStopPrice: null,
       closedBeyondEntry: false,
       poolMet70: poolMet70ForShort,
       hasGoldenBoost,
@@ -853,24 +827,24 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: false,
       guidelines: [
         {
-          title: 'Next Trigger',
-          detail: `Bounce to ${fUpperStr} complete — avoid longing; wait for close below ${triggerStr}.`,
+          title: 'Stay Patient',
+          detail: `Wait for confirmed close below ${triggerStr} with 70% Pool before entering.`,
         },
         {
           title: 'Pool Shift',
-          detail: `Watch Forming Pool for sellers regaining control below ${triggerStr}.`,
+          detail: `Forming Pool at ${poolPctStr}; wait for decisive directional volume.`,
         },
         {
           title: 'Breakout Gate',
-          detail: `Close above ${fUpperStr} on Net Buy opens ${mainExtremeStr}.`,
+          detail: `Confirmed close above ${fUpperStr} with Net Buy opens ${mainExtremeStr}.`,
         },
       ],
-      toastTitle: `Resistance Hit · ${tfLabel}`,
-      toastMessage: `Hit ${fUpperStr}. Watch rejection or volume breakout.`,
+      toastTitle: `Wait · ${tfLabel}`,
+      toastMessage: `Hit ${fUpperStr}. Waiting for confirmed signal.`,
     };
   }
 
-  // 8. FORMING LOWER BAND BROKEN + NET SELL LEADING -> LONG INVALID UNTIL BUYERS LEAD; BEARISH REVIVED
+  // 8. FORMING LOWER BAND BROKEN + NET SELL LEADING -> CONFIRMED ONLY WHEN CLOSED + VOLUME + POOL PASS
   if (bm.phase === 'FORMING_BREAK_BEARISH_REVIVED') {
     const isMissed = bm.missedEntry;
     const isConfirmedBreak = !isMissed && analysis.signalStatus === 'CONFIRMED';
@@ -881,48 +855,50 @@ export function evaluateLiveStrategyAlert(params: {
     const breakTargetLabel = xFib ? targetPriceStr : mainExtremeStr;
     return {
       code: 'FORMING_BREAK_BEARISH_REVIVED',
-      severity: isMissed ? 'TRAP' : isConfirmedBreak ? 'CONFIRMED' : 'WAIT',
-      stateKey: `FORMING_BREAK_BEARISH:${fLowerStr}:${breakTargetLabel}:${isMissed ? 'MISSED' : isConfirmedBreak ? 'CONF' : 'WATCH'}`,
-      chartDirection: isMissed ? 'WAIT' : 'DOWN',
-      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmedBreak ? 'SHORT' : 'WATCH SHORT',
-      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'SHORT',
+      severity: isConfirmedBreak ? 'CONFIRMED' : 'WAIT',
+      stateKey: `FORMING_BREAK_BEARISH:${fLowerStr}:${breakTargetLabel}:${isMissed ? 'MISSED' : isConfirmedBreak ? 'CONF' : 'WAIT'}`,
+      chartDirection: isConfirmedBreak ? 'DOWN' : 'WAIT',
+      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmedBreak ? 'SHORT' : 'WAIT',
+      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmedBreak ? 'SHORT' : 'WAIT',
       chartVerdictTitle: isMissed
-        ? 'MISSED SHORT · Breakdown Extended'
+        ? 'WAIT · Breakdown Extended'
         : isConfirmedBreak
         ? 'SHORT SELL · Bearish Revived'
-        : 'WATCH SHORT · Support Broken',
-      chartMarkerLabel: isMissed ? 'MISSED SHORT' : isConfirmedBreak ? 'SHORT SELL' : 'WATCH SHORT',
-      chartEntryLabel: isConfirmedBreak || isMissed ? 'Short From' : 'Short <',
+        : 'WAIT · Awaiting Close & Pool',
+      chartMarkerLabel: isConfirmedBreak ? 'SHORT SELL' : 'WAIT',
+      chartEntryLabel: isConfirmedBreak ? 'Short From' : 'Short <',
       chartTargetLabel: 'Target',
       badgeHint: isMissed
-        ? `${progressInt}% Moved`
+        ? `${progressInt}% Moved · Wait`
         : isConfirmedBreak
         ? 'Bearish Revived'
-        : 'Await Volume Close',
+        : 'Await Close & Pool',
       advanceHeadline: isMissed
-        ? `${progressInt}% moved toward ${breakTargetLabel} — wait for retest of ${fLowerStr}.`
+        ? `${progressInt}% moved toward ${breakTargetLabel} — stay patient and wait for retest of ${fLowerStr}.`
         : isConfirmedBreak
-        ? `Support (${fLowerStr}) broke with sellers leading — targeting ${breakTargetLabel}.`
-        : `Below support (${fLowerStr}) — wait for closed candle with selling volume.`,
+        ? `Support (${fLowerStr}) broke with closed candle, Net Sell & Pool — targeting ${breakTargetLabel}.`
+        : `Testing support (${fLowerStr}) — stay patient until closed candle + Net Sell + Pool confirm.`,
       publicHeadline: isMissed
-        ? 'Breakdown extended — avoid chasing near lows.'
+        ? 'Breakdown extended — stay patient and avoid chasing lows.'
         : isConfirmedBreak
         ? 'Selling momentum confirmed — downtrend active.'
-        : 'Support broken — watching bearish close.',
-      advanceBrief: `Forming support (${fLowerStr}) broke with sellers leading — Long stays invalid until buyers reclaim control.`,
+        : 'Testing support — waiting for confirmed close and volume.',
+      advanceBrief: `Forming support (${fLowerStr}) breakdown watch. Active Short only when closed candle, Net Sell & Pool confirm.`,
       publicBrief: isMissed
-        ? `Downtrend is extended on ${tfLabel}. Avoid chasing late moves.`
-        : `Support broke on ${tfLabel}. Sellers control downward momentum.`,
-      entryActionTitle: isMissed ? 'Short (Late)' : isConfirmedBreak ? 'Short Entry' : 'Short Trigger',
+        ? `Downtrend is extended on ${tfLabel}. Stay patient for a retest.`
+        : isConfirmedBreak
+        ? `Support broke cleanly on ${tfLabel}. Sellers control downward momentum.`
+        : `Testing support on ${tfLabel}. Stay patient until volume confirmation finishes.`,
+      entryActionTitle: isMissed ? 'Wait Retest' : isConfirmedBreak ? 'Short Entry' : 'Short Trigger',
       entryPriceLabel: `Short < ${fLowerStr}`,
       invalidationLabel: xFib ? `Reclaim > ${fUpperStr}` : `Reclaim > ${fLowerStr}`,
-      targetColumnTitle: 'Target',
-      targetLabel: breakTargetLabel,
-      stopRowLabel: 'Stop-Loss',
-      stopLabel: stopPriceStr,
+      targetColumnTitle: isConfirmedBreak ? 'Target' : 'Reference Target',
+      targetLabel: isConfirmedBreak ? breakTargetLabel : '—',
+      stopRowLabel: isConfirmedBreak ? 'Stop-Loss' : 'Gate',
+      stopLabel: isConfirmedBreak ? stopPriceStr : 'Need Close + Vol',
       resolvedEntryPrice: fLowerPrice,
-      resolvedTargetPrice: xFib ? targetPriceNum : fib ? fib.fib0 : targetPriceNum,
-      resolvedStopPrice: resolvedStopNum,
+      resolvedTargetPrice: isConfirmedBreak ? (xFib ? targetPriceNum : fib ? fib.fib0 : targetPriceNum) : null,
+      resolvedStopPrice: isConfirmedBreak ? resolvedStopNum : null,
       closedBeyondEntry: closedLowerBreak,
       poolMet70: poolMet70ForShort,
       hasGoldenBoost,
@@ -931,10 +907,12 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: false,
       guidelines: [
         {
-          title: 'Breakdown',
+          title: 'Breakdown Gate',
           detail: isMissed
             ? `Move reached ${progressInt}% to ${breakTargetLabel}. Wait for a clean retest of ${fLowerStr}.`
-            : `Short continuation below ${fLowerStr} targeting ${breakTargetLabel}.`,
+            : isConfirmedBreak
+            ? `Short continuation below ${fLowerStr} targeting ${breakTargetLabel}.`
+            : `Wait for closed candle below ${fLowerStr} with selling volume + Net Sell before entering.`,
         },
         {
           title: 'Control',
@@ -942,15 +920,17 @@ export function evaluateLiveStrategyAlert(params: {
         },
         {
           title: 'Risk',
-          detail: `Stop above ${stopPriceStr}; exit if price reclaims ${fLowerStr}.`,
+          detail: isConfirmedBreak
+            ? `Stop above ${stopPriceStr}; exit if price reclaims ${fLowerStr}.`
+            : `Stay patient until all breakdown requirements pass.`,
         },
       ],
       toastTitle: `Bearish Revived · ${tfLabel}`,
-      toastMessage: `Support ${fLowerStr} broke on Net Sell. Target ${breakTargetLabel}.`,
+      toastMessage: `Support ${fLowerStr} broke with Net Sell + Volume. Target ${breakTargetLabel}.`,
     };
   }
 
-  // 9. MIRROR: FORMING UPPER BAND BROKEN + NET BUY LEADING -> SHORT INVALID UNTIL SELLERS LEAD; BULLISH REVIVED
+  // 9. MIRROR: FORMING UPPER BAND BROKEN + NET BUY LEADING -> CONFIRMED ONLY WHEN CLOSED + VOLUME + POOL PASS
   if (bm.phase === 'FORMING_BREAK_BULLISH_REVIVED') {
     const isMissed = bm.missedEntry;
     const isConfirmedBreak = !isMissed && analysis.signalStatus === 'CONFIRMED';
@@ -967,48 +947,50 @@ export function evaluateLiveStrategyAlert(params: {
     );
     return {
       code: 'FORMING_BREAK_BULLISH_REVIVED',
-      severity: isMissed ? 'TRAP' : isConfirmedBreak ? 'CONFIRMED' : 'WAIT',
-      stateKey: `FORMING_BREAK_BULLISH:${fUpperStr}:${breakTargetLabel}:${isMissed ? 'MISSED' : isConfirmedBreak ? 'CONF' : 'WATCH'}`,
-      chartDirection: isMissed ? 'WAIT' : 'UP',
-      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmedBreak ? 'LONG' : 'WATCH LONG',
-      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'LONG',
+      severity: isConfirmedBreak ? 'CONFIRMED' : 'WAIT',
+      stateKey: `FORMING_BREAK_BULLISH:${fUpperStr}:${breakTargetLabel}:${isMissed ? 'MISSED' : isConfirmedBreak ? 'CONF' : 'WAIT'}`,
+      chartDirection: isConfirmedBreak ? 'UP' : 'WAIT',
+      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmedBreak ? 'LONG' : 'WAIT',
+      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmedBreak ? 'LONG' : 'WAIT',
       chartVerdictTitle: isMissed
-        ? 'MISSED LONG · Breakout Extended'
+        ? 'WAIT · Breakout Extended'
         : isConfirmedBreak
         ? 'LONG BUY · Bullish Revived'
-        : 'WATCH LONG · Resistance Crossed',
-      chartMarkerLabel: isMissed ? 'MISSED LONG' : isConfirmedBreak ? 'LONG BUY' : 'WATCH LONG',
-      chartEntryLabel: isConfirmedBreak || isMissed ? 'Long From' : 'Long >',
+        : 'WAIT · Awaiting Close & Pool',
+      chartMarkerLabel: isConfirmedBreak ? 'LONG BUY' : 'WAIT',
+      chartEntryLabel: isConfirmedBreak ? 'Long From' : 'Long >',
       chartTargetLabel: isTargetingMainZone ? 'Main Zone' : 'Target',
       badgeHint: isMissed
-        ? `${progressInt}% Moved`
+        ? `${progressInt}% Moved · Wait`
         : isConfirmedBreak
         ? 'Bullish Revived'
-        : 'Await Volume Close',
+        : 'Await Close & Pool',
       advanceHeadline: isMissed
-        ? `${progressInt}% moved toward ${breakTargetLabel} — wait for retest of ${fUpperStr}.`
+        ? `${progressInt}% moved toward ${breakTargetLabel} — stay patient and wait for retest of ${fUpperStr}.`
         : isConfirmedBreak
-        ? `Resistance (${fUpperStr}) cleared with buyers leading — targeting ${breakTargetLabel}.`
-        : `Above resistance (${fUpperStr}) — wait for closed candle with buying volume.`,
+        ? `Resistance (${fUpperStr}) cleared with closed candle, Net Buy & Pool — targeting ${breakTargetLabel}.`
+        : `Testing resistance (${fUpperStr}) — stay patient until closed candle + Net Buy + Pool confirm.`,
       publicHeadline: isMissed
-        ? 'Breakout extended — avoid chasing near highs.'
+        ? 'Breakout extended — stay patient and avoid chasing highs.'
         : isConfirmedBreak
         ? 'Buying momentum confirmed — uptrend active.'
-        : 'Resistance crossed — watching bullish close.',
-      advanceBrief: `Forming resistance (${fUpperStr}) broke upward with buyers leading — targeting ${breakTargetLabel}.`,
+        : 'Testing resistance — waiting for confirmed close and volume.',
+      advanceBrief: `Forming resistance (${fUpperStr}) breakout watch. Active Long only when closed candle, Net Buy & Pool confirm.`,
       publicBrief: isMissed
-        ? `Uptrend is extended on ${tfLabel}. Avoid chasing late moves.`
-        : `Resistance cleared on ${tfLabel}. Buyers control upward momentum.`,
-      entryActionTitle: isMissed ? 'Long (Late)' : isConfirmedBreak ? 'Long Entry' : 'Long Trigger',
+        ? `Uptrend is extended on ${tfLabel}. Stay patient for a retest.`
+        : isConfirmedBreak
+        ? `Resistance cleared cleanly on ${tfLabel}. Buyers control upward momentum.`
+        : `Testing resistance on ${tfLabel}. Stay patient until volume confirmation finishes.`,
+      entryActionTitle: isMissed ? 'Wait Retest' : isConfirmedBreak ? 'Long Entry' : 'Long Trigger',
       entryPriceLabel: `Long > ${fUpperStr}`,
       invalidationLabel: xFib ? `Lose < ${fUpperStr}` : 'Needs Net Sell Vol',
-      targetColumnTitle: isTargetingMainZone ? 'Main Zone Target' : 'Target',
-      targetLabel: breakTargetLabel,
-      stopRowLabel: 'Stop-Loss',
-      stopLabel: stopPriceStr,
+      targetColumnTitle: isConfirmedBreak ? (isTargetingMainZone ? 'Main Zone Target' : 'Target') : 'Reference Target',
+      targetLabel: isConfirmedBreak ? breakTargetLabel : '—',
+      stopRowLabel: isConfirmedBreak ? 'Stop-Loss' : 'Gate',
+      stopLabel: isConfirmedBreak ? stopPriceStr : 'Need Close + Vol',
       resolvedEntryPrice: fUpperPrice,
-      resolvedTargetPrice: xFib ? targetPriceNum : fib ? fib.fib0 : targetPriceNum,
-      resolvedStopPrice: resolvedStopNum,
+      resolvedTargetPrice: isConfirmedBreak ? (xFib ? targetPriceNum : fib ? fib.fib0 : targetPriceNum) : null,
+      resolvedStopPrice: isConfirmedBreak ? resolvedStopNum : null,
       closedBeyondEntry: closedUpperBreak,
       poolMet70: poolMet70ForLong,
       hasGoldenBoost,
@@ -1017,12 +999,14 @@ export function evaluateLiveStrategyAlert(params: {
       isRiskyCounterTrade: false,
       guidelines: [
         {
-          title: 'Breakout',
+          title: 'Breakout Gate',
           detail: isMissed
             ? `Move reached ${progressInt}% to ${breakTargetLabel}. Wait for a clean retest of ${fUpperStr}.`
-            : isTargetingMainZone
-            ? `Above ${fUpperStr}, target Main Zone (${breakTargetLabel}) first, then Peak (${mainPeakStr}).`
-            : `Long continuation above ${fUpperStr} targeting ${breakTargetLabel}.`,
+            : isConfirmedBreak
+            ? isTargetingMainZone
+              ? `Above ${fUpperStr}, target Main Zone (${breakTargetLabel}) first, then Peak (${mainPeakStr}).`
+              : `Long continuation above ${fUpperStr} targeting ${breakTargetLabel}.`
+            : `Wait for closed candle above ${fUpperStr} with buying volume + Net Buy before entering.`,
         },
         {
           title: 'Control',
@@ -1030,86 +1014,72 @@ export function evaluateLiveStrategyAlert(params: {
         },
         {
           title: 'Risk',
-          detail: `Stop below ${stopPriceStr}; exit if price falls back beneath ${fUpperStr}.`,
+          detail: isConfirmedBreak
+            ? `Stop below ${stopPriceStr}; exit if price falls back beneath ${fUpperStr}.`
+            : `Stay patient until all breakout requirements pass.`,
         },
       ],
       toastTitle: `Bullish Revived · ${tfLabel}`,
-      toastMessage: `Resistance ${fUpperStr} cleared with volume. Target ${breakTargetLabel}.`,
+      toastMessage: `Resistance ${fUpperStr} cleared with Net Buy + Volume. Target ${breakTargetLabel}.`,
     };
   }
 
-  // 10. CONSOLIDATING INSIDE FORMING
+  // 10. BETWEEN MAIN & FORMING 23.61% ZONES / CONSOLIDATING -> STRICTLY WAIT & STAY PATIENT
   if (bm.phase === 'CONSOLIDATING_FORMING') {
-    const isLongSide = analysis.trend === 'BEARISH';
+    const isLongBias = analysis.trend === 'BEARISH';
     const consolTriggerStr = resumeTriggerStr;
     return {
       code: 'CONSOLIDATING_FORMING',
       severity: 'WAIT',
       stateKey: `CONSOLIDATING_FORMING:${analysis.trend}:${consolTriggerStr}`,
-      chartDirection: 'CONSOLIDATE',
-      decisionLabel: 'CONSOLIDATE',
-      publicDecisionLabel: 'CONSOLIDATE',
-      chartVerdictTitle: isLongSide
-        ? 'CONSOLIDATING · Bullish'
-        : 'CONSOLIDATING · Bearish',
-      chartMarkerLabel: 'CONSOLIDATE',
-      chartEntryLabel: isLongSide ? 'Long >' : 'Short <',
-      chartTargetLabel: 'Target',
-      badgeHint: isLongSide ? 'Long Side' : 'Short Side',
-      advanceHeadline: isLongSide
-        ? `Consolidating above Main Entry (${triggerStr}) — avoid shorting.`
-        : `Consolidating below Main Entry (${triggerStr}) — avoid longing.`,
-      publicHeadline: isLongSide
-        ? 'Consolidating above support — buyers hold edge.'
-        : 'Consolidating below resistance — sellers hold edge.',
-      advanceBrief: isLongSide
-        ? `Defending Main Entry (${triggerStr}). Long resumes above ${consolTriggerStr}.`
-        : `Capped under Main Entry (${triggerStr}). Short resumes below ${consolTriggerStr}.`,
-      publicBrief: isLongSide
-        ? `Consolidating above support on ${tfLabel}. Avoid shorting.`
-        : `Consolidating below resistance on ${tfLabel}. Avoid longing.`,
-      entryActionTitle: isLongSide ? 'Resume Long Trigger' : 'Resume Short Trigger',
-      entryPriceLabel: isLongSide ? `Long > ${consolTriggerStr}` : `Short < ${consolTriggerStr}`,
-      invalidationLabel: isLongSide ? `Hold > ${triggerStr}` : `Hold < ${triggerStr}`,
-      targetColumnTitle: 'Target',
-      targetLabel: targetPriceStr,
-      stopRowLabel: 'Stop-Loss',
-      stopLabel: stopPriceStr,
+      chartDirection: 'WAIT',
+      decisionLabel: 'WAIT',
+      publicDecisionLabel: 'WAIT',
+      chartVerdictTitle: 'WAIT · Between Key Zones',
+      chartMarkerLabel: 'WAIT',
+      chartEntryLabel: 'Key Zones',
+      chartTargetLabel: 'Wait Setup',
+      badgeHint: 'Between Zones · Wait',
+      advanceHeadline: `Between Main Zone (${triggerStr}) & Forming Zone (${formTriggerStr}) — stay patient and wait for confirmed zone crossing + Pool.`,
+      publicHeadline: 'Between key zones — stay patient and wait for confirmed entry.',
+      advanceBrief: `Main Zone (${triggerStr}) and Forming Zone (${formTriggerStr}) act as Entry/Exit/Invalid/Revive gates. No trade between the zones.`,
+      publicBrief: `Price is between key zones on ${tfLabel}. Wait for confirmed crossing and pool backing.`,
+      entryActionTitle: 'Entry / Revive Zones',
+      entryPriceLabel: `Main ${triggerStr} · Form ${formTriggerStr}`,
+      invalidationLabel: isLongBias ? `Bands ${fLowerStr} – ${fUpperStr}` : `Bands ${fLowerStr} – ${fUpperStr}`,
+      targetColumnTitle: 'Decision',
+      targetLabel: 'Wait · Stay Patient',
+      stopRowLabel: 'Confirmation Gate',
+      stopLabel: '70% Pool + Close',
       resolvedEntryPrice: analysis.potentialEntry ?? (formFib ? formFib.fib2361 : mainEntry ?? null),
-      resolvedTargetPrice: targetPriceNum,
-      resolvedStopPrice: resolvedStopNum,
-      closedBeyondEntry: isLongSide ? closedAboveMainEntry : closedBelowMainEntry,
+      resolvedTargetPrice: null,
+      resolvedStopPrice: null,
+      closedBeyondEntry: false,
       poolMet70,
       hasGoldenBoost,
       missedEntry: false,
-      moveProgressPct: bm.moveProgressPct,
+      moveProgressPct: 0,
       isRiskyCounterTrade: false,
       guidelines: [
         {
-          title: 'Next Trigger',
-          detail: isLongSide
-            ? `Wait for close above ${consolTriggerStr} targeting ${targetPriceStr}; hold above ${triggerStr}.`
-            : `Wait for close below ${consolTriggerStr} targeting ${targetPriceStr}; cap below ${triggerStr}.`,
+          title: 'Between Zones Rule',
+          detail: `Never force trades between Main Zone (${triggerStr}) and Forming Zone (${formTriggerStr}). Stay patient.`,
         },
         {
-          title: 'Pool State',
-          detail: `Pool at ${poolPctStr}. ${isLongSide ? 'Avoid shorting' : 'Avoid longing'} while Main holds.`,
+          title: 'Pool & Close Gate',
+          detail: `Pool at ${poolPctStr}. Require 70%+ aligned Pool + closed candle crossing/breakdown before entry.`,
         },
         {
-          title: 'Trigger Rule',
-          detail: isLongSide
-            ? `Enter Long on closed candle above ${consolTriggerStr}.`
-            : `Enter Short on closed candle below ${consolTriggerStr}.`,
+          title: 'Revive / Exit Bands',
+          detail: `Watch Forming Bands (${fLowerStr} – ${fUpperStr}) with Volume + Net Flow for continuation or revive.`,
         },
       ],
-      toastTitle: `Consolidating · ${tfLabel}`,
-      toastMessage: isLongSide
-        ? `Holding ${triggerStr}. Long resumes > ${consolTriggerStr}.`
-        : `Capped under ${triggerStr}. Short resumes < ${consolTriggerStr}.`,
+      toastTitle: `Between Zones · ${tfLabel}`,
+      toastMessage: `Price between Main (${triggerStr}) & Forming (${formTriggerStr}) zones — wait.`,
     };
   }
 
-  // 11. MAIN TREND LONG (with Missed Entry highlighting)
+  // 11. MAIN TREND LONG (CONFIRMED ONLY WHEN ALL POOL + CLOSING RULES PASS)
   if (bm.phase === 'MAIN_TREND_LONG' || dir === 'LONG') {
     const isMissed = bm.missedEntry;
     const isConfirmed = !isMissed && analysis.signalStatus === 'CONFIRMED';
@@ -1130,63 +1100,66 @@ export function evaluateLiveStrategyAlert(params: {
 
     return {
       code: isMissed ? 'MISSED_ENTRY' : isConfirmed ? 'CONFIRMED_LONG' : 'WATCH_LONG',
-      severity: isMissed ? 'TRAP' : isConfirmed ? 'CONFIRMED' : 'WAIT',
-      stateKey: `MAIN_LONG:${activeLongTrigger}:${isMissed ? 'MISSED' : isConfirmed ? 'CONF' : 'FORM'}`,
-      chartDirection: isMissed ? 'WAIT' : 'UP',
-      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'LONG' : 'WATCH LONG',
-      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'LONG',
+      severity: isConfirmed ? 'CONFIRMED' : 'WAIT',
+      stateKey: `MAIN_LONG:${activeLongTrigger}:${isMissed ? 'MISSED' : isConfirmed ? 'CONF' : 'WAIT'}`,
+      chartDirection: isConfirmed ? 'UP' : 'WAIT',
+      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'LONG' : 'WAIT',
+      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'LONG' : 'WAIT',
       chartVerdictTitle: isMissed
-        ? 'MISSED LONG · Move Extended'
+        ? 'WAIT · Move Extended'
         : isConfirmed
         ? isTargetingFormHigh
           ? 'LONG BUY · Trigger Reclaimed'
           : 'LONG BUY · Confirmed'
-        : 'BULLISH · Watch Trigger',
-      chartMarkerLabel: isMissed ? 'MISSED LONG' : isConfirmed ? 'LONG BUY' : 'WATCH LONG',
-      chartEntryLabel: isConfirmed || isMissed ? 'Long From' : 'Long >',
+        : 'WAIT · Awaiting Pool & Close',
+      chartMarkerLabel: isConfirmed ? 'LONG BUY' : 'WAIT',
+      chartEntryLabel: isConfirmed ? 'Long From' : 'Long >',
       chartTargetLabel: isTargetingFormHigh ? 'Form High' : 'Target',
       badgeHint: isMissed
-        ? `${progressInt}% Moved`
+        ? `${progressInt}% Moved · Wait`
         : isConfirmed
         ? 'Long Confirmed'
-        : 'Long Building',
+        : 'Wait · Stay Patient',
       advanceHeadline: isMissed
-        ? `${progressInt}% moved toward ${targetPriceStr} — wait for pullback near ${activeLongTrigger}.`
+        ? `${progressInt}% moved toward ${targetPriceStr} — stay patient and wait for pullback near ${activeLongTrigger}.`
         : isConfirmed
         ? isTargetingFormHigh
-          ? `Key Trigger (${activeLongTrigger}) reclaimed — targeting Form High (${targetPriceStr}).`
-          : `Structure and buying pool (${poolPctStr}) confirmed — targeting ${targetPriceStr}.`
-        : `Watch candle close above ${activeLongTrigger} with ${poolPctStr} buying pool.`,
+          ? `Key Trigger (${activeLongTrigger}) reclaimed with Pool (${poolPctStr}) — targeting ${targetPriceStr}.`
+          : `All gates filled: closed above ${activeLongTrigger} + buying pool (${poolPctStr}) — targeting ${targetPriceStr}.`
+        : `Stay patient — waiting for closed candle above ${activeLongTrigger} AND 70% buying pool (currently ${poolPctStr}).`,
       publicHeadline: isMissed
-        ? `Move ${progressInt}% extended — avoid chasing.`
+        ? `Move ${progressInt}% extended — stay patient and avoid chasing.`
         : isConfirmed
-        ? 'Trend and buying volume confirmed.'
-        : 'Bullish trend active — avoid shorting.',
+        ? 'Trend, candle close, and buying pool confirmed.'
+        : 'Not confirmed yet — stay patient and wait for volume + close.',
       advanceBrief: isMissed
-        ? `Move is ${progressInt}% toward ${targetPriceStr}. Wait for pullback.`
-        : isTargetingFormHigh
-        ? `Above ${activeLongTrigger} targets ${targetPriceStr}; clearing ${targetPriceStr} opens ${triggerStr}.`
-        : `Holding above ${activeLongTrigger} (${poolPctStr} pool${
+        ? `Move is ${progressInt}% toward ${targetPriceStr}. Wait for pullback to Key Zone.`
+        : isConfirmed
+        ? `Confirmed above ${activeLongTrigger} (${poolPctStr} pool${
             hasGoldenBoost ? ' + Golden' : ''
-          }) targeting ${targetPriceStr}.`,
+          }) targeting ${targetPriceStr}.`
+        : `Requires closed candle above ${activeLongTrigger} + 70% Pool (${poolPctStr} now) before LONG confirmation.`,
       publicBrief: isMissed
         ? `Move on ${tfLabel} is ${progressInt}% complete. Wait for a calmer entry.`
-        : `Buyers hold control on ${tfLabel}. Avoid shorting while support holds.`,
-      entryActionTitle: isMissed ? 'Long Entry (Late)' : isConfirmed ? 'Long Entry' : 'Long Trigger',
+        : isConfirmed
+        ? `Confirmed bullish entry on ${tfLabel}. Key support holds.`
+        : `Waiting for full confirmation on ${tfLabel}. Stay patient.`,
+      entryActionTitle: isMissed ? 'Wait Pullback' : isConfirmed ? 'Long Entry' : 'Long Gate',
       entryPriceLabel: `Long > ${activeLongTrigger}`,
       invalidationLabel,
-      targetColumnTitle: isTargetingFormHigh ? 'Form High Target' : 'Target',
-      targetLabel: targetPriceStr,
-      stopRowLabel: 'Stop-Loss',
-      stopLabel: stopPriceStr,
+      targetColumnTitle: isConfirmed ? (isTargetingFormHigh ? 'Form High Target' : 'Target') : 'Reference Zone',
+      targetLabel: isConfirmed ? targetPriceStr : '—',
+      stopRowLabel: isConfirmed ? 'Stop-Loss' : 'Gate',
+      stopLabel: isConfirmed ? stopPriceStr : 'Need 70% Pool + Close',
       resolvedEntryPrice: activeLongTriggerNum,
-      resolvedTargetPrice: targetPriceNum,
-      resolvedStopPrice:
-        activeLongTriggerNum !== null &&
-        resolvedStopNum !== null &&
-        resolvedStopNum >= activeLongTriggerNum
+      resolvedTargetPrice: isConfirmed ? targetPriceNum : null,
+      resolvedStopPrice: isConfirmed
+        ? activeLongTriggerNum !== null &&
+          resolvedStopNum !== null &&
+          resolvedStopNum >= activeLongTriggerNum
           ? Math.max(activeLongTriggerNum * 0.1, activeLongTriggerNum * 0.992)
-          : resolvedStopNum,
+          : resolvedStopNum
+        : null,
       closedBeyondEntry,
       poolMet70: poolMet70ForLong,
       hasGoldenBoost,
@@ -1198,33 +1171,31 @@ export function evaluateLiveStrategyAlert(params: {
           title: 'Action',
           detail: isMissed
             ? `${progressInt}% moved to ${targetPriceStr}. Wait for retest near ${activeLongTrigger}.`
-            : isTargetingFormHigh
-            ? `Target ${targetPriceStr} first; volume cross opens Main ${triggerStr}.`
             : isConfirmed
             ? `Confirmed above ${activeLongTrigger} targeting ${targetPriceStr}.`
-            : `Wait for closed candle above ${activeLongTrigger} with 70%+ pool.`,
+            : `Stay patient until candle closes above ${activeLongTrigger} AND 70%+ buying pool fills.`,
         },
         {
           title: 'Pool Check',
           detail: poolMet70ForLong
             ? `Buying pool confirmed (${poolPctStr} ≥ 70%).`
-            : xFib && pool.targetDirection === 'BEARISH_DISTRIBUTION'
-            ? `Move pool at ${poolPctStr} (${pool.healthLabel}).`
-            : `Buying pool building (${poolPctStr} / 70%).`,
+            : `Buying pool at ${poolPctStr} — requires ≥ 70% with aligned net flow.`,
         },
         {
           title: 'Risk',
-          detail: `Exit if candle closes ${invalidationLabel} or hits ${stopPriceStr}.`,
+          detail: isConfirmed
+            ? `Exit if candle closes ${invalidationLabel} or hits ${stopPriceStr}.`
+            : `No active position until both key zone close and Pool pass.`,
         },
       ],
-      toastTitle: isMissed ? `Missed Long · ${tfLabel}` : `Long Active · ${tfLabel}`,
+      toastTitle: isMissed ? `Missed Long · ${tfLabel}` : `Long Confirmed · ${tfLabel}`,
       toastMessage: isMissed
         ? `${progressInt}% toward ${targetPriceStr}.`
-        : `Above ${activeLongTrigger} · Target ${targetPriceStr}.`,
+        : `Above ${activeLongTrigger} (${poolPctStr} pool) · Target ${targetPriceStr}.`,
     };
   }
 
-  // 12. MAIN TREND SHORT (with Missed Entry highlighting)
+  // 12. MAIN TREND SHORT (CONFIRMED ONLY WHEN ALL POOL + CLOSING RULES PASS)
   if (bm.phase === 'MAIN_TREND_SHORT' || dir === 'SHORT') {
     const isMissed = bm.missedEntry;
     const isConfirmed = !isMissed && analysis.signalStatus === 'CONFIRMED';
@@ -1245,50 +1216,54 @@ export function evaluateLiveStrategyAlert(params: {
 
     return {
       code: isMissed ? 'MISSED_ENTRY' : isConfirmed ? 'CONFIRMED_SHORT' : 'WATCH_SHORT',
-      severity: isMissed ? 'TRAP' : isConfirmed ? 'CONFIRMED' : 'WAIT',
-      stateKey: `MAIN_SHORT:${activeShortTrigger}:${isMissed ? 'MISSED' : isConfirmed ? 'CONF' : 'FORM'}`,
-      chartDirection: isMissed ? 'WAIT' : 'DOWN',
-      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'SHORT' : 'WATCH SHORT',
-      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : 'SHORT',
+      severity: isConfirmed ? 'CONFIRMED' : 'WAIT',
+      stateKey: `MAIN_SHORT:${activeShortTrigger}:${isMissed ? 'MISSED' : isConfirmed ? 'CONF' : 'WAIT'}`,
+      chartDirection: isConfirmed ? 'DOWN' : 'WAIT',
+      decisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'SHORT' : 'WAIT',
+      publicDecisionLabel: isMissed ? 'MISSED ENTRY' : isConfirmed ? 'SHORT' : 'WAIT',
       chartVerdictTitle: isMissed
-        ? 'MISSED SHORT · Move Extended'
+        ? 'WAIT · Move Extended'
         : isConfirmed
         ? 'SHORT SELL · Confirmed'
-        : 'BEARISH · Watch Trigger',
-      chartMarkerLabel: isMissed ? 'MISSED SHORT' : isConfirmed ? 'SHORT SELL' : 'WATCH SHORT',
-      chartEntryLabel: isConfirmed || isMissed ? 'Short From' : 'Short <',
+        : 'WAIT · Awaiting Pool & Close',
+      chartMarkerLabel: isConfirmed ? 'SHORT SELL' : 'WAIT',
+      chartEntryLabel: isConfirmed ? 'Short From' : 'Short <',
       chartTargetLabel: isTargetingFormLow ? 'Form Low' : 'Target',
       badgeHint: isMissed
-        ? `${progressInt}% Moved`
+        ? `${progressInt}% Moved · Wait`
         : isConfirmed
         ? 'Short Confirmed'
-        : 'Short Building',
+        : 'Wait · Stay Patient',
       advanceHeadline: isMissed
-        ? `${progressInt}% moved toward ${targetPriceStr} — wait for bounce near ${activeShortTrigger}.`
+        ? `${progressInt}% moved toward ${targetPriceStr} — stay patient and wait for bounce near ${activeShortTrigger}.`
         : isConfirmed
-        ? `Structure and selling pool (${poolPctStr}) confirmed — targeting ${targetPriceStr}.`
-        : `Watch candle close below ${activeShortTrigger} — targeting ${targetPriceStr}.`,
+        ? `All gates filled: closed below ${activeShortTrigger} + selling pool (${poolPctStr}) — targeting ${targetPriceStr}.`
+        : `Stay patient — waiting for closed candle below ${activeShortTrigger} AND 70% selling pool (currently ${poolPctStr}).`,
       publicHeadline: isMissed
-        ? `Move ${progressInt}% extended — avoid chasing.`
+        ? `Move ${progressInt}% extended — stay patient and avoid chasing.`
         : isConfirmed
-        ? 'Trend and selling volume confirmed.'
-        : 'Bearish pressure active — avoid longing.',
+        ? 'Trend, candle close, and selling pool confirmed.'
+        : 'Not confirmed yet — stay patient and wait for volume + close.',
       advanceBrief: isMissed
-        ? `Move is ${progressInt}% toward ${targetPriceStr}. Wait for bounce.`
-        : `Trading below ${activeShortTrigger} (${poolPctStr}) targeting ${targetPriceStr}.`,
+        ? `Move is ${progressInt}% toward ${targetPriceStr}. Wait for bounce to Key Zone.`
+        : isConfirmed
+        ? `Confirmed below ${activeShortTrigger} (${poolPctStr} pool) targeting ${targetPriceStr}.`
+        : `Requires closed candle below ${activeShortTrigger} + 70% Pool (${poolPctStr} now) before SHORT confirmation.`,
       publicBrief: isMissed
         ? `Move on ${tfLabel} is ${progressInt}% complete. Wait for a calmer entry.`
-        : `Sellers hold control on ${tfLabel}. Avoid longing until buyers reclaim.`,
-      entryActionTitle: isMissed ? 'Short Entry (Late)' : isConfirmed ? 'Short Entry' : 'Short Trigger',
+        : isConfirmed
+        ? `Confirmed bearish entry on ${tfLabel}. Key resistance holds.`
+        : `Waiting for full confirmation on ${tfLabel}. Stay patient.`,
+      entryActionTitle: isMissed ? 'Wait Bounce' : isConfirmed ? 'Short Entry' : 'Short Gate',
       entryPriceLabel: `Short < ${activeShortTrigger}`,
       invalidationLabel,
-      targetColumnTitle: isTargetingFormLow ? 'Form Low Target' : 'Target',
-      targetLabel: targetPriceStr,
-      stopRowLabel: 'Stop-Loss',
-      stopLabel: stopPriceStr,
+      targetColumnTitle: isConfirmed ? (isTargetingFormLow ? 'Form Low Target' : 'Target') : 'Reference Zone',
+      targetLabel: isConfirmed ? targetPriceStr : '—',
+      stopRowLabel: isConfirmed ? 'Stop-Loss' : 'Gate',
+      stopLabel: isConfirmed ? stopPriceStr : 'Need 70% Pool + Close',
       resolvedEntryPrice: activeShortTriggerNum,
-      resolvedTargetPrice: targetPriceNum,
-      resolvedStopPrice: resolvedStopNum,
+      resolvedTargetPrice: isConfirmed ? targetPriceNum : null,
+      resolvedStopPrice: isConfirmed ? resolvedStopNum : null,
       closedBeyondEntry,
       poolMet70: poolMet70ForShort,
       hasGoldenBoost,
@@ -1302,55 +1277,55 @@ export function evaluateLiveStrategyAlert(params: {
             ? `${progressInt}% moved to ${targetPriceStr}. Wait for bounce near ${activeShortTrigger}.`
             : isConfirmed
             ? `Confirmed below ${activeShortTrigger} targeting ${targetPriceStr}.`
-            : `Bearish below ${activeShortTrigger}; require 70% sell pool for confirmation.`,
+            : `Stay patient until candle closes below ${activeShortTrigger} AND 70%+ selling pool fills.`,
         },
         {
           title: 'Pool Check',
           detail: poolMet70ForShort
             ? `Selling pool confirmed (${poolPctStr} ≥ 70%).`
-            : xFib && pool.targetDirection === 'BULLISH_ABSORPTION'
-            ? `Move pool at ${poolPctStr}; sellers lead below ${activeShortTrigger}.`
-            : `Selling pool at ${poolPctStr} below ${activeShortTrigger}.`,
+            : `Selling pool at ${poolPctStr} — requires ≥ 70% with aligned net flow.`,
         },
         {
           title: 'Risk',
-          detail: `Exit if candle closes ${invalidationLabel} or hits ${stopPriceStr}.`,
+          detail: isConfirmed
+            ? `Exit if candle closes ${invalidationLabel} or hits ${stopPriceStr}.`
+            : `No active position until both key zone close and Pool pass.`,
         },
       ],
-      toastTitle: isMissed ? `Missed Short · ${tfLabel}` : `Short Active · ${tfLabel}`,
+      toastTitle: isMissed ? `Missed Short · ${tfLabel}` : `Short Confirmed · ${tfLabel}`,
       toastMessage: isMissed
         ? `${progressInt}% toward ${targetPriceStr}.`
-        : `Below ${activeShortTrigger} · Target ${targetPriceStr}.`,
+        : `Below ${activeShortTrigger} (${poolPctStr} pool) · Target ${targetPriceStr}.`,
     };
   }
 
-  // 13. NEUTRAL RANGE (No directional channel anchored yet)
+  // 13. NEUTRAL RANGE (No directional channel anchored yet) -> WAIT
   return {
     code: 'NEUTRAL',
     severity: 'WAIT',
     stateKey: 'NEUTRAL',
     chartDirection: 'WAIT',
-    decisionLabel: 'NEUTRAL',
-    publicDecisionLabel: 'NEUTRAL',
-    chartVerdictTitle: 'NEUTRAL · No Active Channel',
-    chartMarkerLabel: 'NEUTRAL',
+    decisionLabel: 'WAIT',
+    publicDecisionLabel: 'WAIT',
+    chartVerdictTitle: 'WAIT · No Active Channel',
+    chartMarkerLabel: 'WAIT',
     chartEntryLabel: 'Trigger',
     chartTargetLabel: 'Target',
-    badgeHint: 'No Channel',
-    advanceHeadline: `No active channel on ${tfLabel} — check 15M, 1H, 4H, or 1D.`,
-    publicHeadline: `Neutral range on ${tfLabel}.`,
-    advanceBrief: `No directional channel anchored on ${tfLabel}. Check higher or lower timeframes.`,
-    publicBrief: `Direction on ${tfLabel} is neutral. Check other timeframes.`,
+    badgeHint: 'No Channel · Wait',
+    advanceHeadline: `No active channel on ${tfLabel} — stay patient and check 15M, 1H, 4H, or 1D.`,
+    publicHeadline: `Waiting for structure on ${tfLabel}.`,
+    advanceBrief: `No directional channel anchored on ${tfLabel}. Stay patient until Main & Forming zones form.`,
+    publicBrief: `Direction on ${tfLabel} is waiting. Check other timeframes.`,
     entryActionTitle: 'Entry Trigger',
     entryPriceLabel: '—',
     invalidationLabel: '—',
     targetColumnTitle: 'Target',
-    targetLabel: targetPriceStr,
-    stopRowLabel: 'Stop-Loss',
-    stopLabel: stopPriceStr,
+    targetLabel: '—',
+    stopRowLabel: 'Status',
+    stopLabel: 'Wait · No Channel',
     resolvedEntryPrice: null,
-    resolvedTargetPrice: targetPriceNum,
-    resolvedStopPrice: resolvedStopNum,
+    resolvedTargetPrice: null,
+    resolvedStopPrice: null,
     closedBeyondEntry: false,
     poolMet70,
     hasGoldenBoost,
@@ -1368,10 +1343,10 @@ export function evaluateLiveStrategyAlert(params: {
       },
       {
         title: 'Wait',
-        detail: 'Wait for a completed swing channel.',
+        detail: 'Wait for a completed swing channel and 70%+ Pool confirmation.',
       },
     ],
-    toastTitle: `Neutral · ${tfLabel}`,
+    toastTitle: `Wait · ${tfLabel}`,
     toastMessage: `No directional channel anchored on ${tfLabel}.`,
   };
 }
