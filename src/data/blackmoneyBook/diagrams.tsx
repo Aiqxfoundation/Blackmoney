@@ -240,7 +240,7 @@ function renderSvgBody(id: GuideDiagramId) {
 
           <rect x="20" y="146" width="520" height="28" rx="6" fill="#14181F" stroke="#232830" />
           <text x="32" y="164" fill="#0ECB81" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
-            Note: Check-In &amp; Public Mood stay open anytime. Advance Mode unlocks full access.
+            Note: Check-In &amp; Public Brief stay open anytime. Advance Mode unlocks full access.
           </text>
         </svg>
       );
@@ -357,7 +357,7 @@ function renderSvgBody(id: GuideDiagramId) {
             Public Mode (Credits)
           </text>
           <text x="34" y="84" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
-            • Current Market Mood (1 Cr / Analyze)
+            • Market Brief Desk (1 Cr / Analyze)
           </text>
           <text x="34" y="102" fill="#848E9C" fontFamily="Inter, sans-serif" fontSize="9.5">
             • Check-In (+3/day) &amp; Tasks open free
@@ -369,7 +369,7 @@ function renderSvgBody(id: GuideDiagramId) {
             • Verified keeps Public Credits tier
           </text>
           <text x="34" y="158" fill="#F0B90B" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="600">
-            Simple Market Mood for all members
+            Focused Market Brief for all members
           </text>
 
           {/* Advance */}
@@ -384,7 +384,7 @@ function renderSvgBody(id: GuideDiagramId) {
             • Full Pools, Overlays &amp; Calculator
           </text>
           <text x="304" y="120" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
-            • Automated 15M Opportunity Scanner
+            • Blackmoney Opportunities (15M)
           </text>
           <text x="304" y="138" fill="#EAECEF" fontFamily="Inter, sans-serif" fontSize="9.5">
             • Instant Public &amp; Advance switching

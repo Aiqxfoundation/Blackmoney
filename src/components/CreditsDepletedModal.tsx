@@ -229,7 +229,7 @@ export function CreditsDepletedModal({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#848E9C] mt-0.5">
-                  Unlimited Analyze (no credits needed) + Overlays &amp; 15M Scanner
+                  Unlimited Analyze (no credits needed) + Overlays &amp; Blackmoney Opportunities
                 </p>
               </div>
             </div>

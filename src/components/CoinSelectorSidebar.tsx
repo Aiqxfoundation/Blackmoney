@@ -3,6 +3,7 @@ import { Loader2, Search, Star, X } from 'lucide-react';
 import type { MarketSymbol, SignalStatus, ChannelDirection } from '../types/market';
 import { CORE_DEFAULT_SYMBOLS } from '../services/MarketDataService';
 import { formatPrice } from '../utils/formatters';
+import { isStablecoinAsset } from '../utils/stablecoins';
 
 export interface BackgroundFavSummary {
   trend: ChannelDirection;
@@ -61,13 +62,18 @@ export function CoinSelectorSidebar({
     return base.length >= 2 ? { symbol: sym, base } : null;
   }, [query]);
 
+  const nonStableSymbols = useMemo(
+    () => symbols.filter((s) => !isStablecoinAsset(s.baseAsset || s.symbol, s.name)),
+    [symbols]
+  );
+
   const filtered = useMemo(() => {
     const q = normalizedQuery;
     const rawQ = query.trim().toLowerCase();
 
     // When searching, search across ALL markets regardless of active tab so any asset appears
     if (q) {
-      const scored = symbols
+      const scored = nonStableSymbols
         .map((s) => {
           const base = s.baseAsset.toLowerCase();
           const sym = s.symbol.toLowerCase();
@@ -92,16 +98,16 @@ export function CoinSelectorSidebar({
     }
 
     if (activeTab === 'FAVORITES') {
-      return symbols.filter((s) => favorites.includes(s.symbol));
+      return nonStableSymbols.filter((s) => favorites.includes(s.symbol));
     }
     if (activeTab === 'RECENT') {
       const orderMap = new Map(recentSymbols.map((sym, idx) => [sym, idx]));
-      return symbols
+      return nonStableSymbols
         .filter((s) => orderMap.has(s.symbol))
         .sort((a, b) => (orderMap.get(a.symbol) ?? 999) - (orderMap.get(b.symbol) ?? 999));
     }
     if (activeTab === 'TOP_CAP') {
-      return [...symbols].sort((a, b) => {
+      return [...nonStableSymbols].sort((a, b) => {
         const rA = a.marketCapRank ?? 9999;
         const rB = b.marketCapRank ?? 9999;
         if (rA !== rB) return rA - rB;
@@ -110,13 +116,13 @@ export function CoinSelectorSidebar({
     }
 
     const coreRank = new Map(CORE_DEFAULT_SYMBOLS.map((sym, idx) => [sym, idx]));
-    return [...symbols].sort((a, b) => {
+    return [...nonStableSymbols].sort((a, b) => {
       const cA = coreRank.get(a.symbol) ?? 999;
       const cB = coreRank.get(b.symbol) ?? 999;
       if (cA !== cB) return cA - cB;
       return (a.marketCapRank ?? 9999) - (b.marketCapRank ?? 9999);
     });
-  }, [symbols, query, normalizedQuery, activeTab, favorites, recentSymbols]);
+  }, [nonStableSymbols, query, normalizedQuery, activeTab, favorites, recentSymbols]);
 
   const hasExactMatchInList = useMemo(() => {
     if (!candidateLookupTicker) return true;
@@ -226,7 +232,7 @@ export function CoinSelectorSidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
-        {candidateLookupTicker && !hasExactMatchInList && (
+        {candidateLookupTicker && !hasExactMatchInList && !isStablecoinAsset(candidateLookupTicker.base) && (
           <div className="p-1.5 mb-1">
             <button
               type="button"

@@ -8,9 +8,15 @@ import { registerAuthRoutes } from './serverAuth.ts';
 import { consumeAdvanceAuthVerification } from './serverless/verified-advance-auth.ts';
 import { StrategyValidationEngine } from './src/engines/StrategyValidationEngine.ts';
 import { evaluateLiveStrategyAlert } from './src/utils/strategyAlerts.ts';
+import { detectTargetAlreadyHitOnCandles } from './src/utils/targetLifecycle.ts';
+import {
+  isDynamicUsdPegStablecoin,
+  isExcludedNonCryptoAsset,
+} from './src/utils/stablecoins.ts';
 import { formatPrice } from './src/utils/formatters.ts';
 import type {
   Candle,
+  MarketProvider,
   MarketSymbol,
   PoolScannerItem,
   PoolScannerResponse,
@@ -56,7 +62,7 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
-const MAX_SERVER_CACHE_ENTRIES = 150;
+const MAX_SERVER_CACHE_ENTRIES = 450;
 const MAX_UNSUPPORTED_SYMBOL_CACHE = 500;
 const BINANCE_UNSUPPORTED_TTL_MS = 15 * 60 * 1000;
 const cache = new Map<string, CacheEntry<unknown>>();
@@ -223,9 +229,58 @@ async function getCoinGeckoMarketCaps(): Promise<Map<string, MarketCapMeta>> {
   return map;
 }
 
+interface BinanceAssetMeta {
+  assetName: string;
+  tags: string[];
+  isLegalMoney: boolean;
+  etf: boolean;
+}
+
+async function getBinanceAssetMetaMap(): Promise<Map<string, BinanceAssetMeta>> {
+  const cacheKey = 'binance_asset_meta_v1';
+  const cached = getCached<Array<[string, BinanceAssetMeta]>>(cacheKey);
+  if (cached) return new Map(cached);
+
+  const map = new Map<string, BinanceAssetMeta>();
+  try {
+    const res = await fetchJsonWithTimeout(
+      'https://www.binance.com/bapi/asset/v2/public/asset/asset/get-all-asset',
+      5000
+    );
+    if (res.ok) {
+      const json = await safeParseJson<{
+        data?: Array<{
+          assetCode?: string;
+          assetName?: string;
+          assetDisplayName?: string;
+          tags?: string[];
+          isLegalMoney?: boolean;
+          etf?: boolean;
+        }>;
+      }>(res, 'Binance asset meta');
+      for (const row of json.data || []) {
+        if (!row.assetCode) continue;
+        const code = row.assetCode.toUpperCase();
+        map.set(code, {
+          assetName: row.assetDisplayName || row.assetName || code,
+          tags: Array.isArray(row.tags) ? row.tags : [],
+          isLegalMoney: Boolean(row.isLegalMoney),
+          etf: Boolean(row.etf),
+        });
+      }
+      if (map.size > 0) {
+        setCached(cacheKey, Array.from(map.entries()), 15 * 60 * 1000);
+      }
+    }
+  } catch {
+    // Static fallback inside isExcludedNonCryptoAsset handles exclusion if unreachable
+  }
+  return map;
+}
+
 // 1. Verified Market Symbols Endpoint
 app.get('/api/market/symbols', async (_req, res) => {
-  const cacheKey = 'market_symbols_v1';
+  const cacheKey = 'market_symbols_v3';
   const cached = getCached<{ provider: string; symbols: unknown[]; updatedAt: number }>(cacheKey);
   if (cached) {
     res.json(cached);
@@ -233,7 +288,10 @@ app.get('/api/market/symbols', async (_req, res) => {
   }
 
   const errors: string[] = [];
-  const capMap = await getCoinGeckoMarketCaps();
+  const [capMap, assetMetaMap] = await Promise.all([
+    getCoinGeckoMarketCaps(),
+    getBinanceAssetMetaMap(),
+  ]);
 
   // Primary: Binance public market-data API
   if (Date.now() > binanceRateLimitedUntil) {
@@ -261,33 +319,59 @@ app.get('/api/market/symbols', async (_req, res) => {
           Array<{
             symbol: string;
             lastPrice: string;
+            highPrice?: string;
+            lowPrice?: string;
             priceChangePercent: string;
             quoteVolume: string;
           }>
         >(tickerRes, 'Binance ticker');
 
-        const tickerMap = new Map<string, { lastPrice: number; pct: number; quoteVol: number }>();
+        const tickerMap = new Map<
+          string,
+          { lastPrice: number; highPrice: number; lowPrice: number; pct: number; quoteVol: number }
+        >();
         for (const t of tickerData) {
           tickerMap.set(t.symbol, {
             lastPrice: Number(t.lastPrice),
+            highPrice: Number(t.highPrice ?? t.lastPrice),
+            lowPrice: Number(t.lowPrice ?? t.lastPrice),
             pct: Number(t.priceChangePercent),
             quoteVol: Number(t.quoteVolume),
           });
         }
 
-        const stableExclude = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'AEUR', 'EUR', 'USD1', 'USDE']);
         const verified = [];
 
         for (const s of infoData.symbols) {
           if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT') continue;
-          if (stableExclude.has(s.baseAsset)) continue;
-          const tick = tickerMap.get(s.symbol);
-          if (!tick || !Number.isFinite(tick.lastPrice) || tick.lastPrice <= 0) continue;
-
           const cg = capMap.get(s.baseAsset);
           const known = KNOWN_COIN_NAMES[s.baseAsset];
+          const meta = assetMetaMap.get(s.baseAsset);
           const rank = cg?.rank ?? known?.rank ?? null;
-          const name = cg?.name ?? known?.name ?? s.baseAsset;
+          const name = cg?.name ?? known?.name ?? meta?.assetName ?? s.baseAsset;
+          if (
+            isExcludedNonCryptoAsset(
+              s.baseAsset,
+              name,
+              meta?.tags,
+              meta?.isLegalMoney,
+              meta?.etf
+            )
+          ) {
+            continue;
+          }
+          const tick = tickerMap.get(s.symbol);
+          if (!tick || !Number.isFinite(tick.lastPrice) || tick.lastPrice <= 0) continue;
+          if (
+            isDynamicUsdPegStablecoin(
+              s.baseAsset,
+              tick.lastPrice,
+              tick.highPrice,
+              tick.lowPrice
+            )
+          ) {
+            continue;
+          }
 
           verified.push({
             symbol: s.symbol,
@@ -341,7 +425,19 @@ app.get('/api/market/symbols', async (_req, res) => {
         status: string;
       }>;
       const usdProducts = products
-        .filter((p) => p.status === 'online' && p.quote_currency === 'USD')
+        .filter((p) => {
+          if (p.status !== 'online' || p.quote_currency !== 'USD') return false;
+          const cg = capMap.get(p.base_currency);
+          const known = KNOWN_COIN_NAMES[p.base_currency];
+          const meta = assetMetaMap.get(p.base_currency);
+          return !isExcludedNonCryptoAsset(
+            p.base_currency,
+            cg?.name ?? known?.name ?? meta?.assetName,
+            meta?.tags,
+            meta?.isLegalMoney,
+            meta?.etf
+          );
+        })
         .sort((a, b) => {
           const rA = capMap.get(a.base_currency)?.rank ?? KNOWN_COIN_NAMES[a.base_currency]?.rank ?? 9999;
           const rB = capMap.get(b.base_currency)?.rank ?? KNOWN_COIN_NAMES[b.base_currency]?.rank ?? 9999;
@@ -417,9 +513,29 @@ app.get('/api/market/symbol/lookup', async (req, res) => {
 
   const candidateSymbol = raw.endsWith('USDT') || raw.endsWith('USD') ? raw : `${raw}USDT`;
   const baseAsset = candidateSymbol.replace(/USDT$|USD$/, '');
-  const capMap = await getCoinGeckoMarketCaps();
+  const [capMap, assetMetaMap] = await Promise.all([
+    getCoinGeckoMarketCaps(),
+    getBinanceAssetMetaMap(),
+  ]);
   const cg = capMap.get(baseAsset);
   const known = KNOWN_COIN_NAMES[baseAsset];
+  const meta = assetMetaMap.get(baseAsset);
+  if (
+    isExcludedNonCryptoAsset(
+      baseAsset,
+      cg?.name ?? known?.name ?? meta?.assetName,
+      meta?.tags,
+      meta?.isLegalMoney,
+      meta?.etf
+    )
+  ) {
+    if (req.query.optional === '1') {
+      res.json({ found: false, symbol: null });
+      return;
+    }
+    res.status(404).json({ error: `${baseAsset} is excluded (crypto coins & alts only).` });
+    return;
+  }
 
   if (Date.now() > binanceRateLimitedUntil) {
     try {
@@ -431,10 +547,22 @@ app.get('/api/market/symbol/lookup', async (req, res) => {
         const tick = await safeParseJson<{
           symbol: string;
           lastPrice: string;
+          highPrice?: string;
+          lowPrice?: string;
           priceChangePercent: string;
           quoteVolume: string;
         }>(bRes, 'Binance ticker');
         const price = Number(tick.lastPrice);
+        const high = Number(tick.highPrice ?? tick.lastPrice);
+        const low = Number(tick.lowPrice ?? tick.lastPrice);
+        if (isDynamicUsdPegStablecoin(baseAsset, price, high, low)) {
+          if (req.query.optional === '1') {
+            res.json({ found: false, symbol: null });
+            return;
+          }
+          res.status(404).json({ error: `${baseAsset} is a stablecoin and excluded.` });
+          return;
+        }
         if (Number.isFinite(price) && price > 0) {
           res.json({
             symbol: tick.symbol,
@@ -569,61 +697,68 @@ function intervalTtlMs(interval: string): number {
   }
 }
 
-// 2. Historical & Current OHLCV Endpoint (with Binance Primary + Coinbase/Kraken Secondary)
-app.get('/api/market/klines', async (req, res) => {
-  const symbolRaw = typeof req.query.symbol === 'string' ? req.query.symbol.toUpperCase().trim() : '';
-  const interval = typeof req.query.interval === 'string' ? req.query.interval.trim() : '';
-  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 500;
-  const endTimeRaw = typeof req.query.endTime === 'string' ? Number(req.query.endTime) : undefined;
+interface MarketKlinesResult {
+  symbol: string;
+  interval: string;
+  provider: MarketProvider;
+  hasOrderSideVolume: boolean;
+  fallbackReason?: string;
+  candles: Candle[];
+  fetchedAt: number;
+}
 
-  if (!SYMBOL_REGEX.test(symbolRaw)) {
-    res.status(400).json({ error: 'Invalid market symbol.' });
-    return;
+type FetchMarketKlinesOutcome =
+  | { ok: true; payload: MarketKlinesResult }
+  | { ok: false; status: number; error: string; details: string[] };
+
+const FULL_SCANNER_CANDLE_LIMIT = 3500;
+
+function mergeSortedCandles(parts: Candle[][], maxKeep?: number): Candle[] {
+  const byTime = new Map<number, Candle>();
+  for (const list of parts) {
+    for (const c of list) {
+      if (!Number.isFinite(c.time) || !Number.isFinite(c.close) || c.close <= 0) continue;
+      byTime.set(c.time, c);
+    }
   }
-  if (!ALLOWED_INTERVALS.has(interval)) {
-    res.status(400).json({ error: 'Invalid timeframe interval.' });
-    return;
+  const sorted = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  if (maxKeep && sorted.length > maxKeep) {
+    return sorted.slice(sorted.length - maxKeep);
   }
+  return sorted;
+}
 
-  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 3500) : 500;
-  const endTime = endTimeRaw && Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? Math.floor(endTimeRaw) : undefined;
-
-  const forceFresh = req.query.fresh === '1';
-  const cacheKey = `klines:${symbolRaw}:${interval}:${limit}:${endTime ?? 'latest'}`;
-  const cached = !forceFresh ? getCached<unknown>(cacheKey) : null;
+async function fetchMarketKlinesUnified(
+  symbolRaw: string,
+  interval: string,
+  limit: number,
+  endTime?: number,
+  forceFresh = false
+): Promise<FetchMarketKlinesOutcome> {
+  const stepSec = intervalToSeconds(interval);
+  const bucket = !endTime ? Math.floor(Date.now() / (stepSec * 1000)) : 0;
+  const cacheKey = `klines:${symbolRaw}:${interval}:${limit}:${endTime ? endTime : `latest:b${bucket}`}`;
+  const cached = !forceFresh ? getCached<MarketKlinesResult>(cacheKey) : null;
   if (cached) {
-    res.json(cached);
-    return;
+    return { ok: true, payload: cached };
   }
 
   const errors: string[] = [];
   let binanceMissingSymbol = isBinanceUnsupported(symbolRaw);
   let binanceTransientNotice: string | null = null;
+  const tailCacheKey = `histTail:${symbolRaw}:${interval}:${limit}`;
 
-  // Primary: Binance public market-data API (supports paginated fetches up to 2500 candles)
+  // Primary: Binance public market-data API (supports paginated fetches up to 3500 candles)
   if (binanceMissingSymbol) {
     errors.push(`Symbol ${symbolRaw} is not listed on Binance spot; using secondary exchange.`);
   } else if (Date.now() > binanceRateLimitedUntil) {
     try {
       const nowMs = Date.now();
-      const collectedMap = new Map<
-        number,
-        {
-          time: number;
-          open: number;
-          high: number;
-          low: number;
-          close: number;
-          volume: number;
-          closeTime: number;
-          isClosed: boolean;
-          quoteVolume: number;
-          takerBuyBaseVolume: number;
-        }
-      >();
+      const collectedMap = new Map<number, Candle>();
       let cursorEndTime = endTime;
       const maxPages = Math.ceil(limit / 1000);
       let fetchAborted = false;
+      let resolvedFromTail = false;
 
       for (let page = 0; page < maxPages && collectedMap.size < limit; page++) {
         const pageLimit = Math.min(1000, limit - collectedMap.size);
@@ -650,12 +785,14 @@ app.get('/api/market/klines', async (req, res) => {
           >(bRes, 'Binance klines');
           if (!Array.isArray(rawRows) || rawRows.length === 0) break;
 
+          let pageOldestSec = Infinity;
           for (const row of rawRows) {
             const openTimeMs = Number(row[0]);
             const closeTimeMs = Number(row[6]);
             const timeSec = Math.floor(openTimeMs / 1000);
             const close = Number(row[4]);
             if (!Number.isFinite(timeSec) || !Number.isFinite(close) || close <= 0) continue;
+            if (timeSec < pageOldestSec) pageOldestSec = timeSec;
             collectedMap.set(timeSec, {
               time: timeSec,
               open: Number(row[1]),
@@ -668,6 +805,24 @@ app.get('/api/market/klines', async (req, res) => {
               quoteVolume: Number(row[7]),
               takerBuyBaseVolume: Number(row[9]),
             });
+          }
+
+          // For live >=15m multi-page fetches, splice immutable cached historical closed bars cleanly
+          // onto the fresh latest 1000-bar head whenever contiguous, eliminating redundant historical re-fetches.
+          if (page === 0 && !endTime && limit > 1000 && Number.isFinite(pageOldestSec)) {
+            const cachedTail = getCached<Candle[]>(tailCacheKey);
+            if (cachedTail && cachedTail.length > 0) {
+              const tailLastSec = cachedTail[cachedTail.length - 1].time;
+              if (tailLastSec >= pageOldestSec - stepSec * 2) {
+                const headCandles = Array.from(collectedMap.values());
+                const merged = mergeSortedCandles([cachedTail, headCandles], limit);
+                if (merged.length >= limit || rawRows.length < pageLimit) {
+                  for (const mc of merged) collectedMap.set(mc.time, mc);
+                  resolvedFromTail = true;
+                  break;
+                }
+              }
+            }
           }
 
           const oldestOpenMs = Number(rawRows[0][0]);
@@ -689,8 +844,12 @@ app.get('/api/market/klines', async (req, res) => {
       }
 
       if (!fetchAborted && collectedMap.size > 0) {
-        const candles = Array.from(collectedMap.values()).sort((a, b) => a.time - b.time);
-        const payload = {
+        const candles = mergeSortedCandles([Array.from(collectedMap.values())], limit);
+        if (!endTime && limit > 1000 && candles.length > 600) {
+          const immutableTail = candles.slice(0, candles.length - 500);
+          setCached(tailCacheKey, immutableTail, 30 * 60_000);
+        }
+        const payload: MarketKlinesResult = {
           symbol: symbolRaw,
           interval,
           provider: 'Binance',
@@ -698,9 +857,12 @@ app.get('/api/market/klines', async (req, res) => {
           candles,
           fetchedAt: Date.now(),
         };
-        setCached(cacheKey, payload, endTime ? 120000 : intervalTtlMs(interval));
-        res.json(payload);
-        return;
+        if (!resolvedFromTail || !forceFresh) {
+          setCached(cacheKey, payload, endTime ? 120_000 : intervalTtlMs(interval));
+        } else {
+          setCached(cacheKey, payload, intervalTtlMs(interval));
+        }
+        return { ok: true, payload };
       }
     } catch (err) {
       errors.push(`Binance fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
@@ -735,9 +897,8 @@ app.get('/api/market/klines', async (req, res) => {
       if ((!kJson.error || kJson.error.length === 0) && kJson.result) {
         const resultKey = Object.keys(kJson.result).find((k) => k !== 'last');
         if (resultKey && Array.isArray(kJson.result[resultKey])) {
-          const stepSec = intervalToSeconds(interval);
           const nowMs = Date.now();
-          let candles = kJson.result[resultKey].map((row) => {
+          let candles: Candle[] = kJson.result[resultKey].map((row) => {
             const openSec = Number(row[0]);
             const closeTimeMs = (openSec + stepSec) * 1000 - 1;
             const close = Number(row[4]);
@@ -759,21 +920,22 @@ app.get('/api/market/klines', async (req, res) => {
             const endSec = Math.floor(endTime / 1000);
             candles = candles.filter((c) => c.time <= endSec);
           }
-          candles = candles.slice(-limit).sort((a, b) => a.time - b.time);
+          candles = mergeSortedCandles([candles], limit);
 
           if (candles.length > 0) {
-            const payload = {
+            const payload: MarketKlinesResult = {
               symbol: symbolRaw,
               interval,
               provider: 'Kraken',
               hasOrderSideVolume: false,
-              ...( !binanceMissingSymbol && binanceTransientNotice ? { fallbackReason: binanceTransientNotice } : {} ),
+              ...(!binanceMissingSymbol && binanceTransientNotice
+                ? { fallbackReason: binanceTransientNotice }
+                : {}),
               candles,
               fetchedAt: Date.now(),
             };
             setCached(cacheKey, payload, intervalTtlMs(interval));
-            res.json(payload);
-            return;
+            return { ok: true, payload };
           }
         }
       } else if (kJson.error?.length) {
@@ -788,7 +950,7 @@ app.get('/api/market/klines', async (req, res) => {
   try {
     const cbProduct = `${baseAsset}-USD`;
     const is4h = interval === '4h';
-    const granularity = is4h ? 3600 : intervalToSeconds(interval);
+    const granularity = is4h ? 3600 : stepSec;
     const cbUrl = `https://api.exchange.coinbase.com/products/${encodeURIComponent(cbProduct)}/candles?granularity=${granularity}`;
     const cbRes = await fetchJsonWithTimeout(cbUrl, 8500);
     if (cbRes.ok) {
@@ -798,7 +960,7 @@ app.get('/api/market/klines', async (req, res) => {
       );
       if (Array.isArray(rows) && rows.length > 0) {
         const nowMs = Date.now();
-        let candles = rows
+        let candles: Candle[] = rows
           .map((r) => {
             const t = Number(r[0]);
             const closeTimeMs = (t + granularity) * 1000 - 1;
@@ -821,8 +983,7 @@ app.get('/api/market/klines', async (req, res) => {
           .sort((a, b) => a.time - b.time);
 
         if (is4h) {
-          // Aggregate 1h candles cleanly into 4h buckets aligned to UTC 4h boundaries
-          const buckets = new Map<number, typeof candles>();
+          const buckets = new Map<number, Candle[]>();
           for (const c of candles) {
             const bucketStart = Math.floor(c.time / 14400) * 14400;
             const list = buckets.get(bucketStart) ?? [];
@@ -855,19 +1016,21 @@ app.get('/api/market/klines', async (req, res) => {
           candles = candles.filter((c) => c.time <= endSec);
         }
 
+        candles = mergeSortedCandles([candles], limit);
         if (candles.length > 0) {
-          const payload = {
+          const payload: MarketKlinesResult = {
             symbol: symbolRaw,
             interval,
             provider: 'Coinbase',
             hasOrderSideVolume: false,
-            ...( !binanceMissingSymbol && binanceTransientNotice ? { fallbackReason: binanceTransientNotice } : {} ),
-            candles: candles.slice(-limit),
+            ...(!binanceMissingSymbol && binanceTransientNotice
+              ? { fallbackReason: binanceTransientNotice }
+              : {}),
+            candles,
             fetchedAt: Date.now(),
           };
           setCached(cacheKey, payload, intervalTtlMs(interval));
-          res.json(payload);
-          return;
+          return { ok: true, payload };
         }
       }
     }
@@ -875,10 +1038,40 @@ app.get('/api/market/klines', async (req, res) => {
     errors.push(`Coinbase fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
   }
 
-  res.status(503).json({
+  return {
+    ok: false,
+    status: 503,
     error: `Unable to load real market data for ${symbolRaw} (${interval}) from Binance or secondary providers.`,
     details: errors,
-  });
+  };
+}
+
+// 2. Historical & Current OHLCV Endpoint (with Binance Primary + Coinbase/Kraken Secondary)
+app.get('/api/market/klines', async (req, res) => {
+  const symbolRaw = typeof req.query.symbol === 'string' ? req.query.symbol.toUpperCase().trim() : '';
+  const interval = typeof req.query.interval === 'string' ? req.query.interval.trim() : '';
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 500;
+  const endTimeRaw = typeof req.query.endTime === 'string' ? Number(req.query.endTime) : undefined;
+
+  if (!SYMBOL_REGEX.test(symbolRaw)) {
+    res.status(400).json({ error: 'Invalid market symbol.' });
+    return;
+  }
+  if (!ALLOWED_INTERVALS.has(interval)) {
+    res.status(400).json({ error: 'Invalid timeframe interval.' });
+    return;
+  }
+
+  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 50), 3500) : 500;
+  const endTime = endTimeRaw && Number.isFinite(endTimeRaw) && endTimeRaw > 0 ? Math.floor(endTimeRaw) : undefined;
+  const forceFresh = req.query.fresh === '1';
+
+  const result = await fetchMarketKlinesUnified(symbolRaw, interval, limit, endTime, forceFresh);
+  if (result.ok) {
+    res.json(result.payload);
+    return;
+  }
+  res.status(result.status).json({ error: result.error, details: result.details });
 });
 
 // 3. Real Trade-Flow Endpoint (Binance aggTrades for order-side buy/sell verification)
@@ -1080,6 +1273,24 @@ app.get('/api/market/health', (_req, res) => {
   res.json({ ok: true, timestamp: Date.now() });
 });
 
+app.get('/api/docs/blackmoney-strategy-audit.pdf', (_req, res) => {
+  const candidates = [
+    path.resolve(__dirname, 'public', 'BLACKMONEY_Strategy_Audit_Whitepaper.pdf'),
+    path.resolve(__dirname, 'dist', 'BLACKMONEY_Strategy_Audit_Whitepaper.pdf'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    res.status(404).json({ error: 'Audit PDF not found.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    'attachment; filename="BLACKMONEY_Strategy_Audit_Whitepaper.pdf"'
+  );
+  res.sendFile(filePath);
+});
+
 const authGuards = registerAuthRoutes(app, __dirname);
 const requireAdvanceAuthForScanner: RequestHandler = (req, res, next) => {
   if (consumeAdvanceAuthVerification(req)) {
@@ -1089,93 +1300,86 @@ const requireAdvanceAuthForScanner: RequestHandler = (req, res, next) => {
   authGuards.requireAdvanceAuth(req, res, next);
 };
 
-function computePoolMetTimestampMs(
+interface Pool70TraceResult {
+  poolMetAt: number | null;
+  barsSincePoolMet: number | null;
+  isRecent70: boolean;
+  poolVelocity4b: number | null;
+}
+
+function tracePool70Crossing(
   candles: Candle[],
   mainEndIndex: number,
   formingStartIndex: number,
   formingEndIndex: number,
   isBearishMain: boolean,
   targetBaseVolume: number
-): number | null {
-  if (targetBaseVolume <= 0) return null;
+): Pool70TraceResult {
+  if (targetBaseVolume <= 0) {
+    return { poolMetAt: null, barsSincePoolMet: null, isRecent70: false, poolVelocity4b: null };
+  }
   const start = Math.max(mainEndIndex + 1, formingStartIndex);
   const end = Math.min(candles.length - 1, formingEndIndex);
+  if (end < start) {
+    return { poolMetAt: null, barsSincePoolMet: null, isRecent70: false, poolVelocity4b: null };
+  }
+
   let buyVol = 0;
   let sellVol = 0;
+  let prevPct = 0;
+  let metIdx = -1;
+  const pctSeries: number[] = [];
+
   for (let i = start; i <= end; i++) {
     const c = candles[i];
     const vol = Number.isFinite(c.volume) && c.volume > 0 ? c.volume : 0;
     if (c.close >= c.open) buyVol += vol;
     else sellVol += vol;
     const netCounter = isBearishMain ? Math.max(0, buyVol - sellVol) : Math.max(0, sellVol - buyVol);
-    if ((netCounter / targetBaseVolume) * 100 >= 70) {
-      return c.time * 1000;
+    const pct = (netCounter / targetBaseVolume) * 100;
+    pctSeries.push(pct);
+
+    // Trace the most recent upward crossing into >= 70% (so re-crossings capture fresh momentum)
+    if (pct >= 70 && (i === start || prevPct < 70)) {
+      metIdx = i;
     }
-  }
-  return null;
-}
-
-function checkMainChannelTargetReached(
-  candles: Candle[],
-  hasMainChannel: boolean,
-  mainEndIndex: number,
-  formingStartIndex: number,
-  direction: 'LONG' | 'SHORT' | 'NONE',
-  setupType: 'REVERSAL' | 'CONTINUATION' | 'NONE',
-  fib2361: number | null,
-  fib2361ZoneLow: number | null,
-  fib2361ZoneHigh: number | null,
-  mainTarget: number | null
-): boolean {
-  if (
-    !hasMainChannel ||
-    direction === 'NONE' ||
-    setupType === 'NONE' ||
-    mainTarget === null ||
-    fib2361 === null ||
-    fib2361ZoneLow === null ||
-    fib2361ZoneHigh === null
-  ) {
-    return false;
+    prevPct = pct;
   }
 
-  const start = Math.max(mainEndIndex + 1, formingStartIndex);
-  if (start >= candles.length - 1) return false;
-
-  let phase1Idx = -1;
-  for (let i = start; i < candles.length; i++) {
-    const c = candles[i];
-    if (direction === 'LONG') {
-      if (setupType === 'REVERSAL') {
-        if (phase1Idx === -1 && c.close >= fib2361) phase1Idx = i;
-        if (phase1Idx !== -1 && c.high >= mainTarget) return true;
-      } else {
-        if (phase1Idx === -1) {
-          if (c.low <= fib2361ZoneHigh) phase1Idx = i;
-          continue;
-        }
-        if (i > phase1Idx && c.high >= mainTarget) return true;
-      }
-    } else {
-      if (setupType === 'REVERSAL') {
-        if (phase1Idx === -1 && c.close <= fib2361) phase1Idx = i;
-        if (phase1Idx !== -1 && c.low <= mainTarget) return true;
-      } else {
-        if (phase1Idx === -1) {
-          if (c.high >= fib2361ZoneLow) phase1Idx = i;
-          continue;
-        }
-        if (i > phase1Idx && c.low <= mainTarget) return true;
-      }
-    }
+  if (metIdx === -1) {
+    return { poolMetAt: null, barsSincePoolMet: null, isRecent70: false, poolVelocity4b: null };
   }
-  return false;
+
+  const endPct = pctSeries[pctSeries.length - 1] ?? 0;
+  const compareIdx = Math.max(0, pctSeries.length - 5);
+  const priorPct = pctSeries[compareIdx] ?? endPct;
+  const barsSincePoolMet = Math.max(0, end - metIdx);
+
+  return {
+    poolMetAt: candles[metIdx].time * 1000,
+    barsSincePoolMet,
+    isRecent70: barsSincePoolMet <= 16,
+    poolVelocity4b: Number((endPct - priorPct).toFixed(1)),
+  };
 }
 
 async function fetchScannerBaseSymbols(): Promise<MarketSymbol[]> {
-  const cached = getCached<{ symbols: MarketSymbol[] }>('market_symbols_v1');
+  const [cached, assetMetaMap] = await Promise.all([
+    Promise.resolve(getCached<{ symbols: MarketSymbol[] }>('market_symbols_v3')),
+    getBinanceAssetMetaMap(),
+  ]);
   if (cached && Array.isArray(cached.symbols) && cached.symbols.length > 0) {
-    return cached.symbols;
+    return cached.symbols.filter((s) => {
+      const base = (s.baseAsset || s.symbol.replace(/USDT$|USD$/i, '')).toUpperCase();
+      const meta = assetMetaMap.get(base);
+      return !isExcludedNonCryptoAsset(
+        base,
+        s.name ?? meta?.assetName,
+        meta?.tags,
+        meta?.isLegalMoney,
+        meta?.etf
+      );
+    });
   }
 
   const capMap = await getCoinGeckoMarketCaps();
@@ -1193,32 +1397,65 @@ async function fetchScannerBaseSymbols(): Promise<MarketSymbol[]> {
           symbols: Array<{ symbol: string; status: string; baseAsset: string; quoteAsset: string }>;
         }>(infoRes, 'Binance exchangeInfo');
         const tickerData = await safeParseJson<
-          Array<{ symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }>
+          Array<{
+            symbol: string;
+            lastPrice: string;
+            highPrice?: string;
+            lowPrice?: string;
+            priceChangePercent: string;
+            quoteVolume: string;
+          }>
         >(tickerRes, 'Binance ticker');
 
-        const tickerMap = new Map<string, { lastPrice: number; pct: number; quoteVol: number }>();
+        const tickerMap = new Map<
+          string,
+          { lastPrice: number; highPrice: number; lowPrice: number; pct: number; quoteVol: number }
+        >();
         for (const t of tickerData) {
           tickerMap.set(t.symbol, {
             lastPrice: Number(t.lastPrice),
+            highPrice: Number(t.highPrice ?? t.lastPrice),
+            lowPrice: Number(t.lowPrice ?? t.lastPrice),
             pct: Number(t.priceChangePercent),
             quoteVol: Number(t.quoteVolume),
           });
         }
 
-        const stableExclude = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'AEUR', 'EUR', 'USD1', 'USDE']);
         const list: MarketSymbol[] = [];
         for (const s of infoData.symbols) {
           if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT') continue;
-          if (stableExclude.has(s.baseAsset)) continue;
-          const tick = tickerMap.get(s.symbol);
-          if (!tick || !Number.isFinite(tick.lastPrice) || tick.lastPrice <= 0) continue;
           const cg = capMap.get(s.baseAsset);
           const known = KNOWN_COIN_NAMES[s.baseAsset];
+          const meta = assetMetaMap.get(s.baseAsset);
+          const resolvedName = cg?.name ?? known?.name ?? meta?.assetName ?? s.baseAsset;
+          if (
+            isExcludedNonCryptoAsset(
+              s.baseAsset,
+              resolvedName,
+              meta?.tags,
+              meta?.isLegalMoney,
+              meta?.etf
+            )
+          ) {
+            continue;
+          }
+          const tick = tickerMap.get(s.symbol);
+          if (!tick || !Number.isFinite(tick.lastPrice) || tick.lastPrice <= 0) continue;
+          if (
+            isDynamicUsdPegStablecoin(
+              s.baseAsset,
+              tick.lastPrice,
+              tick.highPrice,
+              tick.lowPrice
+            )
+          ) {
+            continue;
+          }
           list.push({
             symbol: s.symbol,
             baseAsset: s.baseAsset,
             quoteAsset: 'USDT',
-            name: cg?.name ?? known?.name ?? s.baseAsset,
+            name: resolvedName,
             price: tick.lastPrice,
             priceChangePercent24h: Number.isFinite(tick.pct) ? tick.pct : 0,
             volume24hQuote: Number.isFinite(tick.quoteVol) ? tick.quoteVol : 0,
@@ -1243,7 +1480,19 @@ async function fetchScannerBaseSymbols(): Promise<MarketSymbol[]> {
         Array<{ id: string; base_currency: string; quote_currency: string; status: string }>
       >(productsRes, 'Coinbase products');
       const usdProducts = products
-        .filter((p) => p.status === 'online' && p.quote_currency === 'USD')
+        .filter((p) => {
+          if (p.status !== 'online' || p.quote_currency !== 'USD') return false;
+          const cg = capMap.get(p.base_currency);
+          const known = KNOWN_COIN_NAMES[p.base_currency];
+          const meta = assetMetaMap.get(p.base_currency);
+          return !isExcludedNonCryptoAsset(
+            p.base_currency,
+            cg?.name ?? known?.name ?? meta?.assetName,
+            meta?.tags,
+            meta?.isLegalMoney,
+            meta?.etf
+          );
+        })
         .sort((a, b) => {
           const rA = capMap.get(a.base_currency)?.rank ?? KNOWN_COIN_NAMES[a.base_currency]?.rank ?? 9999;
           const rB = capMap.get(b.base_currency)?.rank ?? KNOWN_COIN_NAMES[b.base_currency]?.rank ?? 9999;
@@ -1292,125 +1541,333 @@ async function fetchScannerBaseSymbols(): Promise<MarketSymbol[]> {
   return [];
 }
 
-async function fetch15mCandlesQuick(symbol: string): Promise<{ candles: Candle[]; hasOrderSideVolume: boolean } | null> {
-  const cacheKey = `klines:${symbol}:15m:600:latest`;
-  const cached = getCached<{ candles: Candle[]; hasOrderSideVolume: boolean }>(cacheKey);
-  if (cached && Array.isArray(cached.candles) && cached.candles.length >= 40) {
-    return cached;
+async function fetch15mCandlesFull3500(
+  symbol: string,
+  forceFresh = false
+): Promise<{ candles: Candle[]; hasOrderSideVolume: boolean } | null> {
+  const result = await fetchMarketKlinesUnified(
+    symbol,
+    '15m',
+    FULL_SCANNER_CANDLE_LIMIT,
+    undefined,
+    forceFresh
+  );
+  if (!result.ok || !Array.isArray(result.payload.candles) || result.payload.candles.length < 40) {
+    return null;
   }
-
-  if (Date.now() > binanceRateLimitedUntil) {
-    try {
-      const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=15m&limit=600`;
-      const bRes = await fetchJsonWithTimeout(url, 7500);
-      if (bRes.status === 429 || bRes.status === 418) {
-        const retryAfter = Number(bRes.headers.get('Retry-After') || '30');
-        binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
-      } else if (bRes.ok) {
-        const rawRows = await safeParseJson<
-          Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
-        >(bRes, 'Binance 15m scanner');
-        const nowMs = Date.now();
-        const candles: Candle[] = rawRows
-          .map((row) => {
-            const openTimeMs = Number(row[0]);
-            const closeTimeMs = Number(row[6]);
-            return {
-              time: Math.floor(openTimeMs / 1000),
-              open: Number(row[1]),
-              high: Number(row[2]),
-              low: Number(row[3]),
-              close: Number(row[4]),
-              volume: Number(row[5]),
-              closeTime: closeTimeMs,
-              isClosed: nowMs >= closeTimeMs,
-              quoteVolume: Number(row[7]),
-              takerBuyBaseVolume: Number(row[9]),
-            };
-          })
-          .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0)
-          .sort((a, b) => a.time - b.time);
-
-        if (candles.length >= 40) {
-          const payload = {
-            symbol,
-            interval: '15m',
-            provider: 'Binance',
-            hasOrderSideVolume: true,
-            candles,
-            fetchedAt: nowMs,
-          };
-          setCached(cacheKey, payload, 20000);
-          return { candles, hasOrderSideVolume: true };
-        }
-      }
-    } catch {
-      // Fall through to Coinbase 15m fallback
-    }
-  }
-
-  // Secondary fallback: Coinbase 15m (900s) candles
-  try {
-    const baseAsset = symbol.replace(/USDT$|USD$/, '');
-    const cbRes = await fetchJsonWithTimeout(
-      `https://api.exchange.coinbase.com/products/${encodeURIComponent(`${baseAsset}-USD`)}/candles?granularity=900`,
-      6500
-    );
-    if (cbRes.ok) {
-      const rows = await safeParseJson<Array<[number, number, number, number, number, number]>>(
-        cbRes,
-        'Coinbase 15m scanner'
-      );
-      if (Array.isArray(rows) && rows.length >= 40) {
-        const nowMs = Date.now();
-        const candles: Candle[] = rows
-          .map((r) => {
-            const t = Number(r[0]);
-            const closeTimeMs = (t + 900) * 1000 - 1;
-            const close = Number(r[4]);
-            const vol = Number(r[5]);
-            return {
-              time: t,
-              open: Number(r[3]),
-              high: Number(r[2]),
-              low: Number(r[1]),
-              close,
-              volume: vol,
-              closeTime: closeTimeMs,
-              isClosed: nowMs >= closeTimeMs,
-              quoteVolume: vol * close,
-              takerBuyBaseVolume: null,
-            };
-          })
-          .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0)
-          .sort((a, b) => a.time - b.time);
-        if (candles.length >= 40) {
-          const payload = {
-            symbol,
-            interval: '15m',
-            provider: 'Coinbase',
-            hasOrderSideVolume: false,
-            candles,
-            fetchedAt: nowMs,
-          };
-          setCached(cacheKey, payload, 20000);
-          return { candles, hasOrderSideVolume: false };
-        }
-      }
-    }
-  } catch {
-    // Ignore secondary failure
-  }
-
-  return null;
+  return {
+    candles: result.payload.candles,
+    hasOrderSideVolume: result.payload.hasOrderSideVolume,
+  };
 }
 
 let last15mScannerRefreshAt = 0;
+let last15mScannerBucket = 0;
+let inFlight15mScanPromise: Promise<PoolScannerResponse> | null = null;
 
-// 5. Advance-Only Top 20 Short-Term 15M High-Probability & Best Trade Alert Scanner
+async function run15mPoolScan(forceFreshCandles: boolean): Promise<PoolScannerResponse> {
+  const allSymbols = await fetchScannerBaseSymbols();
+  if (allSymbols.length === 0) {
+    throw new Error(
+      'Live exchange symbol list is temporarily unavailable. Please try scanning again shortly.'
+    );
+  }
+
+  const liquidTargets = allSymbols
+    .filter((s) => !isExcludedNonCryptoAsset(s.baseAsset || s.symbol, s.name))
+    .sort((a, b) => b.volume24hQuote - a.volume24hQuote)
+    .slice(0, 60);
+
+  const qualifying: PoolScannerItem[] = [];
+  const batchSize = 6;
+  let successfulPairScans = 0;
+
+  for (let i = 0; i < liquidTargets.length; i += batchSize) {
+    const chunk = liquidTargets.slice(i, i + batchSize);
+    const results = await Promise.all(
+      chunk.map(async (symMeta) => {
+        const kl = await fetch15mCandlesFull3500(symMeta.symbol, forceFreshCandles);
+        if (!kl || kl.candles.length < 40) return null;
+        successfulPairScans += 1;
+
+        const candles3500 =
+          kl.candles.length > FULL_SCANNER_CANDLE_LIMIT
+            ? kl.candles.slice(kl.candles.length - FULL_SCANNER_CANDLE_LIMIT)
+            : kl.candles;
+
+        const analysis = StrategyValidationEngine.analyzeSingleTimeframe(
+          candles3500,
+          '15m',
+          kl.hasOrderSideVolume
+        );
+        const pool = analysis.volumePool;
+        if (!pool.meets70PctThreshold || !pool.mainPool || !pool.formingPool) {
+          return null;
+        }
+
+        const isBearishMain = pool.mainPool.channelDirection === 'BEARISH';
+        const poolTrace = tracePool70Crossing(
+          candles3500,
+          pool.mainPool.endIndex,
+          pool.formingPool.startIndex,
+          pool.formingPool.endIndex,
+          isBearishMain,
+          pool.targetBaseVolume
+        );
+
+        const hasMainChannel = Boolean(
+          analysis.mainChannel &&
+            analysis.mainChannel.tier === 'PREVIOUS' &&
+            analysis.fibonacci?.sourceChannelTier === 'PREVIOUS'
+        );
+        const strictMainTarget =
+          hasMainChannel && analysis.mainChannel && analysis.fibonacci
+            ? analysis.setupDirection === 'LONG'
+              ? Math.max(analysis.mainChannel.channelSwingHigh, analysis.fibonacci.topPrice)
+              : analysis.setupDirection === 'SHORT'
+              ? Math.min(analysis.mainChannel.channelSwingLow, analysis.fibonacci.bottomPrice)
+              : null
+            : null;
+
+        const targetAlreadyHit =
+          analysis.blackmoney.isRiskyCounterTrade || analysis.blackmoney.counterTargetCompleted
+            ? analysis.blackmoney.counterTargetCompleted
+            : detectTargetAlreadyHitOnCandles(candles3500, analysis).hit;
+
+        const alert = evaluateLiveStrategyAlert({
+          candles: candles3500,
+          analysis,
+          volumePool: pool,
+        });
+
+        const isDirectional =
+          analysis.setupDirection === 'LONG' || analysis.setupDirection === 'SHORT';
+        if (!isDirectional || targetAlreadyHit) {
+          return null;
+        }
+
+        const gBuy =
+          (pool.mainPool?.goldenBuyCount ?? 0) + (pool.formingPool?.goldenBuyCount ?? 0);
+        const gSell =
+          (pool.mainPool?.goldenSellCount ?? 0) + (pool.formingPool?.goldenSellCount ?? 0);
+        const goldenBoost = gBuy + gSell > 0;
+
+        const resolvedEntry =
+          alert?.resolvedEntryPrice ??
+          analysis.potentialEntry ??
+          (hasMainChannel ? analysis.fibonacci?.fib2361 ?? null : null);
+        const resolvedTarget =
+          alert?.resolvedTargetPrice ?? analysis.primaryTarget ?? strictMainTarget;
+        const resolvedStop = alert?.resolvedStopPrice ?? analysis.suggestedStopLoss;
+
+        const poolMet = Boolean(pool.meets70PctThreshold && alert?.poolMet70);
+        const triggerConfirmed = Boolean(
+          alert &&
+            (alert.code === 'CONFIRMED_LONG' ||
+              alert.code === 'CONFIRMED_SHORT' ||
+              alert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
+              alert.code === 'FORMING_BREAK_BEARISH_REVIVED' ||
+              (alert.severity === 'CONFIRMED' && alert.closedBeyondEntry))
+        );
+        const freshWindow = Boolean(
+          !targetAlreadyHit &&
+            !analysis.blackmoney.missedEntry &&
+            !alert?.missedEntry &&
+            analysis.blackmoney.phase !== 'AVOID_SHORT_POOL_HEALTHY' &&
+            analysis.blackmoney.phase !== 'AVOID_LONG_POOL_HEALTHY' &&
+            analysis.blackmoney.phase !== 'CONSOLIDATING_FORMING'
+        );
+        const riskDefined = Boolean(
+          resolvedEntry !== null &&
+            resolvedTarget !== null &&
+            resolvedStop !== null &&
+            resolvedEntry > 0 &&
+            resolvedTarget > 0 &&
+            resolvedStop > 0
+        );
+
+        const riskRewardRatio =
+          riskDefined && resolvedEntry !== null && resolvedTarget !== null && resolvedStop !== null
+            ? (() => {
+                const risk = Math.abs(resolvedEntry - resolvedStop);
+                const reward = Math.abs(resolvedTarget - resolvedEntry);
+                return risk > 0 ? Number((reward / risk).toFixed(2)) : null;
+              })()
+            : null;
+
+        const allConditionsMet = Boolean(
+          poolMet && triggerConfirmed && freshWindow && riskDefined
+        );
+
+        const conditionsMetCount =
+          (poolMet ? 1 : 0) +
+          (triggerConfirmed ? 1 : 0) +
+          (freshWindow ? 1 : 0) +
+          (riskDefined ? 1 : 0) +
+          (goldenBoost ? 1 : 0);
+
+        let grade: ScannerSetupGrade = 'WATCH';
+        if (allConditionsMet) {
+          grade = 'BEST_TRADE';
+        } else if (poolMet && !analysis.blackmoney.missedEntry && !alert?.missedEntry && riskDefined) {
+          grade = 'HIGH_PROB';
+        }
+
+        const poolPoints = Math.round(Math.min(60, Math.max(42, ((pool.absorptionPct - 70) / 30) * 18 + 42)));
+        const triggerPoints = triggerConfirmed ? 22 : analysis.signalStatus === 'FORMING' ? 10 : 4;
+        const freshPoints = freshWindow
+          ? analysis.blackmoney.moveProgressPct <= 45
+            ? 10
+            : 6
+          : 0;
+        const goldenPoints = goldenBoost ? 5 : 0;
+        const rrPoints =
+          riskRewardRatio !== null && riskRewardRatio >= 1.5
+            ? 4
+            : riskRewardRatio !== null && riskRewardRatio >= 1
+            ? 2
+            : 0;
+
+        let probabilityScore = poolPoints + triggerPoints + freshPoints + goldenPoints + rrPoints;
+        if (grade === 'BEST_TRADE') {
+          probabilityScore = Math.max(86, Math.min(98, probabilityScore));
+        } else if (grade === 'HIGH_PROB') {
+          probabilityScore = Math.max(72, Math.min(85, probabilityScore));
+        } else {
+          probabilityScore = Math.max(58, Math.min(71, probabilityScore));
+        }
+
+        const entryStr = resolvedEntry !== null ? `$${formatPrice(resolvedEntry)}` : '—';
+        const targetStr = resolvedTarget !== null ? `$${formatPrice(resolvedTarget)}` : '—';
+        const stopStr = resolvedStop !== null ? `$${formatPrice(resolvedStop)}` : '—';
+        const rrText = riskRewardRatio !== null ? ` · R:R ${riskRewardRatio.toFixed(1)}x` : '';
+        const dirWord = analysis.setupDirection === 'LONG' ? 'Long' : 'Short';
+
+        const alertHeadline = allConditionsMet
+          ? `BEST ${analysis.setupDirection} ALERT · All Conditions Met`
+          : grade === 'HIGH_PROB'
+          ? `High Probability ${dirWord} · ${alert?.chartVerdictTitle || 'Structure Aligned'}`
+          : alert?.chartVerdictTitle || `${dirWord} Setup · Monitoring Trigger`;
+
+        const alertMessage = allConditionsMet
+          ? `${symMeta.baseAsset}/USDT met all BLACKMONEY 15M conditions (${pool.absorptionPct.toFixed(1)}% pool, confirmed trigger close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
+          : alert?.advanceBrief ||
+            `${dirWord} bias active on 15M with ${pool.absorptionPct.toFixed(1)}% pool health. Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}.`;
+
+        const item: PoolScannerItem = {
+          symbol: symMeta.symbol,
+          baseAsset: symMeta.baseAsset,
+          name: symMeta.name,
+          price: analysis.currentPrice || symMeta.price,
+          priceChangePercent24h: symMeta.priceChangePercent24h,
+          volume24hQuote: symMeta.volume24hQuote,
+          timeframe: '15m',
+          trend: analysis.trend,
+          formingTrend: analysis.formingTrend,
+          setupDirection: analysis.setupDirection,
+          setupType: analysis.setupType,
+          signalStatus: analysis.signalStatus,
+          absorptionPct: pool.absorptionPct,
+          healthLabel: pool.healthLabel,
+          poolMetAt: poolTrace.poolMetAt,
+          barsSincePoolMet: poolTrace.barsSincePoolMet,
+          isRecent70: poolTrace.isRecent70,
+          poolVelocity4b: poolTrace.poolVelocity4b,
+          fib2361: hasMainChannel ? analysis.fibonacci?.fib2361 ?? null : null,
+          entryPrice: resolvedEntry,
+          targetPrice: resolvedTarget,
+          stopLoss: resolvedStop,
+          goldenBuyCount: gBuy,
+          goldenSellCount: gSell,
+          targetAlreadyHit,
+          blackmoneyPhase: analysis.blackmoney.phase,
+          isRiskyCounterTrade: analysis.blackmoney.isRiskyCounterTrade,
+          missedEntry: analysis.blackmoney.missedEntry,
+          counterTargetCompleted: analysis.blackmoney.counterTargetCompleted,
+          grade,
+          allConditionsMet,
+          probabilityScore,
+          riskRewardRatio,
+          conditionsMetCount,
+          conditionsTotal: 5,
+          conditions: {
+            poolMet,
+            triggerConfirmed,
+            freshWindow,
+            riskDefined,
+            goldenBoost,
+          },
+          decisionLabel: alert?.decisionLabel ?? analysis.setupDirection,
+          alertHeadline,
+          alertMessage,
+        };
+        return item;
+      })
+    );
+
+    for (const r of results) {
+      if (r) qualifying.push(r);
+    }
+
+    if (i + batchSize < liquidTargets.length) {
+      await new Promise((r) => setTimeout(r, 90));
+    }
+  }
+
+  if (successfulPairScans === 0) {
+    throw new Error(
+      'Live 15M exchange feeds are temporarily rate-limited or unreachable. Please retry shortly.'
+    );
+  }
+
+  const gradeRank: Record<ScannerSetupGrade, number> = {
+    BEST_TRADE: 0,
+    HIGH_PROB: 1,
+    WATCH: 2,
+  };
+
+  // Prioritize pools most recently reaching the 70% threshold first for Long/Short setups
+  qualifying.sort((a, b) => {
+    const metA = a.poolMetAt ?? 0;
+    const metB = b.poolMetAt ?? 0;
+    if (metA !== metB) return metB - metA;
+
+    const rankA = gradeRank[a.grade ?? 'WATCH'];
+    const rankB = gradeRank[b.grade ?? 'WATCH'];
+    if (rankA !== rankB) return rankA - rankB;
+
+    const probA = a.probabilityScore ?? 0;
+    const probB = b.probabilityScore ?? 0;
+    if (probA !== probB) return probB - probA;
+
+    return b.absorptionPct - a.absorptionPct;
+  });
+
+  const recent70Count = qualifying.filter((item) => item.isRecent70).length;
+  const bestTradeCount = qualifying.filter((item) => item.allConditionsMet).length;
+  const highProbCount = qualifying.filter((item) => item.grade === 'HIGH_PROB').length;
+
+  return {
+    timeframe: '15m',
+    scannedCount: successfulPairScans,
+    qualifyingCount: qualifying.length,
+    recent70Count,
+    bestTradeCount,
+    highProbCount,
+    updatedAt: Date.now(),
+    items: qualifying.slice(0, 20),
+  };
+}
+
+// 5. Advance-Only 15M Live Opportunities & Exact Chart-Parity Pool Scanner
 app.get('/api/market/scanner/15m-pool', requireAdvanceAuthForScanner, async (req, res) => {
-  const forceFresh = req.query.fresh === '1' && Date.now() - last15mScannerRefreshAt > 20_000;
-  const cacheKey = 'scanner_15m_pool_v2';
+  const currentBucket = Math.floor(Date.now() / 900_000);
+  const bucketRolled = last15mScannerBucket !== currentBucket;
+  const forceFresh =
+    bucketRolled ||
+    (req.query.fresh === '1' && Date.now() - last15mScannerRefreshAt > 12_000);
+
+  const cacheKey = `scanner_15m_pool_v6:b${currentBucket}`;
   const cached = !forceFresh ? getCached<PoolScannerResponse>(cacheKey) : null;
   if (cached) {
     res.json(cached);
@@ -1418,299 +1875,22 @@ app.get('/api/market/scanner/15m-pool', requireAdvanceAuthForScanner, async (req
   }
 
   try {
-    if (req.query.fresh === '1') {
-      last15mScannerRefreshAt = Date.now();
-    }
-    const allSymbols = await fetchScannerBaseSymbols();
-    if (allSymbols.length === 0) {
-      res.status(503).json({
-        error: 'Live exchange symbol list is temporarily unavailable. Please try scanning again shortly.',
-      });
-      return;
-    }
-
-    const liquidTargets = [...allSymbols]
-      .sort((a, b) => b.volume24hQuote - a.volume24hQuote)
-      .slice(0, 55);
-
-    const qualifying: PoolScannerItem[] = [];
-    const batchSize = 8;
-    let successfulPairScans = 0;
-
-    for (let i = 0; i < liquidTargets.length; i += batchSize) {
-      const chunk = liquidTargets.slice(i, i + batchSize);
-      const results = await Promise.all(
-        chunk.map(async (symMeta) => {
-          const kl = await fetch15mCandlesQuick(symMeta.symbol);
-          if (!kl || kl.candles.length < 40) return null;
-          successfulPairScans += 1;
-
-          const analysis = StrategyValidationEngine.analyzeSingleTimeframe(
-            kl.candles,
-            '15m',
-            kl.hasOrderSideVolume
-          );
-          const pool = analysis.volumePool;
-          if (!pool.meets70PctThreshold || !pool.mainPool || !pool.formingPool) {
-            return null;
-          }
-
-          const isBearishMain = pool.mainPool.channelDirection === 'BEARISH';
-          const poolMetAt = computePoolMetTimestampMs(
-            kl.candles,
-            pool.mainPool.endIndex,
-            pool.formingPool.startIndex,
-            pool.formingPool.endIndex,
-            isBearishMain,
-            pool.targetBaseVolume
-          );
-
-          const hasMainChannel = Boolean(
-            analysis.mainChannel &&
-              analysis.mainChannel.tier === 'PREVIOUS' &&
-              analysis.fibonacci?.sourceChannelTier === 'PREVIOUS'
-          );
-          const strictMainTarget =
-            hasMainChannel && analysis.mainChannel && analysis.fibonacci
-              ? analysis.setupDirection === 'LONG'
-                ? Math.max(analysis.mainChannel.channelSwingHigh, analysis.fibonacci.topPrice)
-                : analysis.setupDirection === 'SHORT'
-                ? Math.min(analysis.mainChannel.channelSwingLow, analysis.fibonacci.bottomPrice)
-                : null
-              : null;
-
-          const targetAlreadyHit =
-            analysis.blackmoney.isRiskyCounterTrade || analysis.blackmoney.counterTargetCompleted
-              ? analysis.blackmoney.counterTargetCompleted
-              : checkMainChannelTargetReached(
-                  kl.candles,
-                  hasMainChannel,
-                  analysis.mainChannel?.endIndex ?? pool.mainPool.endIndex,
-                  pool.formingPool.startIndex,
-                  analysis.setupDirection,
-                  analysis.setupType,
-                  analysis.fibonacci?.fib2361 ?? null,
-                  analysis.fibonacci?.fib2361ZoneLow ?? null,
-                  analysis.fibonacci?.fib2361ZoneHigh ?? null,
-                  strictMainTarget
-                );
-
-          const alert = evaluateLiveStrategyAlert({
-            candles: kl.candles,
-            analysis,
-            volumePool: pool,
-          });
-
-          const isDirectional =
-            analysis.setupDirection === 'LONG' || analysis.setupDirection === 'SHORT';
-          if (!isDirectional || targetAlreadyHit) {
-            return null;
-          }
-
-          const gBuy =
-            (pool.mainPool?.goldenBuyCount ?? 0) + (pool.formingPool?.goldenBuyCount ?? 0);
-          const gSell =
-            (pool.mainPool?.goldenSellCount ?? 0) + (pool.formingPool?.goldenSellCount ?? 0);
-          const goldenBoost = gBuy + gSell > 0;
-
-          const resolvedEntry =
-            analysis.potentialEntry ?? (hasMainChannel ? analysis.fibonacci?.fib2361 ?? null : null);
-          const resolvedTarget = analysis.primaryTarget ?? strictMainTarget;
-          const resolvedStop = analysis.suggestedStopLoss;
-
-          const poolMet = Boolean(pool.meets70PctThreshold && alert?.poolMet70);
-          const triggerConfirmed = Boolean(
-            alert &&
-              (alert.code === 'CONFIRMED_LONG' ||
-                alert.code === 'CONFIRMED_SHORT' ||
-                alert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
-                alert.code === 'FORMING_BREAK_BEARISH_REVIVED' ||
-                (alert.severity === 'CONFIRMED' && alert.closedBeyondEntry))
-          );
-          const freshWindow = Boolean(
-            !targetAlreadyHit &&
-              !analysis.blackmoney.missedEntry &&
-              !alert?.missedEntry &&
-              analysis.blackmoney.phase !== 'AVOID_SHORT_POOL_HEALTHY' &&
-              analysis.blackmoney.phase !== 'AVOID_LONG_POOL_HEALTHY' &&
-              analysis.blackmoney.phase !== 'CONSOLIDATING_FORMING'
-          );
-          const riskDefined = Boolean(
-            resolvedEntry !== null &&
-              resolvedTarget !== null &&
-              resolvedStop !== null &&
-              resolvedEntry > 0 &&
-              resolvedTarget > 0 &&
-              resolvedStop > 0
-          );
-
-          const riskRewardRatio =
-            riskDefined && resolvedEntry !== null && resolvedTarget !== null && resolvedStop !== null
-              ? (() => {
-                  const risk = Math.abs(resolvedEntry - resolvedStop);
-                  const reward = Math.abs(resolvedTarget - resolvedEntry);
-                  return risk > 0 ? Number((reward / risk).toFixed(2)) : null;
-                })()
-              : null;
-
-          const allConditionsMet = Boolean(
-            poolMet && triggerConfirmed && freshWindow && riskDefined
-          );
-
-          const conditionsMetCount =
-            (poolMet ? 1 : 0) +
-            (triggerConfirmed ? 1 : 0) +
-            (freshWindow ? 1 : 0) +
-            (riskDefined ? 1 : 0) +
-            (goldenBoost ? 1 : 0);
-
-          let grade: ScannerSetupGrade = 'WATCH';
-          if (allConditionsMet) {
-            grade = 'BEST_TRADE';
-          } else if (poolMet && !analysis.blackmoney.missedEntry && !alert?.missedEntry && riskDefined) {
-            grade = 'HIGH_PROB';
-          }
-
-          const poolPoints = Math.round(Math.min(60, Math.max(42, ((pool.absorptionPct - 70) / 30) * 18 + 42)));
-          const triggerPoints = triggerConfirmed ? 22 : analysis.signalStatus === 'FORMING' ? 10 : 4;
-          const freshPoints = freshWindow
-            ? analysis.blackmoney.moveProgressPct <= 45
-              ? 10
-              : 6
-            : 0;
-          const goldenPoints = goldenBoost ? 5 : 0;
-          const rrPoints =
-            riskRewardRatio !== null && riskRewardRatio >= 1.5
-              ? 4
-              : riskRewardRatio !== null && riskRewardRatio >= 1
-              ? 2
-              : 0;
-
-          let probabilityScore = poolPoints + triggerPoints + freshPoints + goldenPoints + rrPoints;
-          if (grade === 'BEST_TRADE') {
-            probabilityScore = Math.max(86, Math.min(98, probabilityScore));
-          } else if (grade === 'HIGH_PROB') {
-            probabilityScore = Math.max(72, Math.min(85, probabilityScore));
-          } else {
-            probabilityScore = Math.max(58, Math.min(71, probabilityScore));
-          }
-
-          const entryStr = resolvedEntry !== null ? `$${formatPrice(resolvedEntry)}` : '—';
-          const targetStr = resolvedTarget !== null ? `$${formatPrice(resolvedTarget)}` : '—';
-          const stopStr = resolvedStop !== null ? `$${formatPrice(resolvedStop)}` : '—';
-          const rrText = riskRewardRatio !== null ? ` · R:R ${riskRewardRatio.toFixed(1)}x` : '';
-          const dirWord = analysis.setupDirection === 'LONG' ? 'Long' : 'Short';
-
-          const alertHeadline = allConditionsMet
-            ? `BEST ${analysis.setupDirection} ALERT · All Conditions Met`
-            : grade === 'HIGH_PROB'
-            ? `High Probability ${dirWord} · ${alert?.chartVerdictTitle || 'Structure Aligned'}`
-            : alert?.chartVerdictTitle || `${dirWord} Setup · Monitoring Trigger`;
-
-          const alertMessage = allConditionsMet
-            ? `${symMeta.baseAsset}/USDT met all BLACKMONEY 15M conditions (${pool.absorptionPct.toFixed(1)}% pool, confirmed trigger close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
-            : alert?.advanceBrief ||
-              `${dirWord} bias active on 15M with ${pool.absorptionPct.toFixed(1)}% pool health. Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}.`;
-
-          const item: PoolScannerItem = {
-            symbol: symMeta.symbol,
-            baseAsset: symMeta.baseAsset,
-            name: symMeta.name,
-            price: analysis.currentPrice || symMeta.price,
-            priceChangePercent24h: symMeta.priceChangePercent24h,
-            volume24hQuote: symMeta.volume24hQuote,
-            timeframe: '15m',
-            trend: analysis.trend,
-            formingTrend: analysis.formingTrend,
-            setupDirection: analysis.setupDirection,
-            setupType: analysis.setupType,
-            signalStatus: analysis.signalStatus,
-            absorptionPct: pool.absorptionPct,
-            healthLabel: pool.healthLabel,
-            poolMetAt,
-            fib2361: hasMainChannel ? analysis.fibonacci?.fib2361 ?? null : null,
-            entryPrice: resolvedEntry,
-            targetPrice: resolvedTarget,
-            stopLoss: resolvedStop,
-            goldenBuyCount: gBuy,
-            goldenSellCount: gSell,
-            targetAlreadyHit,
-            blackmoneyPhase: analysis.blackmoney.phase,
-            isRiskyCounterTrade: analysis.blackmoney.isRiskyCounterTrade,
-            missedEntry: analysis.blackmoney.missedEntry,
-            counterTargetCompleted: analysis.blackmoney.counterTargetCompleted,
-            grade,
-            allConditionsMet,
-            probabilityScore,
-            riskRewardRatio,
-            conditionsMetCount,
-            conditionsTotal: 5,
-            conditions: {
-              poolMet,
-              triggerConfirmed,
-              freshWindow,
-              riskDefined,
-              goldenBoost,
-            },
-            decisionLabel: alert?.decisionLabel ?? analysis.setupDirection,
-            alertHeadline,
-            alertMessage,
-          };
-          return item;
+    if (!inFlight15mScanPromise) {
+      last15mScannerBucket = currentBucket;
+      if (forceFresh || req.query.fresh === '1') {
+        last15mScannerRefreshAt = Date.now();
+      }
+      inFlight15mScanPromise = run15mPoolScan(Boolean(forceFresh || req.query.fresh === '1'))
+        .then((payload) => {
+          setCached(cacheKey, payload, 45_000);
+          return payload;
         })
-      );
-
-      for (const r of results) {
-        if (r) qualifying.push(r);
-      }
-
-      if (i + batchSize < liquidTargets.length) {
-        await new Promise((r) => setTimeout(r, 120));
-      }
+        .finally(() => {
+          inFlight15mScanPromise = null;
+        });
     }
 
-    if (successfulPairScans === 0) {
-      res.status(503).json({
-        error: 'Live 15M exchange feeds are temporarily rate-limited or unreachable. Please retry shortly.',
-      });
-      return;
-    }
-
-    const gradeRank: Record<ScannerSetupGrade, number> = {
-      BEST_TRADE: 0,
-      HIGH_PROB: 1,
-      WATCH: 2,
-    };
-
-    qualifying.sort((a, b) => {
-      const rankA = gradeRank[a.grade ?? 'WATCH'];
-      const rankB = gradeRank[b.grade ?? 'WATCH'];
-      if (rankA !== rankB) return rankA - rankB;
-
-      const probA = a.probabilityScore ?? 0;
-      const probB = b.probabilityScore ?? 0;
-      if (probA !== probB) return probB - probA;
-
-      const metA = a.poolMetAt ?? 0;
-      const metB = b.poolMetAt ?? 0;
-      if (metA !== metB) return metB - metA;
-      return b.absorptionPct - a.absorptionPct;
-    });
-
-    const bestTradeCount = qualifying.filter((item) => item.allConditionsMet).length;
-    const highProbCount = qualifying.filter((item) => item.grade === 'HIGH_PROB').length;
-
-    const responsePayload: PoolScannerResponse = {
-      timeframe: '15m',
-      scannedCount: successfulPairScans,
-      qualifyingCount: qualifying.length,
-      bestTradeCount,
-      highProbCount,
-      updatedAt: Date.now(),
-      items: qualifying.slice(0, 20),
-    };
-
-    setCached(cacheKey, responsePayload, 60_000);
+    const responsePayload = await inFlight15mScanPromise;
     res.json(responsePayload);
   } catch (err) {
     res.status(503).json({

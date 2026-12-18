@@ -4,6 +4,8 @@ import {
   ArrowDown,
   ArrowUp,
   Calculator,
+  ChevronDown,
+  ChevronUp,
   RotateCcw,
 } from 'lucide-react';
 import type { SingleTimeframeAnalysis, VolumePoolComparison, Candle, TrackedAnalysisRecord } from '../types/market';
@@ -111,6 +113,7 @@ export function TradeCalculatorCard({
     }
 
     const entry =
+      alertState?.resolvedEntryPrice ??
       analysis.potentialEntry ??
       analysis.fibonacci?.fib2361 ??
       analysis.formingFibonacci?.fib2361 ??
@@ -118,6 +121,7 @@ export function TradeCalculatorCard({
       analysis.currentPrice;
 
     let target =
+      alertState?.resolvedTargetPrice ??
       analysis.primaryTarget ??
       analysis.fibonacci?.fib100 ??
       (direction === 'LONG' ? entry * 1.05 : entry * 0.95);
@@ -130,9 +134,30 @@ export function TradeCalculatorCard({
       target = analysis.blackmoney.counterTargetPrice;
     }
 
-    const stop =
-      analysis.suggestedStopLoss ??
-      (direction === 'LONG' ? entry * 0.98 : entry * 1.02);
+    const resolveSafeLongStop = (entryPriceVal: number, baseStop: number): number => {
+      if (direction !== 'LONG' || entryPriceVal <= 0 || baseStop < entryPriceVal) {
+        return baseStop;
+      }
+      const floorCandidates = [
+        analysis.blackmoney.formingLowerBand,
+        analysis.extraFibonacci?.bottomPrice,
+        analysis.formingFibonacci?.bottomPrice,
+        analysis.fibonacci?.bottomPrice,
+      ].filter(
+        (lvl): lvl is number =>
+          typeof lvl === 'number' && Number.isFinite(lvl) && lvl > 0 && lvl < entryPriceVal
+      );
+      return floorCandidates.length > 0
+        ? Math.max(...floorCandidates) * 0.996
+        : entryPriceVal * 0.985;
+    };
+
+    const stop = resolveSafeLongStop(
+      entry,
+      alertState?.resolvedStopPrice ??
+        analysis.suggestedStopLoss ??
+        (direction === 'LONG' ? entry * 0.98 : entry * 1.02)
+    );
 
     // Ensure directional sanity for fallback math if strategy is neutral
     if (direction === 'LONG' && target <= entry && analysis.fibonacci) {
@@ -146,6 +171,7 @@ export function TradeCalculatorCard({
       entry,
       target,
       stop,
+      resolveSafeLongStop,
       ruleSourceLabel: alertState?.decisionLabel
         ? `${alertState.decisionLabel} Rules`
         : isRiskyShort || isRiskyLong
@@ -172,6 +198,7 @@ export function TradeCalculatorCard({
     () => (strategyRules ? formatInputPrice(strategyRules.stop) : '')
   );
   const [isCustomEdited, setIsCustomEdited] = useState<boolean>(false);
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
 
   const scopeKey = `${symbol}:${analysis?.timeframe ?? '15m'}:${strategyRules?.direction ?? 'NONE'}:${
     strategyRules ? strategyRules.entry.toFixed(6) : '0'
@@ -189,7 +216,7 @@ export function TradeCalculatorCard({
         : strategyRules.entry;
     setEntryInput(formatInputPrice(activeEntry));
     setTargetInput(formatInputPrice(strategyRules.target));
-    setStopInput(formatInputPrice(strategyRules.stop));
+    setStopInput(formatInputPrice(strategyRules.resolveSafeLongStop(activeEntry, strategyRules.stop)));
     setIsCustomEdited(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey]);
@@ -198,19 +225,19 @@ export function TradeCalculatorCard({
   useEffect(() => {
     if (!strategyRules || entrySource !== 'LIVE' || isCustomEdited || !liveMarketPrice) return;
     setEntryInput(formatInputPrice(liveMarketPrice));
+    if (strategyRules.direction === 'LONG' && strategyRules.stop >= liveMarketPrice) {
+      setStopInput(formatInputPrice(strategyRules.resolveSafeLongStop(liveMarketPrice, strategyRules.stop)));
+    }
   }, [liveMarketPrice, entrySource, isCustomEdited, strategyRules]);
 
   const handleToggleEntrySource = (mode: EntrySourceMode) => {
     setEntrySource(mode);
     setIsCustomEdited(false);
     if (!strategyRules) return;
-    if (mode === 'LIVE' && liveMarketPrice) {
-      setEntryInput(formatInputPrice(liveMarketPrice));
-    } else {
-      setEntryInput(formatInputPrice(strategyRules.entry));
-    }
+    const nextEntry = mode === 'LIVE' && liveMarketPrice ? liveMarketPrice : strategyRules.entry;
+    setEntryInput(formatInputPrice(nextEntry));
     setTargetInput(formatInputPrice(strategyRules.target));
-    setStopInput(formatInputPrice(strategyRules.stop));
+    setStopInput(formatInputPrice(strategyRules.resolveSafeLongStop(nextEntry, strategyRules.stop)));
     setDirection(strategyRules.direction);
   };
 
@@ -296,10 +323,13 @@ export function TradeCalculatorCard({
         animateReveal ? 'bm-reveal-row bm-d-0' : ''
       }`}
     >
-      {/* Calculator Header (Fixed non-wrapping title + hardcoded fixed button bar) */}
+      {/* Calculator Header (Collapsible toggle + toolbar when expanded) */}
       <div className="bg-[#181D25] divide-y divide-[#2B3139]">
-        <div
-          className={`px-4 py-2.5 flex items-center justify-between gap-2 ${
+        <button
+          type="button"
+          onClick={() => setIsCollapsed((v) => !v)}
+          aria-expanded={!isCollapsed}
+          className={`w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[#1E242E] transition-colors ${
             animateReveal ? 'bm-reveal-row bm-d-0' : ''
           }`}
         >
@@ -309,17 +339,28 @@ export function TradeCalculatorCard({
               Position &amp; Leverage Calculator
             </h2>
           </div>
-          <span className="text-[11px] font-mono text-[#848E9C] whitespace-nowrap truncate max-w-[200px] text-right">
-            {strategyRules.ruleSourceLabel}
-          </span>
-        </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-[11px] font-mono text-[#848E9C] whitespace-nowrap truncate max-w-[200px]">
+              {isCollapsed
+                ? `${direction} · ${safeLeverage}x${
+                    riskReward !== null ? ` · 1:${riskReward.toFixed(2)}` : ''
+                  }`
+                : strategyRules.ruleSourceLabel}
+            </span>
+            {isCollapsed ? (
+              <ChevronDown className="w-4 h-4 text-[#848E9C] shrink-0" />
+            ) : (
+              <ChevronUp className="w-4 h-4 text-[#848E9C] shrink-0" />
+            )}
+          </div>
+        </button>
 
-        {/* Hardcoded Button Toolbar — fixed positions, zero wrapping or shifting */}
-        <div
-          className={`px-4 py-2 bg-[#14181F] grid grid-cols-[152px_1fr_76px] items-center gap-2 ${
-            animateReveal ? 'bm-reveal-row bm-d-1' : ''
-          }`}
-        >
+        {!isCollapsed && (
+          <div
+            className={`px-4 py-2 bg-[#14181F] grid grid-cols-[152px_1fr_76px] items-center gap-2 ${
+              animateReveal ? 'bm-reveal-row bm-d-1' : ''
+            }`}
+          >
           {/* Direction Toggle (Fixed Left) */}
           <div className="recessed-well p-1 rounded-lg grid grid-cols-2 gap-0.5 text-[11px] font-semibold">
             <button
@@ -395,11 +436,14 @@ export function TradeCalculatorCard({
             <RotateCcw className={`w-3 h-3 shrink-0 ${isCustomEdited ? 'text-[#F0B90B]' : 'text-[#5E6673]'}`} />
             <span>Reset</span>
           </button>
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Inputs Grid */}
-      <div className="grid grid-cols-2 text-xs">
+      {!isCollapsed && (
+        <>
+          {/* Inputs Grid */}
+          <div className="grid grid-cols-2 text-xs">
         {/* Capital Amount */}
         <div
           className={`px-4 py-4 space-y-2.5 border-b border-r border-[#2B3139] ${
@@ -663,6 +707,8 @@ export function TradeCalculatorCard({
               : `Stop-Loss sits on the winning side of your ${direction} entry — verify your stop level.`}
           </span>
         </div>
+      )}
+        </>
       )}
     </section>
   );

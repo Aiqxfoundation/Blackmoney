@@ -96,16 +96,12 @@ export class FibonacciEngine {
     }
 
     const conventionDiscrepancyNote = !zeroAtTop
-      ? `Channel is ${previousChannel.direction} (Peak $${formatPrice(topPrice)} -> Bottom $${formatPrice(
+      ? `Channel is ${previousChannel.direction} (Peak $${formatPrice(topPrice)} → Bottom $${formatPrice(
           bottomPrice
-        )}). Fibonacci spans Peak (100%) to Bottom (0%), placing the 23.61% decision zone at $${formatPrice(
-          fib2361
-        )}.`
-      : `Channel is ${previousChannel.direction} (Bottom $${formatPrice(bottomPrice)} -> Peak $${formatPrice(
+        )}), placing the Key Entry Zone at $${formatPrice(fib2361)}.`
+      : `Channel is ${previousChannel.direction} (Bottom $${formatPrice(bottomPrice)} → Peak $${formatPrice(
           topPrice
-        )}). Fibonacci spans Peak (0%) to Bottom (100%), placing the 23.61% decision zone at $${formatPrice(
-          fib2361
-        )}.`;
+        )}), placing the Key Entry Zone at $${formatPrice(fib2361)}.`;
 
     return {
       sourceChannelTier: previousChannel.tier,
@@ -390,12 +386,12 @@ export class FibonacciEngine {
       crossCandleTime,
       conventionDiscrepancyNote:
         legMode === 'BEARISH_LEG'
-          ? `1D/4H Forming Touch Fib: Top Touch $${formatPrice(topPrice)} -> Low $${formatPrice(
+          ? `Forming Touch Swing: Top Touch $${formatPrice(topPrice)} → Low $${formatPrice(
               bottomPrice
-            )} puts 23.61% at $${formatPrice(fib2361)}.`
-          : `1D/4H Forming Touch Fib: Bottom Touch $${formatPrice(bottomPrice)} -> High $${formatPrice(
+            )} sets Key Trigger at $${formatPrice(fib2361)}.`
+          : `Forming Touch Swing: Bottom Touch $${formatPrice(bottomPrice)} → High $${formatPrice(
               topPrice
-            )} puts 23.61% at $${formatPrice(fib2361)}.`,
+            )} sets Key Trigger at $${formatPrice(fib2361)}.`,
       anchorHighTime,
       anchorLowTime,
     };

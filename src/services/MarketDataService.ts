@@ -1,4 +1,8 @@
 import type { MarketProvider, MarketSymbol } from '../types/market';
+import {
+  isDynamicUsdPegStablecoin,
+  isStablecoinAsset,
+} from '../utils/stablecoins';
 
 const FAVORITES_KEY = 'blackmoney_favorites_v1';
 const RECENT_KEY = 'blackmoney_recent_v1';
@@ -69,8 +73,14 @@ export class MarketDataService {
       const res = await fetch('/api/market/symbols');
       if (res.ok) {
         const data = await safeReadJson<SymbolsResponse>(res);
-        this.symbolCache = data;
-        return data;
+        const filtered: SymbolsResponse = {
+          ...data,
+          symbols: Array.isArray(data.symbols)
+            ? data.symbols.filter((s) => !isStablecoinAsset(s.baseAsset || s.symbol, s.name))
+            : [],
+        };
+        this.symbolCache = filtered;
+        return filtered;
       }
     } catch {
       // Fall through to direct Binance Vision CORS endpoint if backend proxy is unavailable or returned HTML
@@ -88,7 +98,14 @@ export class MarketDataService {
       symbols: Array<{ symbol: string; status: string; baseAsset: string; quoteAsset: string }>;
     }>(infoRes);
     const tickerData = await safeReadJson<
-      Array<{ symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }>
+      Array<{
+        symbol: string;
+        lastPrice: string;
+        highPrice?: string;
+        lowPrice?: string;
+        priceChangePercent: string;
+        quoteVolume: string;
+      }>
     >(tickerRes);
 
     const tickerMap = new Map(
@@ -96,19 +113,24 @@ export class MarketDataService {
         t.symbol,
         {
           lastPrice: Number(t.lastPrice),
+          highPrice: Number(t.highPrice ?? t.lastPrice),
+          lowPrice: Number(t.lowPrice ?? t.lastPrice),
           pct: Number(t.priceChangePercent),
           quoteVol: Number(t.quoteVolume),
         },
       ])
     );
 
-    const stableExclude = new Set(['USDC', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'AEUR', 'EUR', 'USD1', 'USDE']);
     const symbols: MarketSymbol[] = [];
     for (const s of infoData.symbols) {
-      if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT' || stableExclude.has(s.baseAsset)) continue;
+      if (s.status !== 'TRADING' || s.quoteAsset !== 'USDT') continue;
+      const known = KNOWN_COIN_META[s.baseAsset];
+      if (isStablecoinAsset(s.baseAsset, known?.name)) continue;
       const tick = tickerMap.get(s.symbol);
       if (!tick || !Number.isFinite(tick.lastPrice) || tick.lastPrice <= 0) continue;
-      const known = KNOWN_COIN_META[s.baseAsset];
+      if (isDynamicUsdPegStablecoin(s.baseAsset, tick.lastPrice, tick.highPrice, tick.lowPrice)) {
+        continue;
+      }
       symbols.push({
         symbol: s.symbol,
         baseAsset: s.baseAsset,
@@ -142,6 +164,7 @@ export class MarketDataService {
   static async resolveSymbol(query: string): Promise<MarketSymbol | null> {
     const clean = query.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (clean.length < 2 || clean.length > 20) return null;
+    if (isStablecoinAsset(clean)) return null;
 
     try {
       const res = await fetch(`/api/market/symbol/lookup?q=${encodeURIComponent(clean)}&optional=1`);
@@ -150,7 +173,8 @@ export class MarketDataService {
         if ('found' in data && data.found === false) {
           return null;
         }
-        return data as MarketSymbol;
+        const sym = data as MarketSymbol;
+        return isStablecoinAsset(sym.baseAsset || sym.symbol, sym.name) ? null : sym;
       }
     } catch {
       // Fall through to direct Binance Vision ticker check
@@ -158,6 +182,7 @@ export class MarketDataService {
 
     const candidateSymbol = clean.endsWith('USDT') || clean.endsWith('USD') ? clean : `${clean}USDT`;
     const baseAsset = candidateSymbol.replace(/USDT$|USD$/, '');
+    if (isStablecoinAsset(baseAsset)) return null;
     try {
       const bRes = await fetch(
         `https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${encodeURIComponent(candidateSymbol)}`
@@ -166,11 +191,16 @@ export class MarketDataService {
       const tick = await safeReadJson<{
         symbol: string;
         lastPrice: string;
+        highPrice?: string;
+        lowPrice?: string;
         priceChangePercent: string;
         quoteVolume: string;
       }>(bRes);
       const price = Number(tick.lastPrice);
+      const high = Number(tick.highPrice ?? tick.lastPrice);
+      const low = Number(tick.lowPrice ?? tick.lastPrice);
       if (!Number.isFinite(price) || price <= 0) return null;
+      if (isDynamicUsdPegStablecoin(baseAsset, price, high, low)) return null;
       const known = KNOWN_COIN_META[baseAsset];
       return {
         symbol: tick.symbol,
@@ -257,20 +287,27 @@ export class MarketDataService {
       const raw = localStorage.getItem(FAVORITES_KEY);
       if (!raw) return DEFAULT_FAVORITES;
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_FAVORITES;
+      if (!Array.isArray(parsed)) return DEFAULT_FAVORITES;
+      const clean = parsed.filter(
+        (sym): sym is string => typeof sym === 'string' && !isStablecoinAsset(sym)
+      );
+      return clean.length > 0 ? clean : DEFAULT_FAVORITES;
     } catch {
       return DEFAULT_FAVORITES;
     }
   }
 
   static saveFavorites(favorites: string[]): string[] {
-    const clean = Array.from(new Set(favorites.map((s) => s.toUpperCase())));
+    const clean = Array.from(
+      new Set(favorites.map((s) => s.toUpperCase()).filter((s) => !isStablecoinAsset(s)))
+    );
     localStorage.setItem(FAVORITES_KEY, JSON.stringify(clean));
     return clean;
   }
 
   static toggleFavorite(symbol: string): string[] {
     const upper = symbol.toUpperCase();
+    if (isStablecoinAsset(upper)) return this.getFavorites();
     const current = this.getFavorites();
     const next = current.includes(upper) ? current.filter((s) => s !== upper) : [...current, upper];
     return this.saveFavorites(next);
@@ -281,7 +318,11 @@ export class MarketDataService {
       const raw = localStorage.getItem(RECENT_KEY);
       if (!raw) return ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
+      if (!Array.isArray(parsed)) return ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
+      const clean = parsed.filter(
+        (sym): sym is string => typeof sym === 'string' && !isStablecoinAsset(sym)
+      );
+      return clean.length > 0 ? clean : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
     } catch {
       return ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
     }
@@ -289,6 +330,7 @@ export class MarketDataService {
 
   static recordViewed(symbol: string): string[] {
     const upper = symbol.toUpperCase();
+    if (isStablecoinAsset(upper)) return this.getRecentlyViewed();
     const current = this.getRecentlyViewed().filter((s) => s !== upper);
     const next = [upper, ...current].slice(0, 12);
     localStorage.setItem(RECENT_KEY, JSON.stringify(next));

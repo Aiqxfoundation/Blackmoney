@@ -438,10 +438,10 @@ export function ProfilePage({
           <div className="px-3.5 py-2.5 space-y-0.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EAECEF]">
               <TrendingUp className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-              <span>15M Scanner</span>
+              <span>Blackmoney Opportunities</span>
             </div>
             <div className="text-[11px] text-[#848E9C]">
-              {unlimited ? 'Full Unlimited Access' : 'Scanner + Calculator'}
+              {unlimited ? 'Full Unlimited Access' : 'Opportunities + Calculator'}
             </div>
           </div>
         </div>
@@ -490,7 +490,7 @@ export function ProfilePage({
 
               <div className="rounded-lg border border-[#F0B90B]/25 bg-[#F0B90B]/8 px-3 py-2 text-[11px] text-[#FCD535] leading-relaxed">
                 Your verification request is under security review. Daily Check-In, Tasks, and Public
-                Market Mood Analysis work anytime—WhatsApp verification confirms account ownership.
+                Market Brief Analysis work anytime—WhatsApp verification confirms account ownership.
               </div>
 
               <div className="flex items-center justify-end gap-1.5">
@@ -542,7 +542,7 @@ export function ProfilePage({
               <div className="flex items-center justify-between gap-3">
                 <div className="text-xs text-[#B7BDC6] leading-relaxed">
                   Complete one-time WhatsApp ownership verification to confirm your account identity.
-                  Check-In, Tasks, and Public Market Mood stay open; Advance unlocks full access.
+                  Check-In, Tasks, and Public Market Brief stay open; Advance unlocks full access.
                 </div>
 
                 <a
@@ -1077,7 +1077,7 @@ export function ProfilePage({
                   )}
                 </div>
                 <div className="text-[11px] text-[#848E9C]">
-                  {unlimited ? 'No credits required' : 'Public Mood · 1 Cr / Analyze'}
+                  {unlimited ? 'No credits required' : 'Public Brief · 1 Cr / Analyze'}
                 </div>
               </div>
 

@@ -291,9 +291,17 @@ export class ChannelDetectionEngine {
         const upperAtEnd = slope * (closes.length - 1) + bUpper;
         const lowerAtEnd = slope * (closes.length - 1) + bLower;
         const lowerAtProjectedEnd = slope * maxProjectedSpan + bLower;
+        const sliceSpan = Math.max(sliceHigh - sliceLow, meanClose * 0.001);
         const topExcess = Math.max(0, Math.max(bUpper, upperAtEnd) - sliceHigh);
         const botExcess = Math.max(0, sliceLow - Math.min(bLower, lowerAtEnd));
-        const overshootPenalty = ((topExcess + botExcess) / Math.max(width, meanClose * 0.0005)) * 12;
+        const overshootVsWidth = (topExcess + botExcess) / Math.max(width, meanClose * 0.0005);
+        const overshootVsSpan = (topExcess + botExcess) / sliceSpan;
+        const overshootPenalty = Math.max(overshootVsWidth * 12, overshootVsSpan * 24);
+        const wideCorridorPenalty = Math.max(0, width / sliceSpan - 0.58) * 18;
+        const floorUndershoot =
+          lowerAtEnd < sliceLow * 0.85 ? ((sliceLow * 0.85 - lowerAtEnd) / sliceSpan) * 26 : 0;
+        const ceilOvershoot =
+          upperAtEnd > sliceHigh * 1.15 ? ((upperAtEnd - sliceHigh * 1.15) / sliceSpan) * 26 : 0;
         const negativeProjPenalty = lowerAtProjectedEnd <= 0 ? 12 : 0;
 
         const score =
@@ -302,6 +310,9 @@ export class ChannelDetectionEngine {
           balanceBonus +
           widthEfficiency -
           overshootPenalty -
+          wideCorridorPenalty -
+          floorUndershoot -
+          ceilOvershoot -
           negativeProjPenalty;
 
         const candidate: FitCandidate = {
@@ -314,7 +325,11 @@ export class ChannelDetectionEngine {
           score,
         };
 
-        const strictlyPositiveInImpulse = bLower > 0 && lowerAtEnd > 0 && bUpper > bLower;
+        const strictlyPositiveInImpulse =
+          bLower > 0 &&
+          lowerAtEnd > sliceLow * 0.65 &&
+          upperAtEnd < sliceHigh * 1.35 &&
+          bUpper > bLower;
         if (strictlyPositiveInImpulse) {
           if (!bestPositive || score > bestPositive.score) {
             bestPositive = candidate;
@@ -334,10 +349,15 @@ export class ChannelDetectionEngine {
     const { slope, bUpper, bLower, upperTouches, lowerTouches, containmentRatio } = bestResult;
 
     const minPositivePrice = Math.max(1e-12, sliceLow * 0.05);
+    const minProjectedLowerFloor = Math.max(minPositivePrice, sliceLow * 0.78);
+    const maxProjectedUpperCeil = Math.max(sliceHigh * 1.35, bUpper * 1.25);
     let projectedSpan = maxProjectedSpan;
-    if (slope < 0 && slope * projectedSpan + bLower < minPositivePrice) {
-      const safeSpan = Math.floor((minPositivePrice - bLower) / slope);
-      projectedSpan = Math.max(globalEndIdx - globalStartIdx, safeSpan);
+    if (slope < 0 && slope * projectedSpan + bLower < minProjectedLowerFloor) {
+      const safeSpan = Math.floor((minProjectedLowerFloor - bLower) / slope);
+      projectedSpan = Math.max(globalEndIdx - globalStartIdx, Math.min(maxProjectedSpan, safeSpan));
+    } else if (slope > 0 && slope * projectedSpan + bUpper > maxProjectedUpperCeil) {
+      const safeSpan = Math.floor((maxProjectedUpperCeil - bUpper) / slope);
+      projectedSpan = Math.max(globalEndIdx - globalStartIdx, Math.min(maxProjectedSpan, safeSpan));
     }
     const projectedEndIndex = Math.min(maxProjectedEndIndex, globalStartIdx + projectedSpan);
 

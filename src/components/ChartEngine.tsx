@@ -74,6 +74,7 @@ interface ChartEngineProps {
   isLoadingHistory: boolean;
   isFullScreen?: boolean;
   cleanMode?: boolean;
+  hideAttributionLogo?: boolean;
   fitFullNonce?: number;
   analysisPlayback?: {
     active: boolean;
@@ -123,7 +124,10 @@ function buildChannelLinePoints(
     }
     if (
       i > impulseEnd &&
-      (upperVal < priceBounds.min * 0.25 || lowerVal > priceBounds.max * 4)
+      (upperVal < priceBounds.min * 0.25 ||
+        lowerVal > priceBounds.max * 4 ||
+        (channel.direction === 'BEARISH' && lowerVal < channel.channelSwingLow * 0.78) ||
+        (channel.direction === 'BULLISH' && upperVal > channel.channelSwingHigh * 1.35))
     ) {
       break;
     }
@@ -182,6 +186,7 @@ export function ChartEngine({
   isLoadingHistory,
   isFullScreen = false,
   cleanMode = false,
+  hideAttributionLogo = false,
   fitFullNonce = 0,
   analysisPlayback,
 }: ChartEngineProps) {
@@ -215,6 +220,8 @@ export function ChartEngine({
   isLoadingHistoryRef.current = isLoadingHistory;
   const onLoadMoreHistoryRef = useRef<() => void>(onLoadMoreHistory);
   onLoadMoreHistoryRef.current = onLoadMoreHistory;
+  const hideAttributionLogoRef = useRef<boolean>(hideAttributionLogo);
+  hideAttributionLogoRef.current = hideAttributionLogo;
   const prevSeriesStateRef = useRef<{
     key: string;
     count: number;
@@ -304,6 +311,7 @@ export function ChartEngine({
         textColor: '#475569',
         fontFamily: '"Inter", "Plus Jakarta Sans", sans-serif',
         fontSize: 10,
+        attributionLogo: !hideAttributionLogoRef.current,
       },
       grid: {
         vertLines: { color: 'rgba(15, 23, 42, 0.055)' },
@@ -474,6 +482,16 @@ export function ChartEngine({
       secondsVisible: timeframe === '1m',
     });
   }, [timeframe]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.applyOptions({
+      layout: {
+        attributionLogo: !hideAttributionLogo,
+      },
+    });
+  }, [hideAttributionLogo]);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -671,8 +689,8 @@ export function ChartEngine({
       return;
     }
 
-    const hasExtraFib = Boolean(analysis?.extraFibonacci);
-    let formingActionTag: string | null = hasExtraFib ? 'Extra 23.61%' : 'Form Trigger';
+    const hasActiveTrigger = Boolean(analysis?.extraFibonacci);
+    let formingActionTag: string | null = hasActiveTrigger ? 'Key Trigger' : 'Form Trigger';
     let formingActionTone: 'SHORT' | 'LONG' | 'NEUTRAL' = 'NEUTRAL';
     if (chartAlert) {
       if (
@@ -682,11 +700,8 @@ export function ChartEngine({
         chartAlert.code === 'WATCH_SHORT'
       ) {
         formingActionTone = 'SHORT';
-        formingActionTag = hasExtraFib
-          ? 'Extra 23.61%'
-          : chartAlert.decisionLabel === 'WATCH SHORT'
-          ? 'Short Trigger'
-          : 'Shorted From';
+        formingActionTag =
+          chartAlert.decisionLabel === 'WATCH SHORT' ? 'Short Trigger' : 'Shorted From';
       } else if (
         chartAlert.code === 'COUNTER_LONG_RISKY' ||
         chartAlert.code === 'FORMING_BREAK_BULLISH_REVIVED' ||
@@ -694,31 +709,28 @@ export function ChartEngine({
         chartAlert.code === 'WATCH_LONG'
       ) {
         formingActionTone = 'LONG';
-        formingActionTag = hasExtraFib
-          ? 'Reclaim 23.61%'
-          : chartAlert.decisionLabel === 'WATCH LONG'
-          ? 'Long Trigger'
-          : 'Long From';
+        formingActionTag =
+          chartAlert.decisionLabel === 'WATCH LONG' ? 'Long Trigger' : 'Long From';
       } else if (chartAlert.code === 'MISSED_ENTRY') {
         if (analysis?.setupDirection === 'SHORT') {
           formingActionTone = 'SHORT';
-          formingActionTag = hasExtraFib ? 'Extra 23.61%' : 'Shorted From';
+          formingActionTag = hasActiveTrigger ? 'Short Trigger' : 'Shorted From';
         } else if (analysis?.setupDirection === 'LONG') {
           formingActionTone = 'LONG';
-          formingActionTag = hasExtraFib ? 'Reclaim 23.61%' : 'Long From';
+          formingActionTag = hasActiveTrigger ? 'Reclaim Trigger' : 'Long From';
         }
       } else if (
         chartAlert.code === 'COUNTER_TARGET_HIT_BULL_WATCH' ||
         chartAlert.code === 'AVOID_SHORT_POOL_HEALTHY'
       ) {
         formingActionTone = 'LONG';
-        formingActionTag = hasExtraFib ? 'Reclaim 23.61%' : 'Bull Reclaim';
+        formingActionTag = 'Reclaim Trigger';
       } else if (
         chartAlert.code === 'COUNTER_TARGET_HIT_BEAR_WATCH' ||
         chartAlert.code === 'AVOID_LONG_POOL_HEALTHY'
       ) {
         formingActionTone = 'SHORT';
-        formingActionTag = hasExtraFib ? 'Break 23.61%' : 'Bear Reject';
+        formingActionTag = 'Break Trigger';
       } else if (chartAlert.code === 'CONSOLIDATING_FORMING') {
         formingActionTone = analysis?.trend === 'BEARISH' ? 'LONG' : 'SHORT';
         formingActionTag = analysis?.trend === 'BEARISH' ? 'Long Trigger' : 'Short Trigger';
@@ -935,6 +947,19 @@ export function ChartEngine({
       }
 
       if (analysis.extraFibonacci) {
+        if (overlays.fibonacci && !matchesPlottedPrice(analysis.extraFibonacci.fib2361)) {
+          priceLinesRef.current.push(
+            candleSeries.createPriceLine({
+              price: analysis.extraFibonacci.fib2361,
+              color: '#F59E0B',
+              lineWidth: 2,
+              lineStyle: LineStyle.Dotted,
+              axisLabelVisible: true,
+              title: 'Key Trigger',
+            })
+          );
+          plottedPrices.push(analysis.extraFibonacci.fib2361);
+        }
         const htfUpper = analysis.blackmoney?.formingUpperBand ?? null;
         const htfLower = analysis.blackmoney?.formingLowerBand ?? null;
         if (htfUpper !== null && !matchesPlottedPrice(htfUpper)) {
@@ -1226,7 +1251,7 @@ export function ChartEngine({
     }
   }, [candles, analysis, chartAlert, overlays, manualChannel, testingMode, cleanMode]);
 
-  const computeFullChannelRange = () => {
+  const computeFullChannelRange = (forceFull = false) => {
     const mainCh = effectiveFraming?.mainChannel ?? effectiveFraming?.secondaryChannel ?? null;
     if (!mainCh || candles.length === 0) {
       return {
@@ -1262,6 +1287,23 @@ export function ChartEngine({
     }
 
     const span = Math.max(40, candles.length - extremeIdx);
+    const formingCh = effectiveFraming?.secondaryChannel ?? null;
+    const formingBars = formingCh
+      ? Math.max(12, formingCh.projectedEndIndex - formingCh.startIndex + 1)
+      : 0;
+    if (
+      !forceFull &&
+      formingCh &&
+      span > 420 &&
+      span / Math.max(24, formingBars) > 5.5
+    ) {
+      const focusBars = Math.max(220, Math.min(420, Math.round(formingBars * 3.2)));
+      return {
+        from: Math.max(0, candles.length - focusBars),
+        to: candles.length + 6,
+      };
+    }
+
     const leftMargin = Math.max(5, Math.round(span * 0.035));
     const rightPad = Math.max(3, Math.min(8, Math.round(span * 0.02)));
     return {
@@ -1295,7 +1337,7 @@ export function ChartEngine({
     };
   };
 
-  // Frame the full Main Channel (Peak to Bottom -> Latest) on load, Analyze press, channel change, or fullscreen toggle
+  // Frame the full Main Channel (or active setup window on ultra-long 4H/1D macro spans)
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || candles.length === 0) return;
@@ -1320,19 +1362,33 @@ export function ChartEngine({
 
     framedKeyRef.current = targetFrameKey;
     userAdjustedViewRef.current = false;
-    const range = computeFullChannelRange();
+    const range = computeFullChannelRange(fitForced);
     return applyRangeWithSettle(range);
   }, [candles, effectiveFraming, symbol, timeframe, isFullScreen, fitFullNonce]);
 
   const handleFitFullChannel = () => {
     userAdjustedViewRef.current = false;
-    const range = computeFullChannelRange();
+    const range = computeFullChannelRange(true);
+    applyRangeWithSettle(range);
+  };
+
+  const handleFocusActiveChannel = () => {
+    userAdjustedViewRef.current = false;
+    const range = computeFullChannelRange(false);
     applyRangeWithSettle(range);
   };
 
   const hasFramingChannel = Boolean(
     effectiveFraming?.mainChannel || effectiveFraming?.secondaryChannel
   );
+  const hasLongMacroWithForming = (() => {
+    const mainCh = effectiveFraming?.mainChannel;
+    const secCh = effectiveFraming?.secondaryChannel;
+    if (!mainCh || !secCh) return false;
+    const mainBars = mainCh.projectedEndIndex - mainCh.startIndex + 1;
+    const secBars = Math.max(24, secCh.projectedEndIndex - secCh.startIndex + 1);
+    return mainBars > 420 && mainBars / secBars > 5.5;
+  })();
 
   const playbackActive = Boolean(analysisPlayback?.active);
   const playbackStage = analysisPlayback?.stage ?? 6;
@@ -1345,7 +1401,7 @@ export function ChartEngine({
       : playbackStage === 3
       ? { step: '3/5', label: 'Detecting Forming Counter Channel...', pctClass: 'w-3/5' }
       : playbackStage === 4
-      ? { step: '4/5', label: 'Plotting Fibonacci 23.61% & Targets...', pctClass: 'w-4/5' }
+      ? { step: '4/5', label: 'Plotting Entry Zones & Targets...', pctClass: 'w-4/5' }
       : { step: '5/5', label: 'Verifying Signal Markers & Pool...', pctClass: 'w-full' };
 
   return (
@@ -1373,14 +1429,14 @@ export function ChartEngine({
       ) : (
         activeSignalHud && (
           <div
-            className={`px-3 py-2 bg-[#10141B] border-b border-[#2B3139] flex flex-col gap-1 text-[11px] shrink-0 ${
+            className={`px-3.5 py-2 bg-[#10141B] border-b border-[#2B3139] flex flex-col gap-1 text-[11px] shrink-0 ${
               playbackActive ? 'bm-reveal-row bm-d-0' : ''
             }`}
             aria-label="Chart Decision Signal"
           >
             <div className="flex items-center justify-between gap-2">
               <span
-                className={`inline-flex items-center gap-1.5 font-display font-bold tracking-tight ${
+                className={`inline-flex items-center gap-1.5 font-display font-bold tracking-tight whitespace-nowrap ${
                   activeSignalHud.direction === 'UP'
                     ? 'text-[#0ECB81]'
                     : activeSignalHud.direction === 'DOWN'
@@ -1401,12 +1457,16 @@ export function ChartEngine({
                 )}
                 <span>{activeSignalHud.label}</span>
               </span>
+
+              <span className="font-mono text-[10px] text-[#848E9C] uppercase tracking-wider">
+                {timeframe.toUpperCase()} Signal
+              </span>
             </div>
 
             {(activeSignalHud.entry !== null ||
               activeSignalHud.target !== null ||
               activeSignalHud.stop !== null) && (
-              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 font-mono tabular-nums text-[#848E9C]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 font-mono tabular-nums text-[#848E9C]">
                 {activeSignalHud.entry !== null && (
                   <span className="whitespace-nowrap">
                     {activeSignalHud.entryLabel}{' '}
@@ -1462,14 +1522,26 @@ export function ChartEngine({
         )}
 
         {!cleanMode && hasFramingChannel && (
-          <button
-            type="button"
-            onClick={handleFitFullChannel}
-            title="Fit full Main Channel Peak-to-Bottom"
-            className="absolute bottom-8 left-2.5 z-10 bg-white/95 hover:bg-white border border-slate-300 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold text-slate-800 hover:text-slate-950 cursor-pointer shadow-xs transition-colors"
-          >
-            Fit Channel
-          </button>
+          <div className="absolute bottom-8 left-2.5 z-10 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleFitFullChannel}
+              title="Fit full Main Channel Peak-to-Bottom"
+              className="bg-white/95 hover:bg-white border border-slate-300 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold text-slate-800 hover:text-slate-950 cursor-pointer shadow-xs transition-colors"
+            >
+              Fit Channel
+            </button>
+            {hasLongMacroWithForming && (
+              <button
+                type="button"
+                onClick={handleFocusActiveChannel}
+                title="Focus recent Forming Channel and live levels"
+                className="bg-white/95 hover:bg-white border border-slate-300 px-2.5 py-1 rounded-md text-[10px] font-mono font-semibold text-slate-800 hover:text-slate-950 cursor-pointer shadow-xs transition-colors"
+              >
+                Focus Active
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>

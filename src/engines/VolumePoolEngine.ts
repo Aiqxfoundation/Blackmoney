@@ -321,41 +321,15 @@ export class VolumePoolEngine {
 
     const expectedStepSec = inferStepSeconds(candles);
 
-    // For 1D / 4H long-term recent-move cases (extraFibonacci present), calculate the baseline
-    // Supply/Demand Pool from Top -> Bottom (or Bottom -> Top) of this recent move, and count
-    // post-extreme candles as the Forming Pool with all standard rules applied identically.
-    let poolDirection: ChannelDirection = mainChannel.direction;
-    let overrideHigh = mainChannel.channelSwingHigh;
-    let overrideLow = mainChannel.channelSwingLow;
-    let baseStartIdx = Math.max(0, candles.findIndex((c) => c.time >= mainChannel.startTime));
+    // Baseline Supply/Demand Pool ALWAYS spans the completed Main Channel (Peak -> Bottom)
+    // and Forming Pool spans every subsequent post-extreme candle with zero overlap or sub-leg hijacking.
+    const poolDirection: ChannelDirection = mainChannel.direction;
+    const overrideHigh = mainChannel.channelSwingHigh;
+    const overrideLow = mainChannel.channelSwingLow;
+    const baseStartIdx = Math.max(0, candles.findIndex((c) => c.time >= mainChannel.startTime));
     const foundEndIdx = candles.findIndex((c) => c.time >= mainChannel.endTime);
-    let baseEndIdx = foundEndIdx >= 0 ? foundEndIdx : candles.length - 1;
-    let usingRecentMovePool = false;
-
-    if (
-      extraFibonacci &&
-      extraFibonacci.anchorHighTime !== undefined &&
-      extraFibonacci.anchorLowTime !== undefined
-    ) {
-      const isBearishLeg = extraFibonacci.channelDirection === 'BEARISH';
-      const legStartTime = isBearishLeg
-        ? extraFibonacci.anchorHighTime
-        : extraFibonacci.anchorLowTime;
-      const legEndTime = isBearishLeg
-        ? extraFibonacci.anchorLowTime
-        : extraFibonacci.anchorHighTime;
-      const legStartIdx = candles.findIndex((c) => c.time >= legStartTime);
-      const legEndIdx = candles.findIndex((c) => c.time >= legEndTime);
-
-      if (legStartIdx >= 0 && legEndIdx > legStartIdx) {
-        baseStartIdx = legStartIdx;
-        baseEndIdx = legEndIdx;
-        poolDirection = extraFibonacci.channelDirection;
-        overrideHigh = extraFibonacci.topPrice;
-        overrideLow = extraFibonacci.bottomPrice;
-        usingRecentMovePool = true;
-      }
-    }
+    const baseEndIdx = foundEndIdx >= 0 ? foundEndIdx : candles.length - 1;
+    const usingRecentMovePool = false;
 
     const isBearishMain = poolDirection === 'BEARISH';
     const isBullishMain = poolDirection === 'BULLISH';

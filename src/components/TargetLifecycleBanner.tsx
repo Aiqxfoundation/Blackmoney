@@ -145,7 +145,7 @@ export function TargetLifecycleBanner({
               </div>
             </div>
             <div className={`space-y-0.5 ${animateReveal ? 'bm-reveal-row bm-d-3' : ''}`}>
-              <div className="text-[11px] font-medium text-[#848E9C]">Market Mood</div>
+              <div className="text-[11px] font-medium text-[#848E9C]">Directional Bias</div>
               <div className="font-semibold text-[#EAECEF]">
                 {activeRecord.setupDirection === 'LONG'
                   ? 'Bullish Bias'
@@ -295,7 +295,11 @@ export function TargetLifecycleBanner({
             </span>
             <span
               className={`font-semibold ${
-                (livePool?.meets70PctThreshold ?? false) ? 'text-[#0ECB81]' : 'text-[#F0B90B]'
+                livePool?.meets70PctThreshold
+                  ? livePool.targetDirection === 'BEARISH_DISTRIBUTION'
+                    ? 'text-[#F6465D]'
+                    : 'text-[#0ECB81]'
+                  : 'text-[#F0B90B]'
               }`}
             >
               {(livePool?.absorptionPct ?? 0).toFixed(1)}%

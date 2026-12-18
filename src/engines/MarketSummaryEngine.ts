@@ -100,31 +100,31 @@ function describeFibState(a: SingleTimeframeAnalysis): string {
   if (!fib) return 'No Fibonacci range yet (awaiting main channel).';
 
   const statusText = fib.in2361Zone
-    ? 'inside the 23.61% decision zone'
+    ? 'inside the key entry zone'
     : fib.crossed2361Upward
-    ? 'crossed upward above 23.61%'
+    ? 'crossed upward above the key entry level'
     : fib.crossed2361Downward
-    ? 'crossed downward below 23.61%'
+    ? 'crossed downward below the key entry level'
     : a.currentPrice >= fib.fib2361
-    ? 'trading above 23.61%'
-    : 'trading below 23.61%';
+    ? 'trading above key entry support'
+    : 'trading below key entry resistance';
 
   const formingFibNote = a.extraFibonacci
-    ? ` Extra Touch Fib 23.61% ($${formatPrice(a.extraFibonacci.fib2361)}, leg $${formatPrice(
+    ? ` Active Forming Trigger ($${formatPrice(a.extraFibonacci.fib2361)}, swing $${formatPrice(
         a.extraFibonacci.bottomPrice
       )}–$${formatPrice(a.extraFibonacci.topPrice)}).`
     : a.formingFibonacci
-    ? ` Forming Fib 23.61% sits at $${formatPrice(a.formingFibonacci.fib2361)}.`
+    ? ` Forming Trigger sits at $${formatPrice(a.formingFibonacci.fib2361)}.`
     : '';
 
   return (
-    `Main Fib (${fib.channelDirection === 'BEARISH' ? '100% Peak → 0% Bottom' : '0% Peak → 100% Bottom'}): ` +
-    `23.61% at $${formatPrice(fib.fib2361)} (zone $${formatPrice(fib.fib2361ZoneLow)}–$${formatPrice(
+    `Main Range (${fib.channelDirection === 'BEARISH' ? 'Peak → Bottom' : 'Bottom → Peak'}): ` +
+    `Key Entry at $${formatPrice(fib.fib2361)} (zone $${formatPrice(fib.fib2361ZoneLow)}–$${formatPrice(
       fib.fib2361ZoneHigh
     )}), currently ${statusText}. ` +
-    `Key steps: 38.2% $${formatPrice(fib.fib382)} · 50% $${formatPrice(fib.fib500)} · 61.8% $${formatPrice(
+    `Retracement steps: Mid-Low $${formatPrice(fib.fib382)} · Equilibrium $${formatPrice(fib.fib500)} · Deep $${formatPrice(
       fib.fib618
-    )} · 100% $${formatPrice(fib.fib100)} · 0% $${formatPrice(fib.fib0)}.${formingFibNote}`
+    )} · Anchor High $${formatPrice(fib.fib100)} · Anchor Low $${formatPrice(fib.fib0)}.${formingFibNote}`
   );
 }
 
@@ -482,22 +482,22 @@ export class MarketSummaryEngine {
       overallVerdict =
         ltfBias === 'BEARISH'
           ? 'HTF Bullish vs LTF Short-Term Pullback — Watch LTF Forming Lower Support'
-          : 'Bullish Bias Active — Confirm Above 23.61% With Pool Support';
+          : 'Bullish Bias Active — Confirm Above Key Entry With Pool Support';
     } else if (htfBias === 'BEARISH' && formingShorts + confirmedShorts > formingLongs + confirmedLongs) {
       actionBias = 'WAIT';
       overallVerdict =
         ltfBias === 'BULLISH'
-          ? 'HTF Bearish vs LTF Rebound — Track Forming 23.61% & Pool Health'
+          ? 'HTF Bearish vs LTF Rebound — Track Forming Trigger & Pool Health'
           : 'Bearish Bias Active — Watch Breakdown Confirmation';
     } else if (htfBias !== ltfBias && htfBias !== 'SIDEWAYS' && ltfBias !== 'SIDEWAYS') {
       actionBias = 'WAIT';
       overallVerdict = `HTF ${htfBias} vs LTF ${ltfBias} — Trade Forming Band Reactions Only If Pool Drains ≤ 30%`;
     } else if (formingLongs > formingShorts && met70PctCount >= 1) {
       actionBias = 'WAIT';
-      overallVerdict = 'Early Bullish Absorption Building — Watch 23.61% Reclaim';
+      overallVerdict = 'Early Bullish Absorption Building — Watch Key Entry Reclaim';
     } else if (formingShorts > formingLongs && met70PctCount >= 1) {
       actionBias = 'WAIT';
-      overallVerdict = 'Distribution Pressure Building — Watch 23.61% Breakdown';
+      overallVerdict = 'Distribution Pressure Building — Watch Key Entry Breakdown';
     } else {
       actionBias = 'WAIT';
       overallVerdict = 'Mixed Conditions Across Timeframes — Follow Individual TF Guidance';
@@ -516,23 +516,23 @@ export class MarketSummaryEngine {
 
     const fibParts: string[] = [];
     if (in2361Tfs.length > 0) {
-      fibParts.push(`Inside 23.61% zone: ${in2361Tfs.map((t) => t.toUpperCase()).join(', ')}`);
+      fibParts.push(`Inside key entry zone: ${in2361Tfs.map((t) => t.toUpperCase()).join(', ')}`);
     }
     if (crossedUp2361Tfs.length > 0) {
-      fibParts.push(`Reclaimed 23.61% upward: ${crossedUp2361Tfs.map((t) => t.toUpperCase()).join(', ')}`);
+      fibParts.push(`Reclaimed entry upward: ${crossedUp2361Tfs.map((t) => t.toUpperCase()).join(', ')}`);
     }
     if (crossedDown2361Tfs.length > 0) {
-      fibParts.push(`Broke 23.61% downward: ${crossedDown2361Tfs.map((t) => t.toUpperCase()).join(', ')}`);
+      fibParts.push(`Broke entry downward: ${crossedDown2361Tfs.map((t) => t.toUpperCase()).join(', ')}`);
     }
     const anchorFib4h = analysesMap['4h']?.fibonacci ?? analysesMap['1d']?.fibonacci ?? analysesMap['1h']?.fibonacci;
     if (anchorFib4h) {
       fibParts.push(
-        `HTF Anchor 23.61% $${formatPrice(anchorFib4h.fib2361)} (50% $${formatPrice(
+        `HTF Anchor Trigger $${formatPrice(anchorFib4h.fib2361)} (Mid $${formatPrice(
           anchorFib4h.fib500
-        )} · 61.8% $${formatPrice(anchorFib4h.fib618)})`
+        )} · Deep $${formatPrice(anchorFib4h.fib618)})`
       );
     }
-    const fibOverview = fibParts.length > 0 ? fibParts.join(' · ') : 'Awaiting 23.61% Fibonacci zones.';
+    const fibOverview = fibParts.length > 0 ? fibParts.join(' · ') : 'Awaiting key entry zones.';
 
     const poolRows = ALL_TIMEFRAMES.map((tf) => {
       const a = analysesMap[tf];
@@ -571,7 +571,7 @@ export class MarketSummaryEngine {
       analysesMap['4h'] ?? analysesMap['1h'] ?? analysesMap['1d'] ?? analysesMap['15m'] ?? analysesMap['5m'] ?? analysesMap['1m'] ?? null;
 
     const keyDecisionLevel = primaryAnchor?.fibonacci
-      ? `${primaryAnchor.timeframe.toUpperCase()} 23.61% Zone $${formatPrice(
+      ? `${primaryAnchor.timeframe.toUpperCase()} Key Entry Zone $${formatPrice(
           primaryAnchor.fibonacci.fib2361ZoneLow
         )}–$${formatPrice(primaryAnchor.fibonacci.fib2361ZoneHigh)}`
       : primaryAnchor?.potentialEntry

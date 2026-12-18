@@ -322,7 +322,7 @@ class ChannelHighlightRenderer implements IPrimitivePaneRenderer {
             ctx.lineTo(endX, y);
             ctx.stroke();
 
-            const defaultTag = xFib ? 'Extra 23.61%' : 'Form Trigger';
+            const defaultTag = xFib ? 'Key Trigger' : 'Form Trigger';
             const tag = `${data.formingActionTag || defaultTag} · $${formatPrice(fFib.fib2361)}`;
             const textW = this.measureCached(ctx, formFont, tag);
             const padX = 6 * hRatio;

@@ -25,9 +25,8 @@ export function AnalysisPanel({
 }: AnalysisPanelProps) {
   if (!analysis) {
     return (
-      <div className="w-full border-t border-[#2B3139] px-4 py-3 bg-[#14181F] space-y-2">
-        <div className="h-3.5 w-36 bg-[#1C2129] rounded" />
-        <div className="h-4 w-64 bg-[#181D25] rounded" />
+      <div className="w-full border-t border-[#2B3139] px-4 py-2.5 bg-[#14181F]">
+        <div className="h-4 w-56 bg-[#181D25] rounded" />
       </div>
     );
   }
@@ -46,44 +45,43 @@ export function AnalysisPanel({
       ? 'text-[#F6465D]'
       : 'text-[#EAECEF]';
 
-  const positionParts = formatTruePricePosition(analysis).split(' · ');
-
   return (
     <aside
-      aria-label="Structure Summary"
+      aria-label="Channel Structure"
       className="w-full border-t border-[#2B3139] bg-[#14181F] divide-y divide-[#2B3139]"
     >
-      {/* Top Header Strip */}
       <div
-        className={`px-4 py-2 bg-[#181D25] flex items-center justify-between gap-3 ${
-          animateReveal ? 'bm-reveal-row bm-d-0' : ''
+        className={`px-4 py-2 bg-[#181D25] flex items-center justify-between gap-2 ${
+          animateReveal ? 'bm-reveal-line bm-d-0' : ''
         }`}
       >
-        <span className="font-display text-xs font-semibold tracking-tight text-[#EAECEF]">
-          Structure
-        </span>
-        <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[#848E9C]">
-          <span className="font-semibold text-[#F0B90B]">
-            {analysis.timeframe.toUpperCase()}
+        <div className="flex items-center gap-2 text-[11px]">
+          <span className="font-semibold uppercase tracking-wider text-[#EAECEF]">
+            Structure
           </span>
           <span aria-hidden="true" className="text-[#363D47]">·</span>
-          <span className="inline-flex items-center gap-1.5 text-[#B7BDC6]">
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full ${
-                analysis.candleCloseConfirmed ? 'bg-[#848E9C]' : 'bg-[#0ECB81]'
-              }`}
-            />
-            {analysis.candleCloseConfirmed ? 'Closed Candle' : 'Live Candle'}
+          <span className="font-mono font-semibold text-[#F0B90B]">
+            {analysis.timeframe.toUpperCase()}
           </span>
         </div>
+
+        <span className="text-[11px] font-mono tabular-nums text-[#848E9C] inline-flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className={`w-1.5 h-1.5 rounded-full ${
+              analysis.candleCloseConfirmed ? 'bg-[#848E9C]' : 'bg-[#0ECB81]'
+            }`}
+          />
+          <span>
+            {analysis.candleCloseConfirmed ? 'Closed Candle' : 'Live Candle'}
+          </span>
+        </span>
       </div>
 
-      {/* 2-Column Channel Flow & MTF Alignment */}
       <div className="grid grid-cols-2 divide-x divide-[#2B3139]">
         <div
           className={`px-4 py-2.5 space-y-1 ${
-            animateReveal ? 'bm-reveal-line bm-d-2' : ''
+            animateReveal ? 'bm-reveal-line bm-d-1' : ''
           }`}
         >
           <div className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
@@ -100,36 +98,34 @@ export function AnalysisPanel({
 
         <div
           className={`px-4 py-2.5 space-y-1 ${
-            animateReveal ? 'bm-reveal-line bm-d-4' : ''
+            animateReveal ? 'bm-reveal-line bm-d-2' : ''
           }`}
         >
           <div className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C]">
             Timeframe Alignment
           </div>
-          <div className="text-xs font-medium text-[#EAECEF] leading-snug">
-            {mtf?.alignmentLabel ?? 'Multi-Timeframe Pending'}
+          <div className="text-xs font-medium text-[#EAECEF] leading-snug truncate">
+            {mtf?.alignmentLabel ?? 'Checking...'}
           </div>
         </div>
       </div>
 
-      {/* Bottom Price Position Row */}
       <div
-        className={`px-4 py-2 bg-[#10141B] flex items-center justify-between gap-3 ${
-          animateReveal ? 'bm-reveal-row bm-d-6' : ''
+        className={`px-4 py-2.5 bg-[#10141B] flex items-center justify-between gap-2 text-xs ${
+          animateReveal ? 'bm-reveal-line bm-d-3' : ''
         }`}
       >
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C] shrink-0">
-          Price Position
-        </span>
-        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums font-medium text-[#EAECEF]">
-          <span>{positionParts[0]}</span>
-          {positionParts[1] && (
-            <>
-              <span aria-hidden="true" className="text-[#363D47]">|</span>
-              <span className="text-[#B7BDC6]">{positionParts[1]}</span>
-            </>
-          )}
+        <div className="min-w-0">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C] mr-2">
+            Price Position
+          </span>
+          <span className="font-medium text-[#EAECEF]">
+            {formatTruePricePosition(analysis)}
+          </span>
         </div>
+        <span className="text-[11px] font-mono text-[#848E9C] shrink-0">
+          {analysis.setupType}
+        </span>
       </div>
     </aside>
   );

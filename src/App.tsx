@@ -44,6 +44,7 @@ import type {
 } from './types/market';
 import { MarketDataService } from './services/MarketDataService';
 import { FULL_CHANNEL_CANDLE_LIMIT, HistoricalCandleService } from './services/HistoricalCandleService';
+import { isStablecoinAsset } from './utils/stablecoins';
 import { LiveWebSocketService } from './services/LiveWebSocketService';
 import { HARDCODED_STRATEGY_FIB_MODE } from './engines/FibonacciEngine';
 import { StrategyValidationEngine } from './engines/StrategyValidationEngine';
@@ -59,7 +60,7 @@ import {
   type BackgroundFavSummary,
 } from './components/CoinSelectorSidebar';
 import { AnalysisPanel } from './components/AnalysisPanel';
-import { MarketSummaryBox } from './components/MarketSummaryBox';
+import { MarketSummaryBox, type DeskTab } from './components/MarketSummaryBox';
 import { TradeCalculatorCard } from './components/TradeCalculatorCard';
 import { TargetLifecycleBanner } from './components/TargetLifecycleBanner';
 import { PoolScanner15mPanel } from './components/PoolScanner15mPanel';
@@ -103,36 +104,36 @@ const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
   volume: false,
 };
 
-function getPublicMoodSignalLabel(
+function getPublicSignalLabel(
   alert: ReturnType<typeof evaluateLiveStrategyAlert>
 ): string {
-  if (!alert) return 'Market Mood · Neutral';
+  if (!alert) return 'Neutral · Wait';
   switch (alert.code) {
     case 'CONFIRMED_LONG':
     case 'WATCH_LONG':
     case 'FORMING_BREAK_BULLISH_REVIVED':
-      return 'Market Mood · Bullish';
+      return 'Bullish Bias · Upward';
     case 'CONFIRMED_SHORT':
     case 'WATCH_SHORT':
     case 'FORMING_BREAK_BEARISH_REVIVED':
-      return 'Market Mood · Bearish';
+      return 'Bearish Bias · Downward';
     case 'COUNTER_LONG_RISKY':
-      return 'Market Mood · Cautious Bounce';
+      return 'Counter Move · Bounce';
     case 'COUNTER_SHORT_RISKY':
-      return 'Market Mood · Cautious Pullback';
+      return 'Counter Move · Pullback';
     case 'AVOID_SHORT_POOL_HEALTHY':
-      return 'Market Mood · Support Holding';
+      return 'Support Holding · Avoid Short';
     case 'AVOID_LONG_POOL_HEALTHY':
-      return 'Market Mood · Resistance Holding';
+      return 'Resistance Holding · Avoid Long';
     case 'COUNTER_TARGET_HIT_BULL_WATCH':
     case 'COUNTER_TARGET_HIT_BEAR_WATCH':
-      return 'Market Mood · Reaction Watch';
+      return 'Turning Zone · Watch';
     case 'CONSOLIDATING_FORMING':
-      return 'Market Mood · Consolidating';
+      return 'Sideways · Narrow Range';
     case 'MISSED_ENTRY':
-      return 'Market Mood · Extended Move';
+      return 'Late Move · Extended';
     default:
-      return 'Market Mood · Neutral';
+      return 'Neutral · Wait';
   }
 }
 
@@ -222,6 +223,7 @@ export default function App() {
   const playbackTimersRef = useRef<number[]>([]);
   const lastMtfSymbolRef = useRef<string>('BTCUSDT');
   const [isFullChart, setIsFullChart] = useState<boolean>(false);
+  const [advanceDeskTab, setAdvanceDeskTab] = useState<DeskTab>('OVERVIEW');
   const [overlaysMenuOpen, setOverlaysMenuOpen] = useState<boolean>(false);
   const overlaysMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -255,6 +257,11 @@ export default function App() {
   const [scannerData, setScannerData] = useState<PoolScannerResponse | null>(null);
   const [scannerLoading, setScannerLoading] = useState<boolean>(false);
   const [scannerError, setScannerError] = useState<string | null>(null);
+  const scannerDataRef = useRef<PoolScannerResponse | null>(null);
+  const scannerCloseRescanTimerRef = useRef<number | null>(null);
+  const on15mCandleClosedRef = useRef<(() => void) | null>(null);
+  const [chartReloadNonce, setChartReloadNonce] = useState<number>(0);
+  const forceNextChartRefreshRef = useRef<boolean>(false);
   const [workspaceView, setWorkspaceView] = useState<
     'CHART' | 'OPPORTUNITIES' | 'HISTORY' | 'PROFILE' | 'ADVANCE'
   >('CHART');
@@ -450,10 +457,13 @@ export default function App() {
   const lastLiveFlushAtRef = useRef<number>(0);
 
   const mergeVerifiedSymbols = useCallback((incoming: MarketSymbol[]) => {
+    const cleanIncoming = incoming.filter((s) => !isStablecoinAsset(s.baseAsset || s.symbol, s.name));
     setSymbols((prev) => {
-      const incomingIds = new Set(incoming.map((s) => s.symbol));
-      const customExtra = prev.filter((s) => !incomingIds.has(s.symbol));
-      return [...incoming, ...customExtra];
+      const incomingIds = new Set(cleanIncoming.map((s) => s.symbol));
+      const customExtra = prev.filter(
+        (s) => !incomingIds.has(s.symbol) && !isStablecoinAsset(s.baseAsset || s.symbol, s.name)
+      );
+      return [...cleanIncoming, ...customExtra];
     });
   }, []);
 
@@ -515,7 +525,7 @@ export default function App() {
     );
   }, [candlesMatchActiveScope, analysisCandles, timeframe, hasOrderSideVolume, fibOrientation]);
 
-  // Locked Main Channel Pool + Click-to-Count Live Forming Pool Snapshot
+  // Always keep Volume Pool strictly synced live with singleAnalysis so Chart & 15M Pool Scanner match 1:1
   const [countedPoolState, setCountedPoolState] = useState<{
     key: string;
     mainChannelId: string | null;
@@ -528,33 +538,18 @@ export default function App() {
     if (!singleAnalysis) return;
     const key = `${selectedSymbol}:${timeframe}`;
     const mainId = singleAnalysis.mainChannel?.id ?? null;
-    if (
-      !countedPoolState ||
-      countedPoolState.key !== key ||
-      countedPoolState.mainChannelId !== mainId
-    ) {
-      setCountedPoolState({
-        key,
-        mainChannelId: mainId,
-        pool: singleAnalysis.volumePool,
-        countedAt: Date.now(),
-      });
-    }
-  }, [singleAnalysis, selectedSymbol, timeframe, countedPoolState]);
+    setCountedPoolState({
+      key,
+      mainChannelId: mainId,
+      pool: singleAnalysis.volumePool,
+      countedAt: lastUpdateMs || Date.now(),
+    });
+  }, [singleAnalysis, selectedSymbol, timeframe, lastUpdateMs]);
 
   const displayedVolumePool = useMemo<VolumePoolComparison | null>(() => {
     if (!singleAnalysis) return null;
-    const key = `${selectedSymbol}:${timeframe}`;
-    const mainId = singleAnalysis.mainChannel?.id ?? null;
-    if (
-      countedPoolState &&
-      countedPoolState.key === key &&
-      countedPoolState.mainChannelId === mainId
-    ) {
-      return countedPoolState.pool;
-    }
     return singleAnalysis.volumePool;
-  }, [singleAnalysis, countedPoolState, selectedSymbol, timeframe]);
+  }, [singleAnalysis]);
 
   const hasPendingLiveDelta = useMemo(() => {
     if (!singleAnalysis || !displayedVolumePool) return false;
@@ -852,7 +847,7 @@ export default function App() {
 
   // Load chart candles & connect real-time WebSocket when symbol or timeframe changes
   const loadMarketChart = useCallback(
-    async (sym: string, tf: Timeframe, triggerFullAnalyze = true) => {
+    async (sym: string, tf: Timeframe, triggerFullAnalyze = true, forceFresh = false) => {
       const runId = ++activeRunIdRef.current;
       setIsLoadingChart(true);
       setCandlesScope(null);
@@ -877,7 +872,13 @@ export default function App() {
       liveTickBufferRef.current = null;
 
       try {
-        const res = await HistoricalCandleService.fetchKlines(sym, tf, FULL_CHANNEL_CANDLE_LIMIT);
+        const res = await HistoricalCandleService.fetchKlines(
+          sym,
+          tf,
+          FULL_CHANNEL_CANDLE_LIMIT,
+          undefined,
+          forceFresh
+        );
         if (activeRunIdRef.current !== runId) return;
 
         setCandles(res.candles);
@@ -988,6 +989,9 @@ export default function App() {
               }
               liveTickBufferRef.current = null;
               applyLiveCandle(liveCandle, liveProv, runId);
+              if (liveCandle.isClosed && tf === '15m') {
+                on15mCandleClosedRef.current?.();
+              }
               return;
             }
 
@@ -1075,7 +1079,9 @@ export default function App() {
 
   useEffect(() => {
     clearAnalysisPlayback();
-    void loadMarketChart(selectedSymbol, timeframe, false);
+    const forceFresh = forceNextChartRefreshRef.current;
+    forceNextChartRefreshRef.current = false;
+    void loadMarketChart(selectedSymbol, timeframe, false, forceFresh);
     return () => {
       clearAnalysisPlayback();
       wsServiceRef.current?.disconnect();
@@ -1085,7 +1091,7 @@ export default function App() {
       }
       liveTickBufferRef.current = null;
     };
-  }, [selectedSymbol, timeframe, clearAnalysisPlayback]);
+  }, [selectedSymbol, timeframe, chartReloadNonce, clearAnalysisPlayback]);
 
   const todayHistoryRecords = useMemo(
     () => trackedHistory.filter((r) => getUtcDayKey(r.lockedAt) === currentUtcDay),
@@ -1514,23 +1520,35 @@ export default function App() {
     pushAlertToast,
   ]);
 
-  // Top 20 15M Pool Health (>= 70%) Scanner (Advance Mode Only)
+  // Live 15M Pool & Setup Scanner (Advance Mode Only · Auto-Synced Every 15 Minutes)
   const load15mScanner = useCallback(
-    async (fresh = false) => {
+    async (fresh = false, silent = false) => {
       if (!authToken || !effectiveAdvanceMode) return;
-      setScannerLoading(true);
-      setScannerError(null);
+      if (!silent || !scannerDataRef.current) {
+        setScannerLoading(true);
+      }
+      if (!silent) {
+        setScannerError(null);
+      }
       try {
         const res = await PoolScannerService.fetch15mPoolTop20(authToken, fresh);
-        setScannerData(res);
+        const filteredRes: PoolScannerResponse = {
+          ...res,
+          items: res.items.filter((item) => !isStablecoinAsset(item.baseAsset || item.symbol)),
+        };
+        scannerDataRef.current = filteredRes;
+        setScannerData(filteredRes);
+        setScannerError(null);
       } catch (err) {
         if (err instanceof AuthRequestError && err.status === 401) {
           handleSessionExpired();
           return;
         }
-        setScannerError(
-          err instanceof Error ? err.message : 'Unable to scan 15M Pool Health opportunities.'
-        );
+        if (!silent || !scannerDataRef.current) {
+          setScannerError(
+            err instanceof Error ? err.message : 'Unable to scan 15M Pool Health opportunities.'
+          );
+        }
       } finally {
         setScannerLoading(false);
       }
@@ -1539,10 +1557,71 @@ export default function App() {
   );
 
   useEffect(() => {
+    on15mCandleClosedRef.current = () => {
+      if (!authToken || !effectiveAdvanceMode) return;
+      if (scannerCloseRescanTimerRef.current !== null) {
+        window.clearTimeout(scannerCloseRescanTimerRef.current);
+      }
+      scannerCloseRescanTimerRef.current = window.setTimeout(() => {
+        scannerCloseRescanTimerRef.current = null;
+        void load15mScanner(true, true);
+      }, 2800);
+    };
+    return () => {
+      on15mCandleClosedRef.current = null;
+      if (scannerCloseRescanTimerRef.current !== null) {
+        window.clearTimeout(scannerCloseRescanTimerRef.current);
+        scannerCloseRescanTimerRef.current = null;
+      }
+    };
+  }, [authToken, effectiveAdvanceMode, load15mScanner]);
+
+  useEffect(() => {
     if (authToken && effectiveAdvanceMode && !scannerData && !scannerLoading && !scannerError) {
-      void load15mScanner(false);
+      void load15mScanner(false, false);
     }
   }, [authToken, effectiveAdvanceMode, scannerData, scannerLoading, scannerError, load15mScanner]);
+
+  // Automatic Every-15-Minute Candle-Close Scanner + Live Tracking Polling
+  useEffect(() => {
+    if (!authToken || !effectiveAdvanceMode) return;
+
+    let boundaryTimer: number | null = null;
+    const scheduleNext15mBoundary = () => {
+      const intervalMs = 900_000;
+      const now = Date.now();
+      const nextBoundary = (Math.floor(now / intervalMs) + 1) * intervalMs + 3500;
+      const delay = Math.max(4000, nextBoundary - now);
+      boundaryTimer = window.setTimeout(() => {
+        void load15mScanner(true, true);
+        scheduleNext15mBoundary();
+      }, delay);
+    };
+    scheduleNext15mBoundary();
+
+    const pollIntervalMs = workspaceView === 'OPPORTUNITIES' ? 60_000 : 180_000;
+    const livePollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void load15mScanner(true, true);
+    }, pollIntervalMs);
+
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const lastUpdated = scannerDataRef.current?.updatedAt ?? 0;
+      const prevBucket = Math.floor(lastUpdated / 900_000);
+      const currBucket = Math.floor(Date.now() / 900_000);
+      if (currBucket > prevBucket || Date.now() - lastUpdated > 75_000) {
+        void load15mScanner(true, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      if (boundaryTimer !== null) window.clearTimeout(boundaryTimer);
+      window.clearInterval(livePollTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authToken, effectiveAdvanceMode, workspaceView, load15mScanner]);
 
   // Historical pagination when user scrolls left or clicks Load Earlier
   const handleLoadMoreHistory = useCallback(async () => {
@@ -1659,18 +1738,20 @@ export default function App() {
       pendingAutoAnalyzeRef.current = isPairLockedFor(sym, '15m')
         ? null
         : { symbol: sym, timeframe: '15m' };
-      if (sym !== selectedSymbol || timeframe !== '15m') {
-        setCandlesScope(null);
-        setCandles([]);
-      }
+      forceNextChartRefreshRef.current = true;
+      setCandlesScope(null);
+      setAnalysisScopeAnchor(null);
+      setCandles([]);
+      setCountedPoolState(null);
       setSelectedSymbol(sym);
       setMode('SHORT_TERM');
       setTimeframe('15m');
+      setChartReloadNonce((n) => n + 1);
       setRecentSymbols(MarketDataService.recordViewed(sym));
       setWorkspaceView('CHART');
       window.scrollTo(0, 0);
     },
-    [selectedSymbol, timeframe, isPairLockedFor]
+    [isPairLockedFor]
   );
 
   const handleOpenHistoryRecord = useCallback(
@@ -1883,8 +1964,8 @@ export default function App() {
                   onClick={() => setWorkspaceView('OPPORTUNITIES')}
                   title={
                     effectiveAdvanceMode
-                      ? 'Open 15M Pool Scanner'
-                      : 'Advance Feature · Upgrade to unlock 15M Pool Scanner'
+                      ? 'Open Blackmoney Opportunities'
+                      : 'Advance Feature · Upgrade to unlock Blackmoney Opportunities'
                   }
                   className={`h-8 px-2.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     workspaceView === 'OPPORTUNITIES'
@@ -1897,7 +1978,7 @@ export default function App() {
                       effectiveAdvanceMode ? 'text-[#F7931A]' : 'text-[#848E9C]'
                     }`}
                   />
-                  <span>Scanner</span>
+                  <span>Blackmoney</span>
                   {effectiveAdvanceMode ? (
                     scannerData ? (
                       <span className="font-mono tabular-nums text-[11px] font-semibold text-[#0ECB81] pl-0.5">
@@ -2307,7 +2388,7 @@ export default function App() {
                   publicSignal={
                     !effectiveAdvanceMode && isTimeframeTrackingActive && liveAlert
                       ? {
-                          label: getPublicMoodSignalLabel(liveAlert),
+                          label: getPublicSignalLabel(liveAlert),
                           direction: liveAlert.chartDirection,
                           severity: liveAlert.severity,
                         }
@@ -2333,6 +2414,7 @@ export default function App() {
                   isLoadingHistory={isLoadingHistory}
                   isFullScreen={isFullChart}
                   cleanMode={!effectiveAdvanceMode || !isTimeframeTrackingActive}
+                  hideAttributionLogo={!effectiveAdvanceMode}
                   fitFullNonce={analyzeFitNonce}
                   analysisPlayback={{
                     active: effectiveAdvanceMode && isPlaybackForCurrentPair,
@@ -2431,6 +2513,8 @@ export default function App() {
               }
               hasPendingLiveDelta={effectiveAdvanceMode && hasPendingLiveDelta}
               animateReveal={effectiveAdvanceMode && isPlaybackForCurrentPair}
+              advanceTab={effectiveAdvanceMode ? advanceDeskTab : undefined}
+              onAdvanceTabChange={effectiveAdvanceMode ? setAdvanceDeskTab : undefined}
             />
           )}
 
@@ -2438,7 +2522,8 @@ export default function App() {
             effectiveAdvanceMode &&
             isTimeframeTrackingActive &&
             singleAnalysis &&
-            playbackStage >= 6 && (
+            playbackStage >= 6 &&
+            advanceDeskTab === 'OVERVIEW' && (
             <TradeCalculatorCard
               symbol={selectedSymbol}
               currentPrice={displayPrice}

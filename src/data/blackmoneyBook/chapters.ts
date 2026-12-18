@@ -84,10 +84,10 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
     partLabel: 'Security & Trust',
     kicker: '',
     title: 'Purpose of Account Verification',
-    lead: 'Daily Check-In, Tasks, and Public Market Mood analysis are open right away—WhatsApp verification protects real users and activates referral rewards.',
+    lead: 'Daily Check-In, Tasks, and Public Market Brief analysis are open right away—WhatsApp verification protects real users and activates referral rewards.',
     diagramId: 'verification-flow',
     diagramCaption:
-      'One-time WhatsApp verification confirms genuine account ownership without locking Check-In, Tasks, or Public Market Mood.',
+      'One-time WhatsApp verification confirms genuine account ownership without locking Check-In, Tasks, or Public Market Brief.',
     blocks: [
       {
         type: 'rules',
@@ -104,7 +104,7 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
           },
           {
             label: 'Does Not Unlock Full Advance Access',
-            detail: 'WhatsApp-verified accounts keep the focused **Public Mode** features (Credits + Market Mood). **Advance Mode** is required for full unlimited access.',
+            detail: 'WhatsApp-verified accounts keep the focused **Public Mode** features (Credits + Market Brief). **Advance Mode** is required for full unlimited access.',
           },
         ],
       },
@@ -181,10 +181,10 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
     partLabel: 'Membership Tiers',
     kicker: '',
     title: 'Benefits of Advance Mode',
-    lead: 'Public Mode (both unverified and verified) provides Current Market Mood using Credits, while Advance Mode unlocks full unlimited access with zero credits needed.',
+    lead: 'Public Mode (both unverified and verified) provides the Market Brief desk using Credits, while Advance Mode unlocks full unlimited access with zero credits needed.',
     diagramId: 'advance-benefits',
     diagramCaption:
-      'Clear comparison: Public Mode shows Current Market Mood with Credits vs. Advance Mode Full Unlimited Access.',
+      'Clear comparison: Public Mode shows the Market Brief desk with Credits vs. Advance Mode Full Unlimited Access.',
     blocks: [
       {
         type: 'twoCol',
@@ -192,9 +192,9 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
           title: 'Public Mode (Unverified & Verified)',
           tone: 'neutral',
           points: [
-            '**1 Credit per Analyze**: Check **Current Market Mood** across any pair or timeframe.',
+            '**1 Credit per Analyze**: Access the **Market Brief** desk across any pair or timeframe.',
             '**Check-In & Tasks Open**: Earn free daily credits (`+3/day`) and complete tasks without waiting for verification.',
-            '**Focused Public View**: Clean chart + Current Market Mood only (no Pools, Overlays, or 15M Scanner).',
+            '**Focused Public View**: Clean chart + Market Brief desk only (no Pools, Overlays, or Blackmoney Opportunities).',
           ],
         },
         right: {
@@ -203,7 +203,7 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
           points: [
             '**Unlimited · No Credits Required**: Run Analyze and Re-Analyze anytime across every pair and timeframe.',
             '**Full Pools, Overlays & Trade Desk**: Unlocks chart overlays, volume pools, action levels, and Position Calculator.',
-            '**15M Market Scanner & Toggle**: Automated opportunity scanner plus instant switching between Public and Advance views.',
+            '**Blackmoney Opportunities & Toggle**: Automated 15M opportunity feed plus instant switching between Public and Advance views.',
           ],
         },
       },

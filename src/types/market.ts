@@ -403,6 +403,9 @@ export interface PoolScannerItem {
   absorptionPct: number;
   healthLabel: string;
   poolMetAt: number | null;
+  barsSincePoolMet?: number | null;
+  isRecent70?: boolean;
+  poolVelocity4b?: number | null;
   fib2361: number | null;
   entryPrice: number | null;
   targetPrice: number | null;
@@ -430,6 +433,7 @@ export interface PoolScannerResponse {
   timeframe: '15m';
   scannedCount: number;
   qualifyingCount: number;
+  recent70Count?: number;
   bestTradeCount?: number;
   highProbCount?: number;
   updatedAt: number;

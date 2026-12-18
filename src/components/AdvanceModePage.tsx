@@ -142,7 +142,7 @@ export function AdvanceModePage({
           <div className="px-3.5 py-3 space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[#EAECEF]">
               <Flame className="w-3.5 h-3.5 text-[#F7931A] shrink-0" />
-              <span>15M Scanner</span>
+              <span>Blackmoney Opportunities</span>
             </div>
             <div className="text-[11px] text-[#848E9C] leading-snug">
               Live qualifying ≥ 70% pool opportunities
@@ -177,7 +177,7 @@ export function AdvanceModePage({
           </div>
           <div className="px-4 py-2.5 grid grid-cols-3 items-center">
             <span className="font-medium text-[#EAECEF]">Market Insights</span>
-            <span className="text-[#848E9C]">Market Mood Only</span>
+            <span className="text-[#848E9C]">Market Brief &amp; Regime</span>
             <span className="text-right font-semibold text-[#0ECB81]">Pools + Full Desk</span>
           </div>
           <div className="px-4 py-2.5 grid grid-cols-3 items-center">
@@ -186,7 +186,7 @@ export function AdvanceModePage({
             <span className="text-right font-semibold text-[#0ECB81]">Full Control</span>
           </div>
           <div className="px-4 py-2.5 grid grid-cols-3 items-center">
-            <span className="font-medium text-[#EAECEF]">15M Pool Scanner</span>
+            <span className="font-medium text-[#EAECEF]">Blackmoney Opportunities</span>
             <span className="text-[#848E9C]">Locked</span>
             <span className="text-right font-semibold text-[#0ECB81]">Unlocked</span>
           </div>
@@ -236,7 +236,7 @@ export function AdvanceModePage({
                 className="tactile-cta h-9 px-4 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Flame className="w-3.5 h-3.5 shrink-0" />
-                <span>Open 15M Scanner</span>
+                <span>Open Blackmoney</span>
               </button>
               <button
                 type="button"

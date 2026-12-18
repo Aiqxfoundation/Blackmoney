@@ -282,7 +282,7 @@ export function AdvanceAccessModal({
       : 'Create Account';
 
   const modalSubtitle = isStepTwo
-    ? 'Unlimited access · Overlays · 15M Scanner · No credits required'
+    ? 'Unlimited access · Overlays · Blackmoney Opportunities · No credits required'
     : authTab === 'login'
       ? 'Access your account, saved setups, and Advance mode'
       : 'Register your account with any international phone number';
@@ -632,7 +632,7 @@ export function AdvanceAccessModal({
                     </span>
                   </div>
                   <div className="text-[11px] font-mono font-semibold text-[#F0B90B]">
-                    Unlimited Access · 15M Scanner · Overlays Included
+                    Unlimited Access · Blackmoney Opportunities · Overlays Included
                   </div>
                 </div>
                 <button
@@ -646,7 +646,7 @@ export function AdvanceAccessModal({
 
               <div className="grid grid-cols-3 divide-x divide-[#232830] rounded-lg border border-[#2B3139] bg-[#10141B] text-[11px]">
                 <div className="px-2.5 py-2">
-                  <div className="text-[#848E9C]">15M Scanner</div>
+                  <div className="text-[#848E9C]">Blackmoney</div>
                   <div className="font-semibold text-[#F0B90B]">Unlocked</div>
                 </div>
                 <div className="px-2.5 py-2">
