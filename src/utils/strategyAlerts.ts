@@ -645,6 +645,15 @@ export function evaluateLiveStrategyAlert(params: {
   // 6. COUNTER-TRADE COMPLETED AT FORMING LOWER BAND -> LOOK FOR BULLISH REVERSAL OR BREAKDOWN
   if (bm.phase === 'COUNTER_TARGET_HIT_BULL_WATCH') {
     if (xFib) {
+      const watchBullTarget =
+        fUpperPrice !== null && fUpperPrice > xFib.fib2361 * 1.002
+          ? fUpperPrice
+          : targetPriceNum !== null && targetPriceNum > xFib.fib2361 * 1.002
+          ? targetPriceNum
+          : xFib.topPrice > xFib.fib2361 * 1.002
+          ? xFib.topPrice
+          : xFib.fib2361 * 1.05;
+      const watchBullTargetStr = `$${formatPrice(watchBullTarget)}`;
       return {
         code: 'COUNTER_TARGET_HIT_BULL_WATCH',
         severity: 'TRAP',
@@ -659,17 +668,17 @@ export function evaluateLiveStrategyAlert(params: {
         badgeHint: 'Support Zone',
         advanceHeadline: `Lower band (${fLowerStr}) reached — avoid shorting; reclaim ${xTriggerStr} shifts bullish.`,
         publicHeadline: 'Support zone reached — watch for bullish reversal.',
-        advanceBrief: `Avoid new shorts at ${fLowerStr}. Reclaiming ${xTriggerStr} targets ${fUpperStr}; clearing ${fUpperStr} opens ${triggerStr}.`,
+        advanceBrief: `Avoid new shorts at ${fLowerStr}. Reclaiming ${xTriggerStr} targets ${watchBullTargetStr}; clearing ${watchBullTargetStr} opens ${triggerStr}.`,
         publicBrief: `Lower support reached on ${tfLabel}. Watch for reversal or confirmed breakdown.`,
         entryActionTitle: 'Bullish Reclaim',
         entryPriceLabel: `Reclaim > ${xTriggerStr}`,
         invalidationLabel: 'Needs Net Sell Vol',
         targetColumnTitle: 'Reclaim Target',
-        targetLabel: fUpperStr,
+        targetLabel: watchBullTargetStr,
         stopRowLabel: 'Breakdown',
         stopLabel: `Break < ${fLowerStr}`,
         resolvedEntryPrice: xFib.fib2361,
-        resolvedTargetPrice: fUpperPrice,
+        resolvedTargetPrice: watchBullTarget,
         resolvedStopPrice: fLowerPrice,
         closedBeyondEntry: false,
         poolMet70: poolMet70ForLong,
@@ -680,11 +689,11 @@ export function evaluateLiveStrategyAlert(params: {
         guidelines: [
           {
             title: 'Next Trigger',
-            detail: `Reclaim above ${xTriggerStr} targets Forming High (${fUpperStr}); avoid shorting into ${fLowerStr}.`,
+            detail: `Reclaim above ${xTriggerStr} targets Forming High (${watchBullTargetStr}); avoid shorting into ${fLowerStr}.`,
           },
           {
             title: 'Breakout Path',
-            detail: `Crossing ${fUpperStr} on buying volume opens Main Entry (${triggerStr}) and ${mainPeakStr}.`,
+            detail: `Crossing ${watchBullTargetStr} on buying volume opens Main Entry (${triggerStr}) and ${mainPeakStr}.`,
           },
           {
             title: 'Breakdown Gate',
@@ -750,6 +759,15 @@ export function evaluateLiveStrategyAlert(params: {
   // 7. MIRROR: COUNTER-TRADE COMPLETED AT FORMING UPPER BAND -> LOOK FOR BEARISH REVERSAL OR BREAKOUT
   if (bm.phase === 'COUNTER_TARGET_HIT_BEAR_WATCH') {
     if (xFib) {
+      const watchBearTarget =
+        fLowerPrice !== null && fLowerPrice < xFib.fib2361 * 0.998
+          ? fLowerPrice
+          : targetPriceNum !== null && targetPriceNum < xFib.fib2361 * 0.998
+          ? targetPriceNum
+          : xFib.bottomPrice < xFib.fib2361 * 0.998
+          ? xFib.bottomPrice
+          : xFib.fib2361 * 0.95;
+      const watchBearTargetStr = `$${formatPrice(watchBearTarget)}`;
       return {
         code: 'COUNTER_TARGET_HIT_BEAR_WATCH',
         severity: 'TRAP',
@@ -764,17 +782,17 @@ export function evaluateLiveStrategyAlert(params: {
         badgeHint: 'Resistance Zone',
         advanceHeadline: `Upper band (${fUpperStr}) reached — avoid longing; close below ${xTriggerStr} shifts bearish.`,
         publicHeadline: 'Resistance zone reached — watch for bearish rejection.',
-        advanceBrief: `Avoid new longs at ${fUpperStr}. Closing below ${xTriggerStr} targets ${fLowerStr}; breaking ${fLowerStr} opens ${triggerStr}.`,
+        advanceBrief: `Avoid new longs at ${fUpperStr}. Closing below ${xTriggerStr} targets ${watchBearTargetStr}; breaking ${watchBearTargetStr} opens ${triggerStr}.`,
         publicBrief: `Upper resistance reached on ${tfLabel}. Watch for rejection or confirmed breakout.`,
         entryActionTitle: 'Bearish Reject',
         entryPriceLabel: `Reject < ${xTriggerStr}`,
         invalidationLabel: 'Needs Net Buy Vol',
         targetColumnTitle: 'Pullback Target',
-        targetLabel: fLowerStr,
+        targetLabel: watchBearTargetStr,
         stopRowLabel: 'Breakout',
         stopLabel: `Break > ${fUpperStr}`,
         resolvedEntryPrice: xFib.fib2361,
-        resolvedTargetPrice: fLowerPrice,
+        resolvedTargetPrice: watchBearTarget,
         resolvedStopPrice: fUpperPrice,
         closedBeyondEntry: false,
         poolMet70: poolMet70ForShort,
@@ -785,11 +803,11 @@ export function evaluateLiveStrategyAlert(params: {
         guidelines: [
           {
             title: 'Next Trigger',
-            detail: `Close below ${xTriggerStr} targets Forming Low (${fLowerStr}); avoid longing into ${fUpperStr}.`,
+            detail: `Close below ${xTriggerStr} targets Forming Low (${watchBearTargetStr}); avoid longing into ${fUpperStr}.`,
           },
           {
             title: 'Breakdown Path',
-            detail: `Breaking ${fLowerStr} on selling volume opens Main Entry (${triggerStr}) and ${mainBottomStr}.`,
+            detail: `Breaking ${watchBearTargetStr} on selling volume opens Main Entry (${triggerStr}) and ${mainBottomStr}.`,
           },
           {
             title: 'Breakout Gate',
@@ -1032,12 +1050,12 @@ export function evaluateLiveStrategyAlert(params: {
       decisionLabel: 'CONSOLIDATE',
       publicDecisionLabel: 'CONSOLIDATE',
       chartVerdictTitle: isLongSide
-        ? 'CONSOLIDATING · Bullish Bias'
-        : 'CONSOLIDATING · Bearish Bias',
+        ? 'CONSOLIDATING · Bullish'
+        : 'CONSOLIDATING · Bearish',
       chartMarkerLabel: 'CONSOLIDATE',
       chartEntryLabel: isLongSide ? 'Long >' : 'Short <',
       chartTargetLabel: 'Target',
-      badgeHint: isLongSide ? 'Long Bias' : 'Short Bias',
+      badgeHint: isLongSide ? 'Long Side' : 'Short Side',
       advanceHeadline: isLongSide
         ? `Consolidating above Main Entry (${triggerStr}) — avoid shorting.`
         : `Consolidating below Main Entry (${triggerStr}) — avoid longing.`,
@@ -1123,7 +1141,7 @@ export function evaluateLiveStrategyAlert(params: {
         ? isTargetingFormHigh
           ? 'LONG BUY · Trigger Reclaimed'
           : 'LONG BUY · Confirmed'
-        : 'BULLISH BIAS · Watch Trigger',
+        : 'BULLISH · Watch Trigger',
       chartMarkerLabel: isMissed ? 'MISSED LONG' : isConfirmed ? 'LONG BUY' : 'WATCH LONG',
       chartEntryLabel: isConfirmed || isMissed ? 'Long From' : 'Long >',
       chartTargetLabel: isTargetingFormHigh ? 'Form High' : 'Target',
@@ -1143,7 +1161,7 @@ export function evaluateLiveStrategyAlert(params: {
         ? `Move ${progressInt}% extended — avoid chasing.`
         : isConfirmed
         ? 'Trend and buying volume confirmed.'
-        : 'Bullish bias active — avoid shorting.',
+        : 'Bullish trend active — avoid shorting.',
       advanceBrief: isMissed
         ? `Move is ${progressInt}% toward ${targetPriceStr}. Wait for pullback.`
         : isTargetingFormHigh
@@ -1236,7 +1254,7 @@ export function evaluateLiveStrategyAlert(params: {
         ? 'MISSED SHORT · Move Extended'
         : isConfirmed
         ? 'SHORT SELL · Confirmed'
-        : 'BEARISH BIAS · Watch Trigger',
+        : 'BEARISH · Watch Trigger',
       chartMarkerLabel: isMissed ? 'MISSED SHORT' : isConfirmed ? 'SHORT SELL' : 'WATCH SHORT',
       chartEntryLabel: isConfirmed || isMissed ? 'Short From' : 'Short <',
       chartTargetLabel: isTargetingFormLow ? 'Form Low' : 'Target',

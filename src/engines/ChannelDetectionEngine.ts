@@ -17,8 +17,8 @@ interface SwingPivot {
 const TIMEFRAME_LOOKBACK_BARS: Record<Timeframe, number> = {
   '1d': 800,
   '4h': 3500,
-  '1h': 2400,
-  '15m': 3500,
+  '1h': 960,
+  '15m': 960,
   '5m': 1500,
   '1m': 1800,
 };
@@ -201,13 +201,17 @@ export class ChannelDetectionEngine {
     const lateMean = closes.slice(-qSpan).reduce((a, b) => a + b, 0) / qSpan;
     const quartileSlope = (lateMean - earlyMean) / Math.max(1, closes.length - qSpan);
 
+    const sliceSpanCheck = Math.max(sliceHigh - sliceLow, meanClose * 0.001);
+    const isFlatForZeroSlope =
+      Math.abs(closes[closes.length - 1] - closes[0]) / sliceSpanCheck < 0.2;
+
     const rawSlopes = [
       linearRegressionSlope(closes),
       theilSenSlope(closes),
       endToEndSlope,
       quartileSlope,
     ];
-    if (!forcedDirection || forcedDirection === 'SIDEWAYS') {
+    if (forcedDirection === 'SIDEWAYS' || (!forcedDirection && isFlatForZeroSlope)) {
       rawSlopes.push(0);
     }
 
@@ -380,8 +384,8 @@ export class ChannelDetectionEngine {
     const slopeVsWidth = netSlopeMove / Math.max(widthPrice, meanClose * 0.00025);
     let direction: ChannelDirection = forcedDirection ?? 'SIDEWAYS';
     if (!forcedDirection) {
-      if (slopeVsWidth > 0.35) direction = 'BULLISH';
-      else if (slopeVsWidth < -0.35) direction = 'BEARISH';
+      if (slopeVsWidth > 0.22) direction = 'BULLISH';
+      else if (slopeVsWidth < -0.22) direction = 'BEARISH';
     }
 
     const totalTouches = upperTouches.length + lowerTouches.length;
@@ -597,7 +601,7 @@ export class ChannelDetectionEngine {
             : 0;
         const macroDir: ChannelDirection = globalMaxIdx < globalMinIdx ? 'BEARISH' : 'BULLISH';
 
-        // Scale-invariant climax trim on Bullish macro spans so post-peak chop doesn't dilute the Peak
+        // Scale-invariant climax trim on Bullish/Bearish macro spans so post-climax chop doesn't dilute the Peak/Bottom
         if (
           macroDir === 'BULLISH' &&
           globalMaxHighIdx >= macroStart + 20 &&
@@ -624,6 +628,38 @@ export class ChannelDetectionEngine {
             climaxFit.containmentRatio >= 0.72
           ) {
             macroEnd = globalMaxHighIdx;
+            macroMove = Math.abs(closes[macroEnd] - closes[macroStart]);
+            macroLogMove =
+              closes[macroEnd] > 0 && closes[macroStart] > 0
+                ? Math.abs(Math.log(closes[macroEnd] / closes[macroStart]))
+                : 0;
+          }
+        } else if (
+          macroDir === 'BEARISH' &&
+          globalMinLowIdx >= macroStart + 20 &&
+          ((globalMinLowIdx < macroEnd - 15 &&
+            source[globalMinLowIdx].low <
+              source[macroEnd].low - Math.max(macroMove * 0.02, source[macroEnd].low * 0.0005)) ||
+            (globalMinLowIdx > macroEnd &&
+              source[globalMinLowIdx].low <
+                source[macroEnd].low - Math.max(macroMove * 0.01, source[macroEnd].low * 0.0003)))
+        ) {
+          const climaxFit = this.fitChannelOnRange(
+            source,
+            candles,
+            macroStart,
+            globalMinLowIdx,
+            'PREVIOUS',
+            'BEARISH'
+          );
+          if (
+            climaxFit &&
+            climaxFit.quality !== 'REJECTED' &&
+            climaxFit.lowerEndPrice > 0 &&
+            climaxFit.widthPrice <= macroMove * 0.85 &&
+            climaxFit.containmentRatio >= 0.72
+          ) {
+            macroEnd = globalMinLowIdx;
             macroMove = Math.abs(closes[macroEnd] - closes[macroStart]);
             macroLogMove =
               closes[macroEnd] > 0 && closes[macroStart] > 0
@@ -667,46 +703,105 @@ export class ChannelDetectionEngine {
           }
         }
 
-        if (
-          chosen.dir === 'BULLISH' &&
-          globalMaxHighIdx >= chosen.startIdx + 20 &&
-          globalMaxHighIdx < chosen.endIdx - 15 &&
-          source[globalMaxHighIdx].high >
-            source[chosen.endIdx].high +
-              Math.max(chosen.move * 0.02, source[chosen.endIdx].high * 0.0005)
-        ) {
-          const trimFit = this.fitChannelOnRange(
-            source,
-            candles,
-            chosen.startIdx,
-            globalMaxHighIdx,
-            'PREVIOUS',
-            'BULLISH'
-          );
+        if (chosen.dir === 'BULLISH') {
+          let legMaxHighIdx = chosen.endIdx;
+          for (let i = chosen.startIdx; i <= chosen.endIdx; i++) {
+            if (source[i].high >= source[legMaxHighIdx].high) legMaxHighIdx = i;
+          }
+          const trimTargetIdx =
+            globalMaxHighIdx >= chosen.startIdx + 20 && globalMaxHighIdx < chosen.endIdx - 15
+              ? globalMaxHighIdx
+              : legMaxHighIdx;
           if (
-            trimFit &&
-            trimFit.quality !== 'REJECTED' &&
-            trimFit.lowerEndPrice > 0 &&
-            trimFit.widthPrice <= chosen.move * 0.85 &&
-            trimFit.containmentRatio >= 0.72
+            trimTargetIdx >= chosen.startIdx + 20 &&
+            trimTargetIdx < chosen.endIdx - 15 &&
+            source[trimTargetIdx].high >
+              source[chosen.endIdx].high +
+                Math.max(chosen.move * 0.02, source[chosen.endIdx].high * 0.0005)
           ) {
-            chosen = {
-              startIdx: chosen.startIdx,
-              endIdx: globalMaxHighIdx,
-              move: Math.abs(closes[globalMaxHighIdx] - closes[chosen.startIdx]),
-              logMove:
-                closes[globalMaxHighIdx] > 0 && closes[chosen.startIdx] > 0
-                  ? Math.abs(Math.log(closes[globalMaxHighIdx] / closes[chosen.startIdx]))
-                  : chosen.logMove,
-              bars: globalMaxHighIdx - chosen.startIdx,
-              dir: 'BULLISH',
-            };
+            const trimFit = this.fitChannelOnRange(
+              source,
+              candles,
+              chosen.startIdx,
+              trimTargetIdx,
+              'PREVIOUS',
+              'BULLISH'
+            );
+            if (
+              trimFit &&
+              trimFit.quality !== 'REJECTED' &&
+              trimFit.lowerEndPrice > 0 &&
+              trimFit.widthPrice <= chosen.move * 0.85 &&
+              trimFit.containmentRatio >= 0.72
+            ) {
+              chosen = {
+                startIdx: chosen.startIdx,
+                endIdx: trimTargetIdx,
+                move: Math.abs(closes[trimTargetIdx] - closes[chosen.startIdx]),
+                logMove:
+                  closes[trimTargetIdx] > 0 && closes[chosen.startIdx] > 0
+                    ? Math.abs(Math.log(closes[trimTargetIdx] / closes[chosen.startIdx]))
+                    : chosen.logMove,
+                bars: trimTargetIdx - chosen.startIdx,
+                dir: 'BULLISH',
+              };
+            }
+          }
+        } else if (chosen.dir === 'BEARISH') {
+          let legMinLowIdx = chosen.endIdx;
+          for (let i = chosen.startIdx; i <= chosen.endIdx; i++) {
+            if (source[i].low <= source[legMinLowIdx].low) legMinLowIdx = i;
+          }
+          const trimTargetIdx =
+            globalMinLowIdx >= chosen.startIdx + 20 && globalMinLowIdx < chosen.endIdx - 15
+              ? globalMinLowIdx
+              : legMinLowIdx;
+          if (
+            trimTargetIdx >= chosen.startIdx + 20 &&
+            trimTargetIdx < chosen.endIdx - 15 &&
+            source[trimTargetIdx].low <
+              source[chosen.endIdx].low -
+                Math.max(chosen.move * 0.02, source[chosen.endIdx].low * 0.0005)
+          ) {
+            const trimFit = this.fitChannelOnRange(
+              source,
+              candles,
+              chosen.startIdx,
+              trimTargetIdx,
+              'PREVIOUS',
+              'BEARISH'
+            );
+            if (
+              trimFit &&
+              trimFit.quality !== 'REJECTED' &&
+              trimFit.lowerEndPrice > 0 &&
+              trimFit.widthPrice <= chosen.move * 0.85 &&
+              trimFit.containmentRatio >= 0.72
+            ) {
+              chosen = {
+                startIdx: chosen.startIdx,
+                endIdx: trimTargetIdx,
+                move: Math.abs(closes[trimTargetIdx] - closes[chosen.startIdx]),
+                logMove:
+                  closes[trimTargetIdx] > 0 && closes[chosen.startIdx] > 0
+                    ? Math.abs(Math.log(closes[trimTargetIdx] / closes[chosen.startIdx]))
+                    : chosen.logMove,
+                bars: trimTargetIdx - chosen.startIdx,
+                dir: 'BEARISH',
+              };
+            }
           }
         }
 
-        // For parabolic vertical pumps after a long flat sideways base (+100%+ move where pre-launch flat
-        // consolidation prevents any clean channel fit), trim only the flat base prefix up to launch inflection.
-        if (chosen.dir === 'BULLISH' && chosen.bars >= 40 && chosen.logMove >= 0.7) {
+        // For parabolic vertical pumps/crashes after a long flat sideways top/base where pre-launch
+        // consolidation prevents any clean channel fit, trim only the flat prefix up to inflection
+        // while keeping full Fibonacci bounds across [chosen.startIdx .. chosen.endIdx].
+        if (
+          (chosen.dir === 'BULLISH' || chosen.dir === 'BEARISH') &&
+          chosen.bars >= 40 &&
+          chosen.logMove >= 0.7
+        ) {
+          const isBullChosen = chosen.dir === 'BULLISH';
           const baseFit = this.fitChannelOnRange(
             source,
             candles,
@@ -717,10 +812,12 @@ export class ChannelDetectionEngine {
           );
           if (!baseFit || baseFit.quality === 'REJECTED' || baseFit.containmentRatio < 0.7 || baseFit.lowerEndPrice <= 0) {
             const startClose = closes[chosen.startIdx];
-            const launchCutoff = startClose * Math.exp(chosen.logMove * 0.14);
+            const launchCutoff = isBullChosen
+              ? startClose * Math.exp(chosen.logMove * 0.14)
+              : startClose * Math.exp(-chosen.logMove * 0.14);
             let launchIdx = chosen.startIdx;
             for (let i = chosen.startIdx + 1; i <= chosen.endIdx - 14; i++) {
-              if (closes[i] >= launchCutoff) {
+              if (isBullChosen ? closes[i] >= launchCutoff : closes[i] <= launchCutoff) {
                 launchIdx = Math.max(chosen.startIdx, i - 4);
                 break;
               }
@@ -732,7 +829,7 @@ export class ChannelDetectionEngine {
                 launchIdx,
                 chosen.endIdx,
                 'PREVIOUS',
-                'BULLISH',
+                chosen.dir,
                 { startIdx: chosen.startIdx, endIdx: chosen.endIdx }
               );
               if (
@@ -746,7 +843,7 @@ export class ChannelDetectionEngine {
                   move: Math.abs(closes[chosen.endIdx] - closes[launchIdx]),
                   logMove: chosen.logMove,
                   bars: chosen.endIdx - launchIdx,
-                  dir: 'BULLISH',
+                  dir: chosen.dir,
                 };
               }
             }
@@ -757,12 +854,28 @@ export class ChannelDetectionEngine {
         prevEnd = chosen.endIdx;
         prevDir = chosen.dir;
         formingStart = chosen.endIdx;
-        formingDir =
-          closes[count - 1] > closes[formingStart]
-            ? 'BULLISH'
-            : closes[count - 1] < closes[formingStart]
-            ? 'BEARISH'
-            : 'SIDEWAYS';
+        if (count - 1 - formingStart >= 9) {
+          let fHigh = -Infinity;
+          let fLow = Infinity;
+          for (let i = formingStart; i < count; i++) {
+            if (source[i].high > fHigh) fHigh = source[i].high;
+            if (source[i].low < fLow) fLow = source[i].low;
+          }
+          const fSpan = Math.max(fHigh - fLow, Math.abs(closes[formingStart]) * 0.001);
+          const netFormMove = closes[count - 1] - closes[formingStart];
+          const moveVsSpan = Math.abs(netFormMove) / fSpan;
+          if (moveVsSpan >= 0.16) {
+            formingDir = netFormMove >= 0 ? 'BULLISH' : 'BEARISH';
+          } else if (prevDir === 'BULLISH' && closes[count - 1] < closes[formingStart] - chosen.move * 0.08) {
+            formingDir = 'BEARISH';
+          } else if (prevDir === 'BEARISH' && closes[count - 1] > closes[formingStart] + chosen.move * 0.08) {
+            formingDir = 'BULLISH';
+          } else {
+            formingDir = undefined;
+          }
+        } else {
+          formingDir = undefined;
+        }
       }
     } else {
       if (globalMaxIdx < globalMinIdx) {

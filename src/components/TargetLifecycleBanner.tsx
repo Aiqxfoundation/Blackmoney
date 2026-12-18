@@ -145,12 +145,12 @@ export function TargetLifecycleBanner({
               </div>
             </div>
             <div className={`space-y-0.5 ${animateReveal ? 'bm-reveal-row bm-d-3' : ''}`}>
-              <div className="text-[11px] font-medium text-[#848E9C]">Directional Bias</div>
+              <div className="text-[11px] font-medium text-[#848E9C]">Direction</div>
               <div className="font-semibold text-[#EAECEF]">
                 {activeRecord.setupDirection === 'LONG'
-                  ? 'Bullish Bias'
+                  ? 'Bullish'
                   : activeRecord.setupDirection === 'SHORT'
-                    ? 'Bearish Bias'
+                    ? 'Bearish'
                     : 'Neutral'}
               </div>
             </div>

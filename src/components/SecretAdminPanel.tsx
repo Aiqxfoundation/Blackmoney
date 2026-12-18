@@ -36,6 +36,8 @@ import {
   type VerificationStatus,
 } from '../services/AuthService';
 import { formatTimestampUTC } from '../utils/formatters';
+import { formatCleanError } from '../utils/errorMessage';
+import { NoticeBanner } from './NoticeBanner';
 
 interface SecretAdminPanelProps {
   open: boolean;
@@ -145,7 +147,7 @@ export function SecretAdminPanel({
           return;
         }
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to load admin overview.');
+      setErrorMsg(formatCleanError(err, 'Unable to load admin overview.'));
     } finally {
       setLoadingOverview(false);
     }
@@ -185,7 +187,7 @@ export function SecretAdminPanel({
         onSessionExpiredRef.current?.();
         return;
       }
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to check admin status.');
+      setErrorMsg(formatCleanError(err, 'Unable to check admin status.'));
     } finally {
       if (initRunIdRef.current === runId) {
         setStatusLoading(false);
@@ -316,7 +318,7 @@ export function SecretAdminPanel({
     setErrorMsg(null);
     const cleaned = setupCode.replace(/\D/g, '').slice(0, 6);
     if (cleaned.length !== 6) {
-      setErrorMsg('Enter the 6-digit code shown in your authenticator app.');
+      setErrorMsg('Enter the 6-digit authenticator code.');
       return;
     }
 
@@ -330,7 +332,7 @@ export function SecretAdminPanel({
       onAdminTokenChangeRef.current(res.adminToken);
       setRecoveryCodesToSave(res.recoveryCodes);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to confirm 2FA code.');
+      setErrorMsg(formatCleanError(err, 'Unable to confirm 2FA code.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -342,11 +344,7 @@ export function SecretAdminPanel({
     setErrorMsg(null);
     const trimmed = verifyCode.trim();
     if (!trimmed) {
-      setErrorMsg(
-        useRecoveryMode
-          ? 'Enter a one-time recovery code.'
-          : 'Enter the 6-digit code from your authenticator app.'
-      );
+      setErrorMsg(useRecoveryMode ? 'Enter a recovery code.' : 'Enter your 6-digit code.');
       return;
     }
 
@@ -357,7 +355,7 @@ export function SecretAdminPanel({
       onAdminTokenChangeRef.current(res.adminToken);
       await loadOverview(token, res.adminToken);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Invalid verification code.');
+      setErrorMsg(formatCleanError(err, 'Invalid verification code.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -376,7 +374,7 @@ export function SecretAdminPanel({
       setCodeNote('');
       await loadOverview(token, adminToken);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to generate Access Codes.');
+      setErrorMsg(formatCleanError(err, 'Unable to generate codes.'));
     } finally {
       setGeneratingCodes(false);
     }
@@ -390,7 +388,7 @@ export function SecretAdminPanel({
       await AuthService.revokeAccessCode(token, adminToken, codeId);
       await loadOverview(token, adminToken);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to revoke Access Code.');
+      setErrorMsg(formatCleanError(err, 'Unable to revoke code.'));
     } finally {
       setRevokingCodeId(null);
     }
@@ -404,7 +402,7 @@ export function SecretAdminPanel({
       await AuthService.setUserPremiumAccess(token, adminToken, target.id, !target.premiumActive);
       await loadOverview(token, adminToken);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update user access.');
+      setErrorMsg(formatCleanError(err, 'Failed to update access.'));
     } finally {
       setBusyUserId(null);
     }
@@ -421,7 +419,7 @@ export function SecretAdminPanel({
       await AuthService.setUserVerificationStatus(token, adminToken, target.id, action);
       await loadOverview(token, adminToken);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update user verification.');
+      setErrorMsg(formatCleanError(err, 'Failed to update verification.'));
     } finally {
       setBusyUserId(null);
     }
@@ -436,7 +434,7 @@ export function SecretAdminPanel({
       setConfirmDeleteId(null);
       await loadOverview(token, adminToken);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete user.');
+      setErrorMsg(formatCleanError(err, 'Failed to delete user.'));
     } finally {
       setBusyUserId(null);
     }
@@ -447,7 +445,7 @@ export function SecretAdminPanel({
     setErrorMsg(null);
     const cleaned = securityCodeInput.replace(/\D/g, '').slice(0, 6);
     if (cleaned.length !== 6) {
-      setErrorMsg('Enter your current 6-digit authenticator code first.');
+      setErrorMsg('Enter your current 6-digit code first.');
       return;
     }
     setSecurityBusy(true);
@@ -457,7 +455,7 @@ export function SecretAdminPanel({
       setRecoveryCodesToSave(res.recoveryCodes);
       await loadOverview(token, adminToken);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to regenerate recovery codes.');
+      setErrorMsg(formatCleanError(err, 'Unable to regenerate codes.'));
     } finally {
       setSecurityBusy(false);
     }
@@ -468,7 +466,7 @@ export function SecretAdminPanel({
     setErrorMsg(null);
     const cleaned = securityCodeInput.replace(/\D/g, '').slice(0, 6);
     if (cleaned.length !== 6) {
-      setErrorMsg('Enter your current 6-digit authenticator code to reset 2FA.');
+      setErrorMsg('Enter your current 6-digit code to reset 2FA.');
       return;
     }
     setSecurityBusy(true);
@@ -487,7 +485,7 @@ export function SecretAdminPanel({
         accountLabel: res.accountLabel,
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to reset 2FA.');
+      setErrorMsg(formatCleanError(err, 'Unable to reset 2FA.'));
     } finally {
       setSecurityBusy(false);
     }
@@ -576,19 +574,11 @@ export function SecretAdminPanel({
         </header>
 
         {errorMsg && (
-          <div
-            role="alert"
-            className="px-4 py-3 rounded-xl bg-[#F6465D]/10 border border-[#F6465D]/35 text-xs text-[#FF8A9B] flex items-center justify-between gap-3"
-          >
-            <span>{errorMsg}</span>
-            <button
-              type="button"
-              onClick={() => setErrorMsg(null)}
-              className="text-[#FF8A9B] hover:text-white font-semibold cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
+          <NoticeBanner
+            tone="error"
+            message={errorMsg}
+            onDismiss={() => setErrorMsg(null)}
+          />
         )}
 
         {/* Loading State */}

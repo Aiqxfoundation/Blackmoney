@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Loader2, Search, Star, X } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw, Search, Star, X } from 'lucide-react';
 import type { MarketSymbol, SignalStatus, ChannelDirection } from '../types/market';
 import { CORE_DEFAULT_SYMBOLS } from '../services/MarketDataService';
 import { formatPrice } from '../utils/formatters';
 import { isStablecoinAsset } from '../utils/stablecoins';
+import { NoticeBanner } from './NoticeBanner';
 
 export interface BackgroundFavSummary {
   trend: ChannelDirection;
@@ -142,7 +143,7 @@ export function CoinSelectorSidebar({
       if (ok) {
         onCloseMobile();
       } else {
-        setResolveError(`No live market found for "${searchText.trim().toUpperCase()}".`);
+        setResolveError(`"${searchText.trim().toUpperCase()}" not found.`);
       }
     } finally {
       setIsResolvingQuery(false);
@@ -251,7 +252,7 @@ export function CoinSelectorSidebar({
               {isResolvingQuery && <Loader2 className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />}
             </button>
             {resolveError && (
-              <p className="mt-1 px-1 text-[11px] text-[#F6465D]">{resolveError}</p>
+              <NoticeBanner tone="error" message={resolveError} className="mt-1.5" />
             )}
           </div>
         )}
@@ -263,14 +264,23 @@ export function CoinSelectorSidebar({
             ))}
           </div>
         ) : symbolError && symbols.length === 0 ? (
-          <div className="p-4 text-xs text-[#F6465D] space-y-2.5">
-            <p>{symbolError}</p>
+          <div className="p-4 text-center space-y-3">
+            <div className="w-8 h-8 rounded-lg bg-[#F6465D]/12 border border-[#F6465D]/30 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-4 h-4 text-[#F6465D]" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-display font-bold text-[#EAECEF]">
+                Markets Unavailable
+              </div>
+              <p className="text-[11px] text-[#848E9C]">{symbolError}</p>
+            </div>
             <button
               type="button"
               onClick={onRetrySymbols}
-              className="tactile-key px-3 py-1.5 text-[#EAECEF] rounded-lg cursor-pointer"
+              className="tactile-key h-8 px-3.5 text-xs font-semibold text-[#EAECEF] hover:text-[#FCD535] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
             >
-              Retry Feed
+              <RefreshCw className="w-3 h-3 text-[#F0B90B]" />
+              <span>Retry</span>
             </button>
           </div>
         ) : filtered.length === 0 ? (

@@ -486,7 +486,7 @@ app.get('/api/market/symbols', async (_req, res) => {
           provider: 'Coinbase',
           symbols: valid,
           updatedAt: Date.now(),
-          fallbackReason: 'Primary Binance market list temporarily unavailable; showing Coinbase pairs.',
+          fallbackReason: 'Primary Blackmoney market list temporarily unavailable; showing Coinbase pairs.',
         };
         setCached(cacheKey, payload, 30 * 1000);
         res.json(payload);
@@ -750,7 +750,7 @@ async function fetchMarketKlinesUnified(
 
   // Primary: Binance public market-data API (supports paginated fetches up to 3500 candles)
   if (binanceMissingSymbol) {
-    errors.push(`Symbol ${symbolRaw} is not listed on Binance spot; using secondary exchange.`);
+    errors.push(`Symbol ${symbolRaw} is not listed on Blackmoney spot; using secondary exchange.`);
   } else if (Date.now() > binanceRateLimitedUntil) {
     try {
       const nowMs = Date.now();
@@ -775,8 +775,8 @@ async function fetchMarketKlinesUnified(
         if (bRes.status === 429 || bRes.status === 418) {
           const retryAfter = Number(bRes.headers.get('Retry-After') || '30');
           binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
-          errors.push(`Binance rate limited (${bRes.status})`);
-          binanceTransientNotice = 'Binance feed temporarily rate-limited; synced via secondary exchange.';
+          errors.push(`Blackmoney feed rate limited (${bRes.status})`);
+          binanceTransientNotice = 'Blackmoney feed temporarily rate-limited; synced via secondary exchange.';
           fetchAborted = collectedMap.size === 0;
           break;
         } else if (bRes.ok) {
@@ -831,13 +831,13 @@ async function fetchMarketKlinesUnified(
         } else if (bRes.status === 400) {
           markBinanceUnsupported(symbolRaw);
           binanceMissingSymbol = true;
-          errors.push(`Symbol ${symbolRaw} is not listed on Binance spot.`);
+          errors.push(`Symbol ${symbolRaw} is not listed on Blackmoney spot.`);
           fetchAborted = collectedMap.size === 0;
           break;
         } else {
           const errBody = await bRes.text();
-          errors.push(`Binance HTTP ${bRes.status}: ${errBody.slice(0, 120)}`);
-          binanceTransientNotice = 'Binance feed temporarily unavailable; synced via secondary exchange.';
+          errors.push(`Blackmoney HTTP ${bRes.status}: ${errBody.slice(0, 120)}`);
+          binanceTransientNotice = 'Blackmoney feed temporarily unavailable; synced via secondary exchange.';
           fetchAborted = collectedMap.size === 0;
           break;
         }
@@ -865,12 +865,12 @@ async function fetchMarketKlinesUnified(
         return { ok: true, payload };
       }
     } catch (err) {
-      errors.push(`Binance fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
-      binanceTransientNotice = 'Binance feed temporarily unreachable; synced via secondary exchange.';
+      errors.push(`Blackmoney fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      binanceTransientNotice = 'Blackmoney feed temporarily unreachable; synced via secondary exchange.';
     }
   } else {
-    errors.push('Binance temporarily rate-limited; falling back to secondary provider');
-    binanceTransientNotice = 'Binance feed temporarily rate-limited; synced via secondary exchange.';
+    errors.push('Blackmoney feed temporarily rate-limited; falling back to secondary provider');
+    binanceTransientNotice = 'Blackmoney feed temporarily rate-limited; synced via secondary exchange.';
   }
 
   // Secondary Provider 1: Kraken Public OHLC (supports 1m, 5m, 15m, 1h, 4h, 1d)
@@ -1041,7 +1041,7 @@ async function fetchMarketKlinesUnified(
   return {
     ok: false,
     status: 503,
-    error: `Unable to load real market data for ${symbolRaw} (${interval}) from Binance or secondary providers.`,
+    error: `Unable to load real market data for ${symbolRaw} (${interval}) from Blackmoney or secondary providers.`,
     details: errors,
   };
 }
@@ -1095,7 +1095,7 @@ app.get('/api/market/tradeflow', async (req, res) => {
   }
 
   if (Date.now() <= binanceRateLimitedUntil) {
-    res.status(503).json({ error: 'Binance tradeflow temporarily rate-limited' });
+    res.status(503).json({ error: 'Blackmoney tradeflow temporarily rate-limited' });
     return;
   }
 
@@ -1105,7 +1105,7 @@ app.get('/api/market/tradeflow', async (req, res) => {
     if (r.status === 429 || r.status === 418) {
       const retryAfter = Number(r.headers.get('Retry-After') || '30');
       binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
-      res.status(503).json({ error: 'Binance tradeflow temporarily rate-limited' });
+      res.status(503).json({ error: 'Blackmoney tradeflow temporarily rate-limited' });
       return;
     }
     if (r.status === 400) {
@@ -1114,12 +1114,12 @@ app.get('/api/market/tradeflow', async (req, res) => {
       return;
     }
     if (!r.ok) {
-      res.status(r.status).json({ error: `Binance aggTrades HTTP ${r.status}` });
+      res.status(r.status).json({ error: `Blackmoney tradeflow HTTP ${r.status}` });
       return;
     }
     const trades = await safeParseJson<Array<{ p: string; q: string; m: boolean; T: number }>>(
       r,
-      'Binance aggTrades'
+      'Blackmoney aggTrades'
     );
     let buyerQuote = 0;
     let sellerQuote = 0;
@@ -1199,9 +1199,9 @@ app.post('/api/analysis/explain', async (req, res) => {
       'Your ONLY job is to translate verified, deterministic mathematical output from the BLACKMONEY strategy engine into clear, plain-English technical analysis for traders and non-technical users.',
       'STRATEGY STRUCTURE:',
       '- The anchor channel is ALWAYS the PREVIOUS completed directional channel (mainChannel), with Fibonacci fitted from Peak to Bottom.',
-      '- If Previous Channel is BEARISH: holding above Main 23.61% & Forming 23.61% keeps Long bias active toward 100% Peak. If price breaks below Forming 23.61% & Main 23.61%: if Forming Pool is healthy (>30%), advise AVOID SHORT until pool drains <=30% or Forming Lower Band breaks with Net Sell leading. If Forming Pool drains <=30% toward 0%, execute a very short-term risky counter-trade Short targeting ONLY the Forming Lower Band; once hit, target is completed—watch bullish reversal/accumulation, or bearish revival toward Main 0% if Forming Lower Band breaks down with Net Sell leading (Long invalid until buyers lead).',
+      '- If Previous Channel is BEARISH: holding above Main 23.61% & Forming 23.61% keeps Long direction active toward 100% Peak. If price breaks below Forming 23.61% & Main 23.61%: if Forming Pool is healthy (>30%), advise AVOID SHORT until pool drains <=30% or Forming Lower Band breaks with Net Sell leading. If Forming Pool drains <=30% toward 0%, execute a very short-term risky counter-trade Short targeting ONLY the Forming Lower Band; once hit, target is completed—watch bullish reversal/accumulation, or bearish revival toward Main 0% if Forming Lower Band breaks down with Net Sell leading (Long invalid until buyers lead).',
       '- If Previous Channel is BULLISH: mirror rules symmetrically around Main 23.61%, Forming 23.61%, Bearish Pool (>30% avoid long / <=30% risky counter-long toward Forming Upper Band), and Forming Upper Band breakout with Net Buy leading.',
-      '- Highlight MISSED ENTRY whenever a move has already traveled most of the distance toward its target so users do not chase late entries. Never use "Waiting Mode" or "2 Scenarios" phrasing.',
+      '- Highlight MISSED ENTRY whenever a move has already traveled most of the distance toward its target so users do not chase late entries. Never use "Waiting Mode", "2 Scenarios", or "bias" phrasing.',
       'CRITICAL RULES:',
       '1. NEVER invent, alter, or override prices, trends, Fibonacci levels, 23.61% zone bounds, channel quality, volumePool percentages, or signal statuses. Always repeat the exact values provided.',
       '2. NEVER claim guaranteed accuracy, guaranteed profits, or arbitrary confidence percentages.',
@@ -1752,7 +1752,7 @@ async function run15mPoolScan(forceFreshCandles: boolean): Promise<PoolScannerRe
         const alertMessage = allConditionsMet
           ? `${symMeta.baseAsset}/USDT met all BLACKMONEY 15M conditions (${pool.absorptionPct.toFixed(1)}% pool, confirmed trigger close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
           : alert?.advanceBrief ||
-            `${dirWord} bias active on 15M with ${pool.absorptionPct.toFixed(1)}% pool health. Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}.`;
+            `${dirWord} setup active on 15M with ${pool.absorptionPct.toFixed(1)}% pool health. Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}.`;
 
         const item: PoolScannerItem = {
           symbol: symMeta.symbol,

@@ -18,6 +18,8 @@ import {
   type AuthSessionResponse,
   type PublicAuthUser,
 } from '../services/AuthService';
+import { formatCleanError } from '../utils/errorMessage';
+import { NoticeBanner } from './NoticeBanner';
 
 interface AdvanceModePageProps {
   user: PublicAuthUser;
@@ -54,13 +56,13 @@ export function AdvanceModePage({
     setSuccessMsg(null);
 
     if (!token) {
-      setErrorMsg('Session expired. Please sign in again.');
+      setErrorMsg('Session expired. Sign in again.');
       return;
     }
 
     const code = accessCode.trim();
     if (code.length < 4 || code.length > 64) {
-      setErrorMsg('Access Code must be 4–64 characters.');
+      setErrorMsg('Enter a valid 4–64 character code.');
       return;
     }
 
@@ -72,9 +74,9 @@ export function AdvanceModePage({
       });
       setAccessCode('');
       onSessionUpdated(res);
-      setSuccessMsg('Advance Mode activated. All features are now unlocked.');
+      setSuccessMsg('Advance Mode active.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Invalid Access Code.');
+      setErrorMsg(formatCleanError(err, 'Invalid access code.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -249,23 +251,9 @@ export function AdvanceModePage({
           </div>
         ) : (
           <form onSubmit={handleActivateSubmit} className="p-4 space-y-3 bg-[#10141B]" noValidate>
-            {errorMsg && (
-              <div
-                role="alert"
-                className="px-3 py-2 rounded-lg bg-[#F6465D]/10 border border-[#F6465D]/35 text-xs text-[#FF8A9B]"
-              >
-                {errorMsg}
-              </div>
-            )}
+            {errorMsg && <NoticeBanner tone="error" message={errorMsg} />}
 
-            {successMsg && (
-              <div
-                role="status"
-                className="px-3 py-2 rounded-lg bg-[#0ECB81]/10 border border-[#0ECB81]/35 text-xs text-[#34D399]"
-              >
-                {successMsg}
-              </div>
-            )}
+            {successMsg && <NoticeBanner tone="success" message={successMsg} />}
 
             <div className="recessed-well rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-3">
               <div className="text-xs text-[#B7BDC6]">

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   BarChart2,
   BookOpen,
   CheckCircle2,
@@ -94,6 +95,7 @@ import {
   getMsUntilNextUtcReset,
   getUtcDayKey,
 } from './utils/formatters';
+import { formatCleanError } from './utils/errorMessage';
 
 const CLEAN_PUBLIC_OVERLAYS: OverlayVisibility = {
   mainChannel: false,
@@ -112,11 +114,11 @@ function getPublicSignalLabel(
     case 'CONFIRMED_LONG':
     case 'WATCH_LONG':
     case 'FORMING_BREAK_BULLISH_REVIVED':
-      return 'Bullish Bias · Upward';
+      return 'Bullish Trend · Upward';
     case 'CONFIRMED_SHORT':
     case 'WATCH_SHORT':
     case 'FORMING_BREAK_BEARISH_REVIVED':
-      return 'Bearish Bias · Downward';
+      return 'Bearish Trend · Downward';
     case 'COUNTER_LONG_RISKY':
       return 'Counter Move · Bounce';
     case 'COUNTER_SHORT_RISKY':
@@ -475,7 +477,7 @@ export default function App() {
       const res = await MarketDataService.fetchVerifiedSymbols(true);
       mergeVerifiedSymbols(res.symbols);
     } catch (err) {
-      setSymbolError(err instanceof Error ? err.message : 'Unable to load markets');
+      setSymbolError(formatCleanError(err, 'Markets unavailable.'));
     } finally {
       setIsLoadingSymbols(false);
     }
@@ -675,8 +677,9 @@ export default function App() {
       symbol: selectedSymbol,
       timeframe,
       severity: 'WAIT',
+      kind: 'ERROR',
       title: 'Session Expired',
-      message: 'Please sign in again to sync saved setups and scanner.',
+      message: 'Sign in again to continue.',
     });
   }, [handleSignOut, pushAlertToast, selectedSymbol, timeframe]);
 
@@ -710,7 +713,7 @@ export default function App() {
           handleSessionExpired();
           return;
         }
-        setProfileError(err instanceof Error ? err.message : 'Unable to load profile data.');
+        setProfileError(formatCleanError(err, 'Unable to load profile.'));
       } finally {
         setProfileLoading(false);
       }
@@ -1030,11 +1033,7 @@ export default function App() {
         }
       } catch (err) {
         if (activeRunIdRef.current !== runId) return;
-        setChartError(
-          err instanceof Error
-            ? err.message
-            : `Unable to load real market data for ${sym} (${tf}).`
-        );
+        setChartError(formatCleanError(err, 'Market feed unavailable.'));
         setConnectionStatus('ERROR');
         setConnectionDetail('Market data request failed');
         setIsLoadingChart(false);
@@ -1200,8 +1199,9 @@ export default function App() {
           symbol: selectedSymbol,
           timeframe,
           severity: 'WAIT',
+          kind: 'NOTICE',
           title: 'Locked Until 00:00 UTC',
-          message: `${selectedSymbol} (${timeframe.toUpperCase()}) stays locked until UTC reset (${utcResetCountdown}).`,
+          message: `${selectedSymbol} ${timeframe.toUpperCase()} resets in ${utcResetCountdown}.`,
         });
         return;
       }
@@ -1211,8 +1211,9 @@ export default function App() {
           symbol: selectedSymbol,
           timeframe,
           severity: 'WAIT',
-          title: 'Sign In to Analyze',
-          message: 'Create a free account or sign in to use 1-credit analyses & daily check-in.',
+          kind: 'NOTICE',
+          title: 'Sign In Required',
+          message: 'Sign in to analyze.',
         });
         setAccessModalTab(referralCodeFromUrl ? 'signup' : 'login');
         setAccessModalOpen(true);
@@ -1244,8 +1245,9 @@ export default function App() {
             symbol: selectedSymbol,
             timeframe,
             severity: 'WAIT',
+            kind: 'NOTICE',
             title: 'Locked Until 00:00 UTC',
-            message: err.message,
+            message: formatCleanError(err, 'Pair locked until UTC reset.'),
           });
           return;
         }
@@ -1253,8 +1255,9 @@ export default function App() {
           symbol: selectedSymbol,
           timeframe,
           severity: 'WAIT',
+          kind: 'ERROR',
           title: 'Analyze Unavailable',
-          message: err instanceof Error ? err.message : 'Could not verify credit balance.',
+          message: formatCleanError(err, 'Could not verify credits.'),
         });
         return;
       }
@@ -1419,8 +1422,9 @@ export default function App() {
         symbol: updated.symbol,
         timeframe: updated.timeframe,
         severity: 'CONFIRMED',
-        title: `${updated.timeframe.toUpperCase()} Target Reached`,
-        message: `${updated.setupDirection} target locked${gainStr}. Timeframe paused for next choice.`,
+        kind: 'SIGNAL',
+        title: 'Target Reached',
+        message: `${updated.setupDirection} target locked${gainStr}.`,
       });
     }
     void persistTrackedRecord(updated, false);
@@ -1507,6 +1511,7 @@ export default function App() {
         symbol: selectedSymbol,
         timeframe,
         severity: liveAlert.severity,
+        kind: 'SIGNAL',
         title: liveAlert.toastTitle,
         message: liveAlert.toastMessage,
       });
@@ -1545,9 +1550,7 @@ export default function App() {
           return;
         }
         if (!silent || !scannerDataRef.current) {
-          setScannerError(
-            err instanceof Error ? err.message : 'Unable to scan 15M Pool Health opportunities.'
-          );
+          setScannerError(formatCleanError(err, '15M scan unavailable.'));
         }
       } finally {
         setScannerLoading(false);
@@ -1804,7 +1807,7 @@ export default function App() {
       }
     >
       {/* Top Bar */}
-      <header className="h-14 px-2.5 slab-surface rounded-xl flex items-center justify-between gap-1.5 shrink-0">
+      <header className="h-14 px-3 slab-surface rounded-xl flex items-center justify-between gap-2 shrink-0">
         {/* Zone 1: Brand Wordmark & Markets Drawer */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -1943,7 +1946,7 @@ export default function App() {
           {!isFullChart && !guideOpen && authUser && (
             <nav
               aria-label="Workspace Views"
-              className="slab-surface rounded-xl h-12 px-2.5 flex items-center justify-between gap-2 shrink-0 flex-nowrap"
+              className="slab-surface rounded-xl h-12 px-3 flex items-center justify-between gap-2 shrink-0 flex-nowrap"
             >
               <div className="flex items-center recessed-well p-1 rounded-lg gap-0.5 shrink-0">
                 <button
@@ -2159,7 +2162,8 @@ export default function App() {
                       )}
                     </div>
                     <div className="text-[11px] font-mono text-[#848E9C]" title={connectionDetail}>
-                      {provider} · <span className={connColor}>{connLabel}</span>
+                      {provider === 'Binance' ? 'Blackmoney' : provider} ·{' '}
+                      <span className={connColor}>{connLabel}</span>
                     </div>
                   </div>
 
@@ -2370,8 +2374,22 @@ export default function App() {
             </div>
 
             {fallbackNotice && (
-              <div className="px-4 py-1.5 bg-[#F0B90B]/10 border-b border-[#F0B90B]/25 text-xs text-[#FCD535]">
-                {fallbackNotice}
+              <div
+                role="status"
+                className="px-4 py-2 bg-[#F0B90B]/10 border-b border-[#F0B90B]/25 text-xs text-[#FCD535] flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
+                  <span className="truncate">{fallbackNotice}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFallbackNotice(null)}
+                  aria-label="Dismiss notice"
+                  className="p-0.5 rounded text-[#F0B90B] hover:text-[#FCD535] cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
 
@@ -2423,20 +2441,26 @@ export default function App() {
                 />
 
                 {chartError && (
-                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center space-y-3 chart-stage-lighting">
-                    <AlertCircle className="w-8 h-8 text-rose-600" />
-                    <div className="text-sm font-medium text-slate-800">
-                      Market Data Unavailable
+                  <div className="absolute inset-0 z-20 flex items-center justify-center p-6 bg-[#0B0E11]/95 backdrop-blur-sm">
+                    <div className="w-full max-w-xs bg-[#14181F] border border-[#2B3139] rounded-xl p-5 text-center space-y-3 shadow-[0_24px_48px_-16px_rgba(0,0,0,0.85)]">
+                      <div className="w-9 h-9 rounded-lg bg-[#F6465D]/12 border border-[#F6465D]/30 flex items-center justify-center mx-auto">
+                        <AlertCircle className="w-4 h-4 text-[#F6465D]" />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-sm font-display font-bold text-[#EAECEF]">
+                          Market Feed Unavailable
+                        </div>
+                        <p className="text-xs text-[#848E9C] leading-snug">{chartError}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void loadMarketChart(selectedSymbol, timeframe, true)}
+                        className="tactile-cta h-8 px-4 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Retry</span>
+                      </button>
                     </div>
-                    <p className="text-xs text-slate-500 max-w-md">{chartError}</p>
-                    <button
-                      type="button"
-                      onClick={() => void loadMarketChart(selectedSymbol, timeframe, true)}
-                      className="tactile-key px-4 py-2 text-xs font-medium text-[#EAECEF] rounded-lg flex items-center gap-2 cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 text-[#F0B90B]" />
-                      Retry
-                    </button>
                   </div>
                 )}
 

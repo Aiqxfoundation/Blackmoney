@@ -30,6 +30,8 @@ import {
   type UserProfileResponse,
 } from '../services/AuthService';
 import { formatTimestampUTC } from '../utils/formatters';
+import { formatCleanError } from '../utils/errorMessage';
+import { NoticeBanner } from './NoticeBanner';
 
 export type ProfileTab = 'TASKS' | 'TEAM' | 'REWARDS' | 'BALANCE';
 
@@ -181,7 +183,7 @@ export function ProfilePage({
     } catch (err) {
       setFeedback({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Unable to complete action.',
+        text: formatCleanError(err, 'Unable to complete action.'),
       });
     } finally {
       setBusyAction(null);
@@ -198,7 +200,7 @@ export function ProfilePage({
       async () => {
         await onRequestVerification();
       },
-      'Verification request submitted. Next request unlocks after 24 hours.'
+      'Verification submitted. Next request in 24h.'
     );
   };
 
@@ -371,25 +373,11 @@ export function ProfilePage({
 
       {/* Inline Feedback Banner */}
       {(error || feedback) && (
-        <div
-          role={error || feedback?.kind === 'error' ? 'alert' : 'status'}
-          className={`px-3.5 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
-            error || feedback?.kind === 'error'
-              ? 'bg-[#F6465D]/10 border-[#F6465D]/35 text-[#FF8A9B]'
-              : 'bg-[#0ECB81]/10 border-[#0ECB81]/35 text-[#34D399]'
-          }`}
-        >
-          <span className="truncate">{error || feedback?.text}</span>
-          {feedback && (
-            <button
-              type="button"
-              onClick={() => setFeedback(null)}
-              className="text-[11px] opacity-80 hover:opacity-100 underline cursor-pointer shrink-0"
-            >
-              Close
-            </button>
-          )}
-        </div>
+        <NoticeBanner
+          tone={error || feedback?.kind === 'error' ? 'error' : 'success'}
+          message={error || feedback?.text || ''}
+          onDismiss={feedback && !error ? () => setFeedback(null) : undefined}
+        />
       )}
 
       {/* 2. Advance Mode Card */}
@@ -534,9 +522,10 @@ export function ProfilePage({
           ) : (
             <div className="p-3.5 space-y-2.5">
               {verificationStatus === 'REJECTED' && (
-                <div className="rounded-lg border border-[#F6465D]/35 bg-[#F6465D]/10 px-3 py-1.5 text-xs text-[#FF8A9B]">
-                  Verification Declined: {verificationNote || 'Account details did not match.'}
-                </div>
+                <NoticeBanner
+                  tone="error"
+                  message={`Declined: ${verificationNote || 'Details did not match.'}`}
+                />
               )}
 
               <div className="flex items-center justify-between gap-3">

@@ -252,7 +252,7 @@ function resolvePublicBrief(
     case 'WATCH_LONG':
     case 'FORMING_BREAK_BULLISH_REVIVED':
       return {
-        title: 'Bullish Bias',
+        title: 'Bullish Trend',
         tag: code === 'WATCH_LONG' ? 'Building' : 'Confirmed',
         summary: `Buyers lead on ${tfLabel} while support holds.`,
       };
@@ -260,7 +260,7 @@ function resolvePublicBrief(
     case 'WATCH_SHORT':
     case 'FORMING_BREAK_BEARISH_REVIVED':
       return {
-        title: 'Bearish Bias',
+        title: 'Bearish Trend',
         tag: code === 'WATCH_SHORT' ? 'Building' : 'Confirmed',
         summary: `Sellers lead on ${tfLabel} while resistance holds.`,
       };
@@ -541,9 +541,9 @@ function computePublicMetrics(
 
   const shiftTrigger =
     alertState.chartDirection === 'UP'
-      ? 'Close below support shifts bias to Wait.'
+      ? 'Close below support shifts setup to Wait.'
       : alertState.chartDirection === 'DOWN'
-      ? 'Reclaim with buying shifts bias to Wait.'
+      ? 'Reclaim with buying shifts setup to Wait.'
       : 'Close outside range sets next direction.';
 
   return {
@@ -762,7 +762,7 @@ export function MarketSummaryBox({
             <div className="grid grid-cols-3 divide-x divide-[#2B3139] bg-[#14181F] text-xs">
               <div className="px-3.5 py-3 space-y-1">
                 <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-                  Signal Bias
+                  Signal
                 </div>
                 <div className={`font-display font-bold text-sm ${theme.verdictColor}`}>
                   {alertState.publicDecisionLabel}

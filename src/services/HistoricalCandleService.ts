@@ -113,7 +113,7 @@ export class HistoricalCandleService {
         );
         if (!bRes.ok) {
           if (allCandles.length > 0) break;
-          throw new Error(`Binance Vision HTTP ${bRes.status}`);
+          throw new Error(`Blackmoney feed HTTP ${bRes.status}`);
         }
         const rawRows = await safeReadJson<
           Array<[number, string, string, string, string, string, number, string, number, string, string, string]>
@@ -156,7 +156,7 @@ export class HistoricalCandleService {
       this.setBoundedCache(key, data);
       return data;
     } catch (directErr) {
-      const directMsg = directErr instanceof Error ? directErr.message : 'Direct Binance error';
+      const directMsg = directErr instanceof Error ? directErr.message : 'Blackmoney feed error';
       throw new Error(`Market data unavailable (${backendErrorMsg || directMsg})`);
     }
   }

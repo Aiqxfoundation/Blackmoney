@@ -3,6 +3,8 @@ import type {
   BlackmoneyPhase,
   BlackmoneyStrategyContext,
   Candle,
+  DetectedChannel,
+  FibonacciResult,
   FibOrientationMode,
   MarketProvider,
   MultiTimeframeResult,
@@ -67,6 +69,102 @@ function defaultBlackmoneyContext(): BlackmoneyStrategyContext {
   };
 }
 
+interface TracedRecentChannelResult {
+  fib: FibonacciResult;
+  channel: DetectedChannel;
+}
+
+/**
+ * Traces the most recent active channel when an asset has sold off or extended so far
+ * that Main 23.61% sits >22% away from live price. Preserves the exact fresh strategy
+ * whenever Main 23.61% is reasonably close.
+ */
+function traceRecentChannelFib(
+  candles: Candle[],
+  timeframe: Timeframe,
+  currentPrice: number,
+  mainDistPct: number
+): TracedRecentChannelResult | null {
+  if (candles.length < 28 || currentPrice <= 0) return null;
+
+  const closed = candles.filter((c) => c.isClosed);
+  const source = closed.length >= 28 ? closed : candles;
+
+  const sliceSizesByTf: Record<Timeframe, number[]> = {
+    '1d': [150, 90, 52],
+    '4h': [320, 180, 96],
+    '1h': [360, 200, 110],
+    '15m': [360, 200, 120],
+    '5m': [360, 200, 120],
+    '1m': [420, 240, 120],
+  };
+
+  const candidateWindows = sliceSizesByTf[timeframe] ?? [300, 160, 90];
+  let best: { result: TracedRecentChannelResult; distPct: number; score: number } | null = null;
+
+  for (const winLen of candidateWindows) {
+    if (source.length < Math.min(28, winLen)) continue;
+    const recentSlice = source.length > winLen ? source.slice(-winLen) : source;
+    const detected = ChannelDetectionEngine.detectAllChannels(recentSlice, timeframe);
+
+    const candidates: Array<{ ch: DetectedChannel; tierBonus: number }> = [];
+    if (
+      detected.secondaryChannel &&
+      detected.secondaryChannel.endIndex - detected.secondaryChannel.startIndex >= 10
+    ) {
+      candidates.push({ ch: detected.secondaryChannel, tierBonus: 0.04 });
+    }
+    if (
+      detected.mainChannel &&
+      detected.mainChannel.endIndex - detected.mainChannel.startIndex >= 12
+    ) {
+      candidates.push({ ch: detected.mainChannel, tierBonus: 0.02 });
+    }
+
+    for (const { ch, tierBonus } of candidates) {
+      const baseFib = FibonacciEngine.calculate(ch, candles, HARDCODED_STRATEGY_FIB_MODE);
+      if (baseFib && baseFib.fib2361 > 0) {
+        const distPct = Math.abs(baseFib.fib2361 - currentPrice) / currentPrice;
+        const spanPct = (baseFib.topPrice - baseFib.bottomPrice) / currentPrice;
+        if (spanPct >= 0.02 && distPct < mainDistPct * 0.78) {
+          const taggedFib: FibonacciResult = {
+            ...baseFib,
+            sourceChannelTier: 'FORMING',
+            anchorHighTime: ch.startTime,
+            anchorLowTime: ch.endTime,
+          };
+          const qualityBonus = ch.quality === 'REJECTED' ? -0.08 : tierBonus;
+          const score = -distPct + qualityBonus;
+          if (!best || score > best.score) {
+            best = { result: { fib: taggedFib, channel: ch }, distPct, score };
+          }
+        }
+      }
+
+      if (ch.direction === 'BEARISH' || ch.direction === 'BULLISH') {
+        const touchLegMode = ch.direction === 'BEARISH' ? 'BEARISH_LEG' : 'BULLISH_LEG';
+        const touchFib = FibonacciEngine.calculateFormingTouchLeg(ch, recentSlice, touchLegMode);
+        if (touchFib && touchFib.fib2361 > 0) {
+          const distPct = Math.abs(touchFib.fib2361 - currentPrice) / currentPrice;
+          const spanPct = (touchFib.topPrice - touchFib.bottomPrice) / currentPrice;
+          if (spanPct >= 0.02 && distPct < mainDistPct * 0.78) {
+            const score = -distPct + (ch.quality === 'REJECTED' ? -0.08 : 0.01);
+            if (!best || score > best.score) {
+              best = { result: { fib: touchFib, channel: ch }, distPct, score };
+            }
+          }
+        }
+      }
+    }
+
+    if (best && best.distPct <= 0.22 && best.result.channel.quality !== 'REJECTED') {
+      break;
+    }
+  }
+
+  return best ? best.result : null;
+}
+
 export class StrategyValidationEngine {
   /**
    * BLACKMONEY Deterministic Strategy Engine:
@@ -129,8 +227,21 @@ export class StrategyValidationEngine {
         formingBarCount >= 12
     );
 
+    const distToMain2361Pct =
+      fibonacci && currentPrice > 0
+        ? Math.abs(fibonacci.fib2361 - currentPrice) / currentPrice
+        : 0;
+    const isMain2361TooFar = Boolean(
+      fibonacci &&
+        currentPrice > 0 &&
+        (distToMain2361Pct > 0.22 ||
+          (trend === 'BEARISH' && fibonacci.fib2361 > currentPrice * 1.22) ||
+          (trend === 'BULLISH' && fibonacci.fib2361 < currentPrice * 0.78))
+    );
+
     let extraFibonacci = null as ReturnType<typeof FibonacciEngine.calculateFormingTouchLeg>;
     let extraFibFromMainChannel = false;
+    let tracedRecentChannel: DetectedChannel | null = null;
     if (isLongTermChannelFrame && previousChannel && previousChannel.quality !== 'REJECTED') {
       const prevSpan = Math.max(previousChannel.channelSwingHigh - previousChannel.channelSwingLow, 0);
 
@@ -149,6 +260,7 @@ export class StrategyValidationEngine {
         } else if (
           trend === 'BEARISH' &&
           (formingTrend === 'BULLISH' ||
+            formingTrend === 'SIDEWAYS' ||
             (minorChannel && minorChannel.direction === 'BULLISH' && minorChannel.quality !== 'REJECTED'))
         ) {
           extraFibonacci = FibonacciEngine.calculateFormingTouchLeg(
@@ -183,6 +295,24 @@ export class StrategyValidationEngine {
           previousChannel.lowerEndPrice < mainTouchLeg.topPrice
         ) {
           extraFibonacci = mainTouchLeg;
+          extraFibFromMainChannel = true;
+        }
+      }
+    }
+
+    // Apply recent-channel tracing only when Main 23.61% is too far away (>22%, e.g. deeply sold coins)
+    // and no active Extra Fib already sits within <=22%; otherwise preserve the exact fresh strategy.
+    const extraDistPct =
+      extraFibonacci && currentPrice > 0
+        ? Math.abs(extraFibonacci.fib2361 - currentPrice) / currentPrice
+        : Infinity;
+    if (isMain2361TooFar && (!extraFibonacci || extraDistPct > 0.22)) {
+      const traced = traceRecentChannelFib(candles, timeframe, currentPrice, distToMain2361Pct);
+      if (traced) {
+        const tracedDistPct = Math.abs(traced.fib.fib2361 - currentPrice) / currentPrice;
+        if (!extraFibonacci || tracedDistPct < extraDistPct * 0.85) {
+          extraFibonacci = traced.fib;
+          tracedRecentChannel = traced.channel;
           extraFibFromMainChannel = true;
         }
       }
@@ -328,11 +458,24 @@ export class StrategyValidationEngine {
         ? formingNetSigned > 0
         : volume.buyingConfirmed;
 
+      let recentBuyVol = 0;
+      let recentSellVol = 0;
+      for (const rc of closed.slice(-4)) {
+        const rv = Number.isFinite(rc.volume) && rc.volume > 0 ? rc.volume : 0;
+        if (rc.close >= rc.open) recentBuyVol += rv;
+        else recentSellVol += rv;
+      }
+      const recentNetSellLeading =
+        recentSellVol > recentBuyVol && Boolean(lastClosed && lastClosed.close < lastClosed.open);
+      const recentNetBuyLeading =
+        recentBuyVol > recentSellVol && Boolean(lastClosed && lastClosed.close >= lastClosed.open);
+
       if (trend === 'BEARISH') {
         // PREVIOUS CHANNEL IS BEARISH:
         // Peak = 100% (topPrice), Bottom = 0% (bottomPrice), Main 23.61% = Bottom + 0.2361 * (Peak - Bottom)
         const counterBullishForming =
           formingTrend === 'BULLISH' ||
+          formingTrend === 'SIDEWAYS' ||
           (minorChannel && minorChannel.direction === 'BULLISH' && minorChannel.quality !== 'REJECTED');
 
         const bullishPoolHoldsOver30 =
@@ -351,48 +494,72 @@ export class StrategyValidationEngine {
         const aboveBoth2361 = aboveMain2361 && aboveForming2361;
         const belowBoth2361 = belowMain2361 && (!formingFibonacci || belowForming2361);
 
-        if (isLongTermChannelFrame && extraFibonacci && extraFibFromMainChannel) {
+        if (extraFibonacci && extraFibFromMainChannel) {
           const xFib = extraFibonacci;
           const x2361 = xFib.fib2361;
           const xSpan = Math.max(xFib.topPrice - xFib.bottomPrice, currentPrice * 0.005);
+          const xBandChannel = tracedRecentChannel ?? previousChannel;
           const xTol = Math.min(
             currentPrice * 0.03,
-            Math.max(xSpan * 0.035, currentPrice * 0.004)
+            Math.max(xBandChannel.widthPrice * 0.08, xSpan * 0.035, currentPrice * 0.004)
           );
           const htfUpper =
-            Number.isFinite(previousChannel.upperEndPrice) &&
-            previousChannel.upperEndPrice > xFib.bottomPrice &&
-            previousChannel.upperEndPrice <= xFib.topPrice * 1.08
-              ? previousChannel.upperEndPrice
+            Number.isFinite(xBandChannel.upperEndPrice) &&
+            xBandChannel.upperEndPrice > xFib.bottomPrice &&
+            xBandChannel.upperEndPrice <= xFib.topPrice * 1.08
+              ? xBandChannel.upperEndPrice
               : xFib.topPrice;
           const htfLower =
-            Number.isFinite(previousChannel.lowerEndPrice) &&
-            previousChannel.lowerEndPrice > 0 &&
-            previousChannel.lowerEndPrice < htfUpper &&
-            previousChannel.lowerEndPrice >= xFib.bottomPrice * 0.92
-              ? previousChannel.lowerEndPrice
+            Number.isFinite(xBandChannel.lowerEndPrice) &&
+            xBandChannel.lowerEndPrice > 0 &&
+            xBandChannel.lowerEndPrice < htfUpper &&
+            xBandChannel.lowerEndPrice >= xFib.bottomPrice * 0.92
+              ? xBandChannel.lowerEndPrice
               : xFib.bottomPrice;
           blackmoney.formingUpperBand = htfUpper;
           blackmoney.formingLowerBand = htfLower;
 
-          const htfUpperBroken = Boolean(
-            lastClosed &&
-              lastClosed.close > htfUpper + xTol * 0.35 &&
-              currentPrice > htfUpper &&
-              (formingNetBuyLeading || volume.buyingConfirmed)
+          const closedAboveHtfUpper = Boolean(
+            lastClosed && lastClosed.close > htfUpper + xTol * 0.12 && currentPrice > htfUpper
           );
-          const htfLowerBroken = Boolean(
-            lastClosed &&
-              lastClosed.close < htfLower - xTol * 0.35 &&
-              currentPrice < htfLower &&
-              (formingNetSellLeading || volume.sellingConfirmed)
+          const closedBelowHtfLower = Boolean(
+            lastClosed && lastClosed.close < htfLower - xTol * 0.12 && currentPrice < htfLower
           );
+          const htfUpperBroken =
+            closedAboveHtfUpper &&
+            (formingNetBuyLeading || volume.buyingConfirmed || recentNetBuyLeading);
+          const htfLowerBroken =
+            closedBelowHtfLower &&
+            (formingNetSellLeading || volume.sellingConfirmed || recentNetSellLeading);
 
-          const anchorTime = xFib.anchorHighTime ?? previousChannel.startTime;
-          const recentLowerTouchBars = candles.filter((c) => c.time >= anchorTime).slice(-8);
+          const isStrictBearishContinuation =
+            formingTrend === 'BEARISH' || xBandChannel.direction === 'BEARISH';
           const reachedHtfLowerBand =
-            currentPrice <= htfLower + xTol * 0.75 ||
-            recentLowerTouchBars.some((c) => c.low <= htfLower + xTol * 0.65);
+            !isStrictBearishContinuation &&
+            !closedBelowHtfLower &&
+            currentPrice >= htfLower - xTol * 0.25 &&
+            currentPrice <= htfLower + xTol * 0.45 &&
+            (!movingDown ||
+              Boolean(lastClosed && lastClosed.close >= lastClosed.open) ||
+              recentNetBuyLeading ||
+              volume.buyingConfirmed);
+
+          const validLongTarget =
+            htfUpper > x2361 * 1.005
+              ? htfUpper
+              : xFib.topPrice > x2361 * 1.005
+              ? xFib.topPrice
+              : fib2361 > x2361 * 1.005
+              ? fib2361
+              : fib100;
+          const validShortTarget =
+            htfLower < x2361 * 0.995
+              ? htfLower
+              : xFib.bottomPrice < x2361 * 0.995
+              ? xFib.bottomPrice
+              : fib0 < x2361 * 0.995
+              ? fib0
+              : Math.max(x2361 * 0.5, x2361 - Math.max(xSpan * 0.2361, xTol * 2));
 
           if (htfUpperBroken) {
             blackmoney.phase = 'FORMING_BREAK_BULLISH_REVIVED';
@@ -401,8 +568,21 @@ export class StrategyValidationEngine {
             blackmoney.avoidShort = true;
             blackmoney.counterTargetPrice = htfUpper;
 
+            const expansionLift = Math.max(
+              xBandChannel.widthPrice * 0.35,
+              (htfUpper - htfLower) * 0.35,
+              currentPrice * 0.03
+            );
             const targetMainZoneOrPeak =
-              fib2361 > htfUpper + span * 0.02 && currentPrice < fib2361 ? fib2361 : fib100;
+              tracedRecentChannel && isMain2361TooFar
+                ? xFib.topPrice > htfUpper + xTol * 0.5
+                  ? xFib.topPrice
+                  : htfUpper + expansionLift
+                : fib2361 > htfUpper + span * 0.02 && currentPrice < fib2361
+                ? fib2361
+                : fib100 > htfUpper + xTol * 0.5
+                ? fib100
+                : htfUpper + expansionLift;
             setupDirection = 'LONG';
             setupType = 'CONTINUATION';
             potentialEntry = htfUpper;
@@ -412,6 +592,8 @@ export class StrategyValidationEngine {
             targetLabel =
               targetMainZoneOrPeak === fib2361
                 ? 'Channel Upper Crossed + Volume · Target Main Entry Zone'
+                : tracedRecentChannel && isMain2361TooFar
+                ? 'Channel Upper Crossed + Volume · Bullish Target -> Recent High'
                 : 'Channel Upper Crossed + Volume · Bullish Momentum -> Main Peak';
             signalStatus =
               lastClosed && (bullishPoolStrong || (volume.buyingConfirmed && formingNetBuyLeading))
@@ -435,7 +617,7 @@ export class StrategyValidationEngine {
             blackmoney.counterTargetPrice = htfLower;
 
             const continuationDrop = Math.max(
-              previousChannel.widthPrice * 0.35,
+              xBandChannel.widthPrice * 0.35,
               (htfUpper - htfLower) * 0.35
             );
             const rawBreakTarget =
@@ -448,7 +630,7 @@ export class StrategyValidationEngine {
             suggestedStopLoss = Math.min(xFib.fib2361ZoneHigh, htfLower + xTol * 2);
             targetLabel = 'Channel Lower Broken + Volume · Bearish Continuation';
             signalStatus =
-              lastClosed && (volume.sellingConfirmed || formingNetSellLeading)
+              lastClosed && (volume.sellingConfirmed || formingNetSellLeading || recentNetSellLeading)
                 ? 'CONFIRMED'
                 : 'FORMING';
             invalidationWarning = `Long invalid until buyers lead — Channel lower band ($${formatPrice(
@@ -464,12 +646,12 @@ export class StrategyValidationEngine {
           } else if (currentPrice >= x2361) {
             blackmoney.phase = 'MAIN_TREND_LONG';
             blackmoney.avoidShort = true;
-            blackmoney.counterTargetPrice = htfUpper;
+            blackmoney.counterTargetPrice = validLongTarget;
 
             setupDirection = 'LONG';
             setupType = 'REVERSAL';
             potentialEntry = x2361;
-            primaryTarget = htfUpper;
+            primaryTarget = validLongTarget;
             suggestedStopLoss = Math.max(xFib.fib0 - xTol * 0.35, htfLower - xTol * 0.45);
             targetLabel = 'Reclaimed Key Trigger · Momentum Target -> Channel Upper Band';
             signalStatus =
@@ -478,13 +660,13 @@ export class StrategyValidationEngine {
                 lastClosed.close >= x2361 &&
                 volume.buyingConfirmed &&
                 movingUp &&
-                formingNetBuyLeading)
+                (formingNetBuyLeading || recentNetBuyLeading))
                 ? 'CONFIRMED'
                 : 'FORMING';
             blackmoney.moveProgressPct = computeMoveProgressPct(
               'LONG',
               x2361,
-              htfUpper,
+              validLongTarget,
               currentPrice
             );
             blackmoney.missedEntry = blackmoney.moveProgressPct >= 65;
@@ -499,36 +681,39 @@ export class StrategyValidationEngine {
             setupDirection = 'LONG';
             setupType = 'REVERSAL';
             potentialEntry = x2361;
-            primaryTarget = htfUpper;
+            primaryTarget = validLongTarget;
             suggestedStopLoss = htfLower - xTol * 0.45;
             targetLabel = 'Channel Lower Reached · Watch Reversal (or Volume Breakdown)';
             signalStatus = 'FORMING';
           } else {
             blackmoney.phase = 'MAIN_TREND_SHORT';
             blackmoney.avoidLong = true;
-            blackmoney.counterTargetPrice = htfLower;
+            blackmoney.counterTargetPrice = validShortTarget;
 
             setupDirection = 'SHORT';
             setupType = 'CONTINUATION';
             potentialEntry = x2361;
-            primaryTarget = htfLower;
-            suggestedStopLoss = Math.min(xFib.fib2361ZoneHigh + xTol * 0.3, htfUpper + xTol * 0.4);
+            primaryTarget = validShortTarget;
+            suggestedStopLoss =
+              htfUpper + xTol * 0.4 > x2361 * 1.0005
+                ? Math.min(xFib.fib2361ZoneHigh + xTol * 0.3, htfUpper + xTol * 0.4)
+                : Math.max(xFib.fib2361ZoneHigh + xTol * 0.3, x2361 + xTol * 0.5);
             targetLabel = 'Below Key Trigger · Short -> Channel Lower Band';
             signalStatus =
               lastClosed &&
               lastClosed.close <= x2361 &&
-              volume.sellingConfirmed &&
-              movingDown &&
-              formingNetSellLeading
+              (volume.sellingConfirmed || recentNetSellLeading) &&
+              movingDown
                 ? 'CONFIRMED'
                 : 'FORMING';
             blackmoney.moveProgressPct = computeMoveProgressPct(
               'SHORT',
               x2361,
-              htfLower,
+              validShortTarget,
               currentPrice
             );
-            blackmoney.missedEntry = blackmoney.moveProgressPct >= 70;
+            blackmoney.missedEntry =
+              blackmoney.moveProgressPct >= 70 || closedBelowHtfLower;
           }
         } else if (counterBullishForming && formingChannel && formingFibonacci && formingLowerBand !== null) {
           const formingSpan = Math.max(
@@ -552,7 +737,6 @@ export class StrategyValidationEngine {
               formPeakIdx = i;
             }
           }
-          const postPeakCandles = candles.slice(formPeakIdx + 1);
 
           const effectiveLowerBand =
             formingLowerBand < Math.min(fib2361, formingFibonacci.fib2361) * 0.998
@@ -560,20 +744,44 @@ export class StrategyValidationEngine {
               : Math.min(formingLowerBand, formingFibonacci.bottomPrice);
           blackmoney.formingLowerBand = effectiveLowerBand;
 
-          const formingLowerBroken = Boolean(
+          const closedBelowEffectiveLower = Boolean(
+            lastClosed &&
+              lastClosed.close < effectiveLowerBand - bandTol * 0.12 &&
+              currentPrice < effectiveLowerBand
+          );
+          const formingLowerBroken =
             hasMatureFormingChannel &&
-              lastClosed &&
-              lastClosed.close < effectiveLowerBand - bandTol * 0.35 &&
-              currentPrice < effectiveLowerBand &&
-              (formingNetSellLeading || volume.sellingConfirmed)
-          );
+            closedBelowEffectiveLower &&
+            (formingNetSellLeading || volume.sellingConfirmed || recentNetSellLeading);
 
-          const touchedLowerBandAfterPeak = postPeakCandles.some(
-            (c) => c.low <= effectiveLowerBand + bandTol * 0.5
-          );
+          const stillInLowerReactionZone =
+            !closedBelowEffectiveLower &&
+            currentPrice >= effectiveLowerBand - bandTol * 0.25 &&
+            currentPrice <=
+              Math.min(
+                Math.min(fib2361, formingFibonacci.fib2361),
+                effectiveLowerBand + Math.max(bandTol * 1.4, formingSpan * 0.2)
+              );
+          const lowerAtBar = (absIdx: number) => {
+            const projected =
+              formingChannel.lowerStartPrice +
+              formingChannel.slopePerBar * Math.max(0, absIdx - formStartIdx);
+            return formingChannel.slopePerBar >= 0
+              ? Math.max(formingFibonacci.bottomPrice * 0.92, Math.min(effectiveLowerBand, projected))
+              : Math.max(effectiveLowerBand, Math.min(formingFibonacci.topPrice, projected));
+          };
+          let touchedLowerBandAfterPeak = false;
+          if (stillInLowerReactionZone) {
+            const scanFrom = Math.max(formPeakIdx + 1, candles.length - 18);
+            for (let i = scanFrom; i < candles.length; i++) {
+              if (candles[i].low <= lowerAtBar(i) + bandTol * 0.4) {
+                touchedLowerBandAfterPeak = true;
+                break;
+              }
+            }
+          }
 
           if (
-            isLongTermChannelFrame &&
             extraFibonacci &&
             formingUpperBand !== null
           ) {
@@ -600,20 +808,24 @@ export class StrategyValidationEngine {
             blackmoney.formingLowerBand = htfLower;
             blackmoney.formingUpperBand = htfUpper;
 
-            const htfLowerBroken = Boolean(
+            const closedBelowHtfLower = Boolean(
               hasMatureFormingChannel &&
                 lastClosed &&
-                lastClosed.close < htfLower - xTol * 0.35 &&
-                currentPrice < htfLower &&
-                (formingNetSellLeading || volume.sellingConfirmed)
+                lastClosed.close < htfLower - xTol * 0.12 &&
+                currentPrice < htfLower
             );
-            const htfUpperBroken = Boolean(
+            const closedAboveHtfUpper = Boolean(
               hasMatureFormingChannel &&
                 lastClosed &&
-                lastClosed.close > htfUpper + xTol * 0.35 &&
-                currentPrice > htfUpper &&
-                (formingNetBuyLeading || volume.buyingConfirmed)
+                lastClosed.close > htfUpper + xTol * 0.12 &&
+                currentPrice > htfUpper
             );
+            const htfLowerBroken =
+              closedBelowHtfLower &&
+              (formingNetSellLeading || volume.sellingConfirmed || recentNetSellLeading);
+            const htfUpperBroken =
+              closedAboveHtfUpper &&
+              (formingNetBuyLeading || volume.buyingConfirmed || recentNetBuyLeading);
 
             const longTrigger = Math.max(x2361, formingFibonacci.fib2361);
             const shortTrigger = Math.min(x2361, formingFibonacci.fib2361);
@@ -625,11 +837,25 @@ export class StrategyValidationEngine {
               blackmoney.avoidLong = true;
               blackmoney.counterTargetPrice = htfLower;
 
+              const continuationDrop = Math.max(
+                formingChannel.widthPrice * 0.35,
+                (htfUpper - htfLower) * 0.35,
+                currentPrice * 0.03
+              );
+              const realisticBearBreakTarget =
+                fib0 < htfLower - xTol * 0.5
+                  ? fib0
+                  : xFib.bottomPrice < htfLower - xTol * 0.5
+                  ? xFib.bottomPrice
+                  : Math.max(htfLower * 0.25, htfLower - continuationDrop);
               setupDirection = 'SHORT';
               setupType = 'CONTINUATION';
               potentialEntry = htfLower;
-              primaryTarget = fib0;
-              suggestedStopLoss = Math.min(x2361, htfLower + xTol * 2);
+              primaryTarget = realisticBearBreakTarget;
+              suggestedStopLoss = Math.min(
+                x2361 > htfLower ? x2361 : htfLower + xTol * 2,
+                htfLower + xTol * 2
+              );
               targetLabel = 'Form Lower Broken + Volume · Bearish Revived -> Main 0%';
               signalStatus =
                 lastClosed && (volume.sellingConfirmed || formingNetSellLeading)
@@ -685,8 +911,16 @@ export class StrategyValidationEngine {
               // Above Extra 23.61% inside Forming Bullish Channel -> Bullish path toward Forming Upper Band (or Main Peak if 70%+ pool)
               blackmoney.phase = 'MAIN_TREND_LONG';
               blackmoney.avoidShort = true;
-              const bullTarget = bullishPoolStrong || htfUpper <= x2361 * 1.01 ? fib100 : htfUpper;
-              blackmoney.counterTargetPrice = htfUpper;
+              const fallbackUpperTarget =
+                htfUpper > x2361 * 1.005
+                  ? htfUpper
+                  : xFib.topPrice > x2361 * 1.005
+                  ? xFib.topPrice
+                  : fib2361 > x2361 * 1.005
+                  ? fib2361
+                  : fib100;
+              const bullTarget = bullishPoolStrong || htfUpper <= x2361 * 1.01 ? fib100 : fallbackUpperTarget;
+              blackmoney.counterTargetPrice = fallbackUpperTarget;
 
               setupDirection = 'LONG';
               setupType = 'REVERSAL';
@@ -703,7 +937,7 @@ export class StrategyValidationEngine {
                   lastClosed.close >= x2361 &&
                   volume.buyingConfirmed &&
                   movingUp &&
-                  formingNetBuyLeading)
+                  (formingNetBuyLeading || recentNetBuyLeading))
                   ? 'CONFIRMED'
                   : 'FORMING';
               blackmoney.moveProgressPct = computeMoveProgressPct(
@@ -739,45 +973,85 @@ export class StrategyValidationEngine {
               targetLabel = 'Pool Healthy (>30%) · Avoid Short Until Band Breaks';
               signalStatus = 'FORMING';
             } else {
+              const validHtfLowerTarget =
+                htfLower < shortTrigger * 0.995
+                  ? htfLower
+                  : xFib.bottomPrice < shortTrigger * 0.995
+                  ? xFib.bottomPrice
+                  : fib0;
               const progressToLower = computeMoveProgressPct(
                 'SHORT',
                 shortTrigger,
-                htfLower,
+                validHtfLowerTarget,
                 currentPrice
               );
               const reachedHtfLowerBand =
-                currentPrice <= htfLower + xTol * 0.65 ||
-                touchedLowerBandAfterPeak ||
-                progressToLower >= 85;
+                !closedBelowHtfLower &&
+                ((currentPrice <= validHtfLowerTarget + xTol * 0.65 &&
+                  currentPrice >= validHtfLowerTarget - xTol * 0.25) ||
+                  touchedLowerBandAfterPeak ||
+                  progressToLower >= 85);
 
               if (reachedHtfLowerBand) {
+                const validWatchTarget =
+                  htfUpper > x2361 * 1.005
+                    ? htfUpper
+                    : xFib.topPrice > x2361 * 1.005
+                    ? xFib.topPrice
+                    : fib2361 > x2361 * 1.005
+                    ? fib2361
+                    : fib100;
                 blackmoney.phase = 'COUNTER_TARGET_HIT_BULL_WATCH';
                 blackmoney.counterTargetCompleted = true;
                 blackmoney.missedEntry = true;
                 blackmoney.avoidShort = true;
-                blackmoney.counterTargetPrice = htfLower;
+                blackmoney.counterTargetPrice = validHtfLowerTarget;
                 blackmoney.moveProgressPct = Math.max(progressToLower, 100);
 
                 setupDirection = 'LONG';
                 setupType = 'REVERSAL';
                 potentialEntry = x2361;
-                primaryTarget = htfUpper;
+                primaryTarget = validWatchTarget;
                 suggestedStopLoss = htfLower - xTol * 0.45;
                 targetLabel = 'Form Lower Reached · Watch Reversal (or Volume Breakdown)';
                 signalStatus = 'FORMING';
+              } else if (closedBelowHtfLower) {
+                blackmoney.phase = 'MAIN_TREND_SHORT';
+                blackmoney.avoidLong = true;
+                blackmoney.counterTargetPrice = validHtfLowerTarget;
+                blackmoney.moveProgressPct = Math.max(progressToLower, 75);
+                blackmoney.missedEntry = true;
+
+                setupDirection = 'SHORT';
+                setupType = 'CONTINUATION';
+                potentialEntry = shortTrigger;
+                primaryTarget = fib0 < currentPrice ? fib0 : validHtfLowerTarget;
+                const shortSlCands = [
+                  xFib.fib2361ZoneHigh + xTol * 0.3,
+                  htfUpper + xTol * 0.4,
+                ].filter((v) => v > shortTrigger * 1.0005);
+                suggestedStopLoss =
+                  shortSlCands.length > 0 ? Math.min(...shortSlCands) : shortTrigger + xTol * 0.5;
+                targetLabel = 'Below Form Lower Band · Short -> Main 0%';
+                signalStatus = lastClosed && movingDown ? 'CONFIRMED' : 'FORMING';
               } else {
                 blackmoney.phase = 'COUNTER_SHORT_RISKY';
                 blackmoney.isRiskyCounterTrade = true;
                 blackmoney.poolDrainToZeroActive = true;
-                blackmoney.counterTargetPrice = htfLower;
+                blackmoney.counterTargetPrice = validHtfLowerTarget;
                 blackmoney.moveProgressPct = progressToLower;
                 blackmoney.missedEntry = progressToLower >= 55;
 
                 setupDirection = 'SHORT';
                 setupType = 'CONTINUATION';
                 potentialEntry = shortTrigger;
-                primaryTarget = htfLower;
-                suggestedStopLoss = Math.min(xFib.fib2361ZoneHigh + xTol * 0.3, htfUpper + xTol * 0.4);
+                primaryTarget = validHtfLowerTarget;
+                const riskySlCands = [
+                  xFib.fib2361ZoneHigh + xTol * 0.3,
+                  htfUpper + xTol * 0.4,
+                ].filter((v) => v > shortTrigger * 1.0005);
+                suggestedStopLoss =
+                  riskySlCands.length > 0 ? Math.min(...riskySlCands) : shortTrigger + xTol * 0.5;
                 targetLabel = 'Risky Short-Term · Target: Forming Lower Band';
                 signalStatus = 'FORMING';
               }
@@ -790,11 +1064,18 @@ export class StrategyValidationEngine {
             blackmoney.avoidLong = true;
             blackmoney.counterTargetPrice = effectiveLowerBand;
 
+            const breakDrop = Math.max(formingChannel.widthPrice * 0.35, formingSpan * 0.35, currentPrice * 0.02);
             setupDirection = 'SHORT';
             setupType = 'CONTINUATION';
             potentialEntry = effectiveLowerBand;
-            primaryTarget = fib0;
-            suggestedStopLoss = Math.min(zoneHigh + buffer, effectiveLowerBand + bandTol * 2);
+            primaryTarget =
+              fib0 < effectiveLowerBand - bandTol * 0.5
+                ? fib0
+                : Math.max(effectiveLowerBand * 0.25, effectiveLowerBand - breakDrop);
+            suggestedStopLoss = Math.min(
+              zoneHigh + buffer > effectiveLowerBand ? zoneHigh + buffer : effectiveLowerBand + bandTol * 2,
+              effectiveLowerBand + bandTol * 2
+            );
             targetLabel = 'Forming Band Broken + Net Sell · Bearish Revived -> Main 0%';
             signalStatus =
               lastClosed && (volume.sellingConfirmed || formingNetSellLeading)
@@ -889,16 +1170,22 @@ export class StrategyValidationEngine {
             } else {
               // Forming Pool drained <= 30% (toward 0% / sellers lead) -> Risky Short toward Forming Lower Band
               const shortTrigger = Math.min(fib2361, formingFibonacci.fib2361);
+              const validEffectiveLower =
+                effectiveLowerBand < shortTrigger * 0.995
+                  ? effectiveLowerBand
+                  : Math.min(effectiveLowerBand, formingFibonacci.bottomPrice);
               const progressToLower = computeMoveProgressPct(
                 'SHORT',
                 shortTrigger,
-                effectiveLowerBand,
+                validEffectiveLower,
                 currentPrice
               );
               const reachedLowerBand =
-                currentPrice <= effectiveLowerBand + bandTol * 0.65 ||
-                touchedLowerBandAfterPeak ||
-                progressToLower >= 85;
+                !closedBelowEffectiveLower &&
+                ((currentPrice <= validEffectiveLower + bandTol * 0.65 &&
+                  currentPrice >= validEffectiveLower - bandTol * 0.25) ||
+                  touchedLowerBandAfterPeak ||
+                  progressToLower >= 85);
 
               if (reachedLowerBand) {
                 // Counter-trade Short reached Forming Lower Band -> Target Completed & Watch Bullish Reversal
@@ -906,29 +1193,43 @@ export class StrategyValidationEngine {
                 blackmoney.counterTargetCompleted = true;
                 blackmoney.missedEntry = true;
                 blackmoney.avoidShort = true;
-                blackmoney.counterTargetPrice = effectiveLowerBand;
+                blackmoney.counterTargetPrice = validEffectiveLower;
                 blackmoney.moveProgressPct = Math.max(progressToLower, 100);
 
                 setupDirection = 'LONG';
                 setupType = 'REVERSAL';
                 potentialEntry = fib2361;
                 primaryTarget = fib100;
-                suggestedStopLoss = effectiveLowerBand - bandTol * 0.5;
+                suggestedStopLoss = validEffectiveLower - bandTol * 0.5;
                 targetLabel = 'Form Lower Hit · Look for Bullish Reversal (or Breakdown)';
                 signalStatus = 'FORMING';
+              } else if (closedBelowEffectiveLower) {
+                blackmoney.phase = 'MAIN_TREND_SHORT';
+                blackmoney.avoidLong = true;
+                blackmoney.counterTargetPrice = validEffectiveLower;
+                blackmoney.moveProgressPct = Math.max(progressToLower, 75);
+                blackmoney.missedEntry = true;
+
+                setupDirection = 'SHORT';
+                setupType = 'CONTINUATION';
+                potentialEntry = shortTrigger;
+                primaryTarget = fib0 < shortTrigger ? fib0 : validEffectiveLower;
+                suggestedStopLoss = zoneHigh + buffer;
+                targetLabel = 'Below Form Lower Band · Short -> Main Bottom';
+                signalStatus = lastClosed && movingDown ? 'CONFIRMED' : 'FORMING';
               } else {
                 // Active Risky Short-Term Counter-Trade toward Forming Lower Band
                 blackmoney.phase = 'COUNTER_SHORT_RISKY';
                 blackmoney.isRiskyCounterTrade = true;
                 blackmoney.poolDrainToZeroActive = true;
-                blackmoney.counterTargetPrice = effectiveLowerBand;
+                blackmoney.counterTargetPrice = validEffectiveLower;
                 blackmoney.moveProgressPct = progressToLower;
                 blackmoney.missedEntry = progressToLower >= 55;
 
                 setupDirection = 'SHORT';
                 setupType = 'CONTINUATION';
                 potentialEntry = shortTrigger;
-                primaryTarget = effectiveLowerBand;
+                primaryTarget = validEffectiveLower;
                 suggestedStopLoss = zoneHigh + buffer;
                 targetLabel = 'Risky Short-Term · Target: Forming Lower Band';
                 signalStatus =
@@ -949,9 +1250,10 @@ export class StrategyValidationEngine {
           }
         } else {
           // Bearish Main WITHOUT active counter-bullish Forming channel (e.g. Bearish Main + Bearish Forming)
+          const nearOrAboveMainEntry = currentPrice >= fib2361 * 0.94 || fibonacci.in2361Zone;
           if (
-            xxx.status === 'XXX_BULLISH_REVERSAL' ||
-            (fibonacci.crossed2361Upward && lastClosed && lastClosed.close >= zoneLow)
+            (xxx.status === 'XXX_BULLISH_REVERSAL' && (xxx.has2361Confirmation || nearOrAboveMainEntry)) ||
+            (fibonacci.crossed2361Upward && lastClosed && lastClosed.close >= zoneLow && nearOrAboveMainEntry)
           ) {
             blackmoney.phase = 'MAIN_TREND_LONG';
             blackmoney.avoidShort = true;
@@ -1001,13 +1303,23 @@ export class StrategyValidationEngine {
             // Aligned Bearish continuation below Main Entry
             blackmoney.phase = 'MAIN_TREND_SHORT';
             blackmoney.avoidLong = true;
-            blackmoney.longInvalidUntilBuyersLead = formingNetSellLeading;
+            blackmoney.longInvalidUntilBuyersLead = formingNetSellLeading || recentNetSellLeading;
 
-            const shortAnchor = formingFibonacci ? Math.min(fib2361, formingFibonacci.fib2361) : fib2361;
+            const formingShortValid =
+              formingFibonacci &&
+              formingFibonacci.fib2361 > fib0 * 1.005 &&
+              formingFibonacci.fib2361 < fib2361;
+            const shortAnchor = formingShortValid ? formingFibonacci!.fib2361 : fib2361;
+            const bearTarget =
+              currentPrice < fib0 && formingFibonacci && formingFibonacci.fib0 < fib0
+                ? formingFibonacci.fib0
+                : fib0 < shortAnchor
+                ? fib0
+                : Math.min(fib0, shortAnchor * 0.85);
             setupDirection = 'SHORT';
             setupType = 'CONTINUATION';
             potentialEntry = shortAnchor;
-            primaryTarget = fib0;
+            primaryTarget = bearTarget;
             suggestedStopLoss = zoneHigh + buffer;
             targetLabel = 'Sellers Lead Below Key Entry · Target Main Bottom';
             signalStatus =
@@ -1018,8 +1330,8 @@ export class StrategyValidationEngine {
 
             blackmoney.moveProgressPct = computeMoveProgressPct(
               'SHORT',
-              fib2361,
-              fib0,
+              shortAnchor,
+              bearTarget,
               currentPrice
             );
             blackmoney.missedEntry =
@@ -1050,48 +1362,72 @@ export class StrategyValidationEngine {
         const belowBoth2361 = belowMain2361 && belowForming2361;
         const aboveBoth2361 = aboveMain2361 && (!formingFibonacci || aboveForming2361);
 
-        if (isLongTermChannelFrame && extraFibonacci && extraFibFromMainChannel) {
+        if (extraFibonacci && extraFibFromMainChannel) {
           const xFib = extraFibonacci;
           const x2361 = xFib.fib2361;
           const xSpan = Math.max(xFib.topPrice - xFib.bottomPrice, currentPrice * 0.005);
+          const xBandChannel = tracedRecentChannel ?? previousChannel;
           const xTol = Math.min(
             currentPrice * 0.03,
-            Math.max(xSpan * 0.035, currentPrice * 0.004)
+            Math.max(xBandChannel.widthPrice * 0.08, xSpan * 0.035, currentPrice * 0.004)
           );
           const htfLower =
-            Number.isFinite(previousChannel.lowerEndPrice) &&
-            previousChannel.lowerEndPrice > 0 &&
-            previousChannel.lowerEndPrice < xFib.topPrice &&
-            previousChannel.lowerEndPrice >= xFib.bottomPrice * 0.92
-              ? previousChannel.lowerEndPrice
+            Number.isFinite(xBandChannel.lowerEndPrice) &&
+            xBandChannel.lowerEndPrice > 0 &&
+            xBandChannel.lowerEndPrice < xFib.topPrice &&
+            xBandChannel.lowerEndPrice >= xFib.bottomPrice * 0.92
+              ? xBandChannel.lowerEndPrice
               : xFib.bottomPrice;
           const htfUpper =
-            Number.isFinite(previousChannel.upperEndPrice) &&
-            previousChannel.upperEndPrice > htfLower &&
-            previousChannel.upperEndPrice <= xFib.topPrice * 1.08
-              ? previousChannel.upperEndPrice
+            Number.isFinite(xBandChannel.upperEndPrice) &&
+            xBandChannel.upperEndPrice > htfLower &&
+            xBandChannel.upperEndPrice <= xFib.topPrice * 1.08
+              ? xBandChannel.upperEndPrice
               : xFib.topPrice;
           blackmoney.formingLowerBand = htfLower;
           blackmoney.formingUpperBand = htfUpper;
 
-          const htfLowerBroken = Boolean(
-            lastClosed &&
-              lastClosed.close < htfLower - xTol * 0.35 &&
-              currentPrice < htfLower &&
-              (formingNetSellLeading || volume.sellingConfirmed)
+          const closedBelowHtfLower = Boolean(
+            lastClosed && lastClosed.close < htfLower - xTol * 0.12 && currentPrice < htfLower
           );
-          const htfUpperBroken = Boolean(
-            lastClosed &&
-              lastClosed.close > htfUpper + xTol * 0.35 &&
-              currentPrice > htfUpper &&
-              (formingNetBuyLeading || volume.buyingConfirmed)
+          const closedAboveHtfUpper = Boolean(
+            lastClosed && lastClosed.close > htfUpper + xTol * 0.12 && currentPrice > htfUpper
           );
+          const htfLowerBroken =
+            closedBelowHtfLower &&
+            (formingNetSellLeading || volume.sellingConfirmed || recentNetSellLeading);
+          const htfUpperBroken =
+            closedAboveHtfUpper &&
+            (formingNetBuyLeading || volume.buyingConfirmed || recentNetBuyLeading);
 
-          const anchorTime = xFib.anchorLowTime ?? previousChannel.startTime;
-          const recentUpperTouchBars = candles.filter((c) => c.time >= anchorTime).slice(-8);
+          const isStrictBullishContinuation =
+            formingTrend === 'BULLISH' || xBandChannel.direction === 'BULLISH';
           const reachedHtfUpperBand =
-            currentPrice >= htfUpper - xTol * 0.75 ||
-            recentUpperTouchBars.some((c) => c.high >= htfUpper - xTol * 0.65);
+            !isStrictBullishContinuation &&
+            !closedAboveHtfUpper &&
+            currentPrice <= htfUpper + xTol * 0.25 &&
+            currentPrice >= htfUpper - xTol * 0.45 &&
+            (!movingUp ||
+              Boolean(lastClosed && lastClosed.close <= lastClosed.open) ||
+              recentNetSellLeading ||
+              volume.sellingConfirmed);
+
+          const validShortTarget =
+            htfLower < x2361 * 0.995
+              ? htfLower
+              : xFib.bottomPrice < x2361 * 0.995
+              ? xFib.bottomPrice
+              : fib2361 < x2361 * 0.995
+              ? fib2361
+              : fib100;
+          const validLongTarget =
+            htfUpper > x2361 * 1.005
+              ? htfUpper
+              : xFib.topPrice > x2361 * 1.005
+              ? xFib.topPrice
+              : fib0 > x2361 * 1.005
+              ? fib0
+              : x2361 + Math.max(xSpan * 0.2361, xTol * 2);
 
           if (htfLowerBroken) {
             blackmoney.phase = 'FORMING_BREAK_BEARISH_REVIVED';
@@ -1100,13 +1436,29 @@ export class StrategyValidationEngine {
             blackmoney.avoidLong = true;
             blackmoney.counterTargetPrice = htfLower;
 
+            const continuationDrop = Math.max(
+              xBandChannel.widthPrice * 0.35,
+              (htfUpper - htfLower) * 0.35,
+              currentPrice * 0.03
+            );
             const targetMainZoneOrBottom =
-              fib2361 < htfLower - span * 0.02 && currentPrice > fib2361 ? fib2361 : fib100;
+              tracedRecentChannel && isMain2361TooFar
+                ? xFib.bottomPrice < htfLower - xTol * 0.5
+                  ? xFib.bottomPrice
+                  : Math.max(htfLower * 0.25, htfLower - continuationDrop)
+                : fib2361 < htfLower - span * 0.02 && currentPrice > fib2361
+                ? fib2361
+                : fib100 < htfLower - xTol * 0.5
+                ? fib100
+                : Math.max(htfLower * 0.25, htfLower - continuationDrop);
             setupDirection = 'SHORT';
             setupType = 'CONTINUATION';
             potentialEntry = htfLower;
             primaryTarget = targetMainZoneOrBottom;
-            suggestedStopLoss = Math.min(x2361, htfLower + xTol * 2);
+            suggestedStopLoss = Math.min(
+              x2361 > htfLower ? x2361 : htfLower + xTol * 2,
+              htfLower + xTol * 2
+            );
             targetLabel =
               targetMainZoneOrBottom === fib2361
                 ? 'Channel Lower Broken + Volume · Target Main Entry Zone'
@@ -1133,7 +1485,7 @@ export class StrategyValidationEngine {
             blackmoney.counterTargetPrice = htfUpper;
 
             const expansionLift = Math.max(
-              previousChannel.widthPrice * 0.35,
+              xBandChannel.widthPrice * 0.35,
               (htfUpper - htfLower) * 0.35
             );
             const realisticPeakTarget =
@@ -1148,7 +1500,7 @@ export class StrategyValidationEngine {
                 : htfUpper - xTol * 1.5;
             targetLabel = 'Channel Upper Crossed + Volume · Bullish Continuation';
             signalStatus =
-              lastClosed && (volume.buyingConfirmed || formingNetBuyLeading)
+              lastClosed && (volume.buyingConfirmed || formingNetBuyLeading || recentNetBuyLeading)
                 ? 'CONFIRMED'
                 : 'FORMING';
             invalidationWarning = `Short invalid until sellers lead — Channel upper band ($${formatPrice(
@@ -1164,12 +1516,12 @@ export class StrategyValidationEngine {
           } else if (currentPrice <= x2361) {
             blackmoney.phase = 'MAIN_TREND_SHORT';
             blackmoney.avoidLong = true;
-            blackmoney.counterTargetPrice = htfLower;
+            blackmoney.counterTargetPrice = validShortTarget;
 
             setupDirection = 'SHORT';
             setupType = 'REVERSAL';
             potentialEntry = x2361;
-            primaryTarget = htfLower;
+            primaryTarget = validShortTarget;
             suggestedStopLoss = Math.min(xFib.fib2361ZoneHigh + xTol * 0.3, htfUpper + xTol * 0.45);
             targetLabel = 'Below Key Trigger · Momentum Target -> Channel Lower Band';
             signalStatus =
@@ -1178,13 +1530,13 @@ export class StrategyValidationEngine {
                 lastClosed.close <= x2361 &&
                 volume.sellingConfirmed &&
                 movingDown &&
-                formingNetSellLeading)
+                (formingNetSellLeading || recentNetSellLeading))
                 ? 'CONFIRMED'
                 : 'FORMING';
             blackmoney.moveProgressPct = computeMoveProgressPct(
               'SHORT',
               x2361,
-              htfLower,
+              validShortTarget,
               currentPrice
             );
             blackmoney.missedEntry = blackmoney.moveProgressPct >= 65;
@@ -1199,36 +1551,36 @@ export class StrategyValidationEngine {
             setupDirection = 'SHORT';
             setupType = 'REVERSAL';
             potentialEntry = x2361;
-            primaryTarget = htfLower;
+            primaryTarget = validShortTarget;
             suggestedStopLoss = htfUpper + xTol * 0.45;
             targetLabel = 'Channel Upper Reached · Watch Reversal (or Volume Breakout)';
             signalStatus = 'FORMING';
           } else {
             blackmoney.phase = 'MAIN_TREND_LONG';
             blackmoney.avoidShort = true;
-            blackmoney.counterTargetPrice = htfUpper;
+            blackmoney.counterTargetPrice = validLongTarget;
 
             setupDirection = 'LONG';
             setupType = 'CONTINUATION';
             potentialEntry = x2361;
-            primaryTarget = htfUpper;
+            primaryTarget = validLongTarget;
             suggestedStopLoss = Math.max(xFib.fib2361ZoneLow - xTol * 0.3, htfLower - xTol * 0.4);
             targetLabel = 'Above Key Trigger · Long -> Channel Upper Band';
             signalStatus =
               lastClosed &&
               lastClosed.close >= x2361 &&
-              volume.buyingConfirmed &&
-              movingUp &&
-              formingNetBuyLeading
+              (volume.buyingConfirmed || recentNetBuyLeading) &&
+              movingUp
                 ? 'CONFIRMED'
                 : 'FORMING';
             blackmoney.moveProgressPct = computeMoveProgressPct(
               'LONG',
               x2361,
-              htfUpper,
+              validLongTarget,
               currentPrice
             );
-            blackmoney.missedEntry = blackmoney.moveProgressPct >= 70;
+            blackmoney.missedEntry =
+              blackmoney.moveProgressPct >= 70 || closedAboveHtfUpper;
           }
         } else if (counterBearishForming && formingChannel && formingFibonacci && formingUpperBand !== null) {
           const formingSpan = Math.max(
@@ -1252,7 +1604,6 @@ export class StrategyValidationEngine {
               formTroughIdx = i;
             }
           }
-          const postTroughCandles = candles.slice(formTroughIdx + 1);
 
           const effectiveUpperBand =
             formingUpperBand > Math.max(fib2361, formingFibonacci.fib2361) * 1.002
@@ -1260,20 +1611,44 @@ export class StrategyValidationEngine {
               : Math.max(formingUpperBand, formingFibonacci.topPrice);
           blackmoney.formingUpperBand = effectiveUpperBand;
 
-          const formingUpperBroken = Boolean(
+          const closedAboveEffectiveUpper = Boolean(
+            lastClosed &&
+              lastClosed.close > effectiveUpperBand + bandTol * 0.12 &&
+              currentPrice > effectiveUpperBand
+          );
+          const formingUpperBroken =
             hasMatureFormingChannel &&
-              lastClosed &&
-              lastClosed.close > effectiveUpperBand + bandTol * 0.35 &&
-              currentPrice > effectiveUpperBand &&
-              (formingNetBuyLeading || volume.buyingConfirmed)
-          );
+            closedAboveEffectiveUpper &&
+            (formingNetBuyLeading || volume.buyingConfirmed || recentNetBuyLeading);
 
-          const touchedUpperBandAfterTrough = postTroughCandles.some(
-            (c) => c.high >= effectiveUpperBand - bandTol * 0.5
-          );
+          const stillInUpperReactionZone =
+            !closedAboveEffectiveUpper &&
+            currentPrice <= effectiveUpperBand + bandTol * 0.25 &&
+            currentPrice >=
+              Math.max(
+                Math.max(fib2361, formingFibonacci.fib2361),
+                effectiveUpperBand - Math.max(bandTol * 1.4, formingSpan * 0.2)
+              );
+          const upperAtBar = (absIdx: number) => {
+            const projected =
+              formingChannel.upperStartPrice +
+              formingChannel.slopePerBar * Math.max(0, absIdx - formStartIdx);
+            return formingChannel.slopePerBar <= 0
+              ? Math.max(effectiveUpperBand, Math.min(formingFibonacci.topPrice * 1.08, projected))
+              : Math.max(formingFibonacci.bottomPrice, Math.min(effectiveUpperBand, projected));
+          };
+          let touchedUpperBandAfterTrough = false;
+          if (stillInUpperReactionZone) {
+            const scanFrom = Math.max(formTroughIdx + 1, candles.length - 18);
+            for (let i = scanFrom; i < candles.length; i++) {
+              if (candles[i].high >= upperAtBar(i) - bandTol * 0.4) {
+                touchedUpperBandAfterTrough = true;
+                break;
+              }
+            }
+          }
 
           if (
-            isLongTermChannelFrame &&
             extraFibonacci &&
             formingLowerBand !== null
           ) {
@@ -1300,20 +1675,24 @@ export class StrategyValidationEngine {
             blackmoney.formingUpperBand = htfUpper;
             blackmoney.formingLowerBand = htfLower;
 
-            const htfUpperBroken = Boolean(
+            const closedAboveHtfUpper = Boolean(
               hasMatureFormingChannel &&
                 lastClosed &&
-                lastClosed.close > htfUpper + xTol * 0.35 &&
-                currentPrice > htfUpper &&
-                (formingNetBuyLeading || volume.buyingConfirmed)
+                lastClosed.close > htfUpper + xTol * 0.12 &&
+                currentPrice > htfUpper
             );
-            const htfLowerBroken = Boolean(
+            const closedBelowHtfLower = Boolean(
               hasMatureFormingChannel &&
                 lastClosed &&
-                lastClosed.close < htfLower - xTol * 0.35 &&
-                currentPrice < htfLower &&
-                (formingNetSellLeading || volume.sellingConfirmed)
+                lastClosed.close < htfLower - xTol * 0.12 &&
+                currentPrice < htfLower
             );
+            const htfUpperBroken =
+              closedAboveHtfUpper &&
+              (formingNetBuyLeading || volume.buyingConfirmed || recentNetBuyLeading);
+            const htfLowerBroken =
+              closedBelowHtfLower &&
+              (formingNetSellLeading || volume.sellingConfirmed || recentNetSellLeading);
 
             const shortTrigger = Math.min(x2361, formingFibonacci.fib2361);
             const longTrigger = Math.max(x2361, formingFibonacci.fib2361);
@@ -1325,10 +1704,21 @@ export class StrategyValidationEngine {
               blackmoney.avoidShort = true;
               blackmoney.counterTargetPrice = htfUpper;
 
+              const expansionLift = Math.max(
+                formingChannel.widthPrice * 0.35,
+                (htfUpper - htfLower) * 0.35,
+                currentPrice * 0.03
+              );
+              const realisticBullBreakTarget =
+                fib0 > htfUpper + xTol * 0.5
+                  ? fib0
+                  : xFib.topPrice > htfUpper + xTol * 0.5
+                  ? xFib.topPrice
+                  : htfUpper + expansionLift;
               setupDirection = 'LONG';
               setupType = 'CONTINUATION';
               potentialEntry = htfUpper;
-              primaryTarget = fib0;
+              primaryTarget = realisticBullBreakTarget;
               suggestedStopLoss =
                 x2361 < htfUpper ? Math.max(x2361, htfUpper - xTol * 2) : htfUpper - xTol * 1.5;
               targetLabel = 'Form Upper Crossed + Volume · Bullish Revived -> Main 0%';
@@ -1382,14 +1772,29 @@ export class StrategyValidationEngine {
             ) {
               blackmoney.phase = 'MAIN_TREND_SHORT';
               blackmoney.avoidLong = true;
-              const bearTarget = bearishPoolStrong || htfLower >= x2361 * 0.99 ? fib100 : htfLower;
-              blackmoney.counterTargetPrice = htfLower;
+              const fallbackLowerTarget =
+                htfLower < x2361 * 0.995
+                  ? htfLower
+                  : xFib.bottomPrice < x2361 * 0.995
+                  ? xFib.bottomPrice
+                  : fib2361 < x2361 * 0.995
+                  ? fib2361
+                  : fib100;
+              const bearTarget = bearishPoolStrong || htfLower >= x2361 * 0.99 ? fib100 : fallbackLowerTarget;
+              blackmoney.counterTargetPrice = fallbackLowerTarget;
 
               setupDirection = 'SHORT';
               setupType = 'REVERSAL';
               potentialEntry = x2361;
               primaryTarget = bearTarget;
-              suggestedStopLoss = Math.min(xFib.fib2361ZoneHigh + xTol * 0.3, htfUpper + xTol * 0.45);
+              const bullMainShortSlCands = [
+                xFib.fib2361ZoneHigh + xTol * 0.3,
+                htfUpper + xTol * 0.45,
+              ].filter((v) => v > x2361 * 1.0005);
+              suggestedStopLoss =
+                bullMainShortSlCands.length > 0
+                  ? Math.min(...bullMainShortSlCands)
+                  : x2361 + xTol * 0.5;
               targetLabel =
                 bearTarget === fib100
                   ? 'Below Key Trigger · Short -> Main Low'
@@ -1400,7 +1805,7 @@ export class StrategyValidationEngine {
                   lastClosed.close <= x2361 &&
                   volume.sellingConfirmed &&
                   movingDown &&
-                  formingNetSellLeading)
+                  (formingNetSellLeading || recentNetSellLeading))
                   ? 'CONFIRMED'
                   : 'FORMING';
               blackmoney.moveProgressPct = computeMoveProgressPct(
@@ -1436,44 +1841,74 @@ export class StrategyValidationEngine {
               targetLabel = 'Sell Pool Healthy (>30%) · Avoid Long Until Band Breaks';
               signalStatus = 'FORMING';
             } else {
+              const validHtfUpperTarget =
+                htfUpper > longTrigger * 1.005
+                  ? htfUpper
+                  : xFib.topPrice > longTrigger * 1.005
+                  ? xFib.topPrice
+                  : fib0;
               const progressToUpper = computeMoveProgressPct(
                 'LONG',
                 longTrigger,
-                htfUpper,
+                validHtfUpperTarget,
                 currentPrice
               );
               const reachedHtfUpperBand =
-                currentPrice >= htfUpper - xTol * 0.65 ||
-                touchedUpperBandAfterTrough ||
-                progressToUpper >= 85;
+                !closedAboveHtfUpper &&
+                ((currentPrice >= validHtfUpperTarget - xTol * 0.65 &&
+                  currentPrice <= validHtfUpperTarget + xTol * 0.25) ||
+                  touchedUpperBandAfterTrough ||
+                  progressToUpper >= 85);
 
               if (reachedHtfUpperBand) {
+                const validWatchTarget =
+                  htfLower < x2361 * 0.995
+                    ? htfLower
+                    : xFib.bottomPrice < x2361 * 0.995
+                    ? xFib.bottomPrice
+                    : fib2361 < x2361 * 0.995
+                    ? fib2361
+                    : fib100;
                 blackmoney.phase = 'COUNTER_TARGET_HIT_BEAR_WATCH';
                 blackmoney.counterTargetCompleted = true;
                 blackmoney.missedEntry = true;
                 blackmoney.avoidLong = true;
-                blackmoney.counterTargetPrice = htfUpper;
+                blackmoney.counterTargetPrice = validHtfUpperTarget;
                 blackmoney.moveProgressPct = Math.max(progressToUpper, 100);
 
                 setupDirection = 'SHORT';
                 setupType = 'REVERSAL';
                 potentialEntry = x2361;
-                primaryTarget = htfLower;
+                primaryTarget = validWatchTarget;
                 suggestedStopLoss = htfUpper + xTol * 0.45;
                 targetLabel = 'Form Upper Reached · Watch Reversal (or Volume Breakout)';
                 signalStatus = 'FORMING';
+              } else if (closedAboveHtfUpper) {
+                blackmoney.phase = 'MAIN_TREND_LONG';
+                blackmoney.avoidShort = true;
+                blackmoney.counterTargetPrice = validHtfUpperTarget;
+                blackmoney.moveProgressPct = Math.max(progressToUpper, 75);
+                blackmoney.missedEntry = true;
+
+                setupDirection = 'LONG';
+                setupType = 'CONTINUATION';
+                potentialEntry = longTrigger;
+                primaryTarget = fib0 > currentPrice ? fib0 : validHtfUpperTarget;
+                suggestedStopLoss = Math.max(xFib.fib2361ZoneLow - xTol * 0.3, htfLower - xTol * 0.4);
+                targetLabel = 'Above Form Upper Band · Long -> Main 0%';
+                signalStatus = lastClosed && movingUp ? 'CONFIRMED' : 'FORMING';
               } else {
                 blackmoney.phase = 'COUNTER_LONG_RISKY';
                 blackmoney.isRiskyCounterTrade = true;
                 blackmoney.poolDrainToZeroActive = true;
-                blackmoney.counterTargetPrice = htfUpper;
+                blackmoney.counterTargetPrice = validHtfUpperTarget;
                 blackmoney.moveProgressPct = progressToUpper;
                 blackmoney.missedEntry = progressToUpper >= 55;
 
                 setupDirection = 'LONG';
                 setupType = 'CONTINUATION';
                 potentialEntry = longTrigger;
-                primaryTarget = htfUpper;
+                primaryTarget = validHtfUpperTarget;
                 suggestedStopLoss = Math.max(xFib.fib2361ZoneLow - xTol * 0.3, htfLower - xTol * 0.4);
                 targetLabel = 'Risky Short-Term · Target: Forming Upper Band';
                 signalStatus = 'FORMING';
@@ -1487,10 +1922,12 @@ export class StrategyValidationEngine {
             blackmoney.avoidShort = true;
             blackmoney.counterTargetPrice = effectiveUpperBand;
 
+            const breakLift = Math.max(formingChannel.widthPrice * 0.35, formingSpan * 0.35, currentPrice * 0.02);
             setupDirection = 'LONG';
             setupType = 'CONTINUATION';
             potentialEntry = effectiveUpperBand;
-            primaryTarget = fib0;
+            primaryTarget =
+              fib0 > effectiveUpperBand + bandTol * 0.5 ? fib0 : effectiveUpperBand + breakLift;
             suggestedStopLoss =
               effectiveUpperBand > zoneLow
                 ? Math.max(zoneLow - buffer, effectiveUpperBand - bandTol * 2)
@@ -1590,44 +2027,64 @@ export class StrategyValidationEngine {
               signalStatus = 'FORMING';
             } else {
               const longTrigger = Math.max(fib2361, formingFibonacci.fib2361);
+              const validEffectiveUpper =
+                effectiveUpperBand > longTrigger * 1.005
+                  ? effectiveUpperBand
+                  : Math.max(effectiveUpperBand, formingFibonacci.topPrice);
               const progressToUpper = computeMoveProgressPct(
                 'LONG',
                 longTrigger,
-                effectiveUpperBand,
+                validEffectiveUpper,
                 currentPrice
               );
               const reachedUpperBand =
-                currentPrice >= effectiveUpperBand - bandTol * 0.65 ||
-                touchedUpperBandAfterTrough ||
-                progressToUpper >= 85;
+                !closedAboveEffectiveUpper &&
+                ((currentPrice >= validEffectiveUpper - bandTol * 0.65 &&
+                  currentPrice <= validEffectiveUpper + bandTol * 0.25) ||
+                  touchedUpperBandAfterTrough ||
+                  progressToUpper >= 85);
 
               if (reachedUpperBand) {
                 blackmoney.phase = 'COUNTER_TARGET_HIT_BEAR_WATCH';
                 blackmoney.counterTargetCompleted = true;
                 blackmoney.missedEntry = true;
                 blackmoney.avoidLong = true;
-                blackmoney.counterTargetPrice = effectiveUpperBand;
+                blackmoney.counterTargetPrice = validEffectiveUpper;
                 blackmoney.moveProgressPct = Math.max(progressToUpper, 100);
 
                 setupDirection = 'SHORT';
                 setupType = 'REVERSAL';
                 potentialEntry = fib2361;
                 primaryTarget = fib100;
-                suggestedStopLoss = effectiveUpperBand + bandTol * 0.5;
+                suggestedStopLoss = validEffectiveUpper + bandTol * 0.5;
                 targetLabel = 'Form Upper Hit · Look for Bearish Reversal (or Breakout)';
                 signalStatus = 'FORMING';
+              } else if (closedAboveEffectiveUpper) {
+                blackmoney.phase = 'MAIN_TREND_LONG';
+                blackmoney.avoidShort = true;
+                blackmoney.counterTargetPrice = validEffectiveUpper;
+                blackmoney.moveProgressPct = Math.max(progressToUpper, 75);
+                blackmoney.missedEntry = true;
+
+                setupDirection = 'LONG';
+                setupType = 'CONTINUATION';
+                potentialEntry = longTrigger;
+                primaryTarget = fib0 > longTrigger ? fib0 : validEffectiveUpper;
+                suggestedStopLoss = zoneLow - buffer;
+                targetLabel = 'Above Form Upper Band · Long -> Main Peak';
+                signalStatus = lastClosed && movingUp ? 'CONFIRMED' : 'FORMING';
               } else {
                 blackmoney.phase = 'COUNTER_LONG_RISKY';
                 blackmoney.isRiskyCounterTrade = true;
                 blackmoney.poolDrainToZeroActive = true;
-                blackmoney.counterTargetPrice = effectiveUpperBand;
+                blackmoney.counterTargetPrice = validEffectiveUpper;
                 blackmoney.moveProgressPct = progressToUpper;
                 blackmoney.missedEntry = progressToUpper >= 55;
 
                 setupDirection = 'LONG';
                 setupType = 'CONTINUATION';
                 potentialEntry = longTrigger;
-                primaryTarget = effectiveUpperBand;
+                primaryTarget = validEffectiveUpper;
                 suggestedStopLoss = zoneLow - buffer;
                 targetLabel = 'Risky Short-Term · Target: Forming Upper Band';
                 signalStatus =
@@ -1647,9 +2104,10 @@ export class StrategyValidationEngine {
           }
         } else {
           // Bullish Main WITHOUT active counter-bearish Forming channel (e.g. Bullish Main + Bullish Forming)
+          const nearOrBelowMainEntry = currentPrice <= fib2361 * 1.06 || fibonacci.in2361Zone;
           if (
-            xxx.status === 'XXX_BEARISH_REVERSAL' ||
-            (fibonacci.crossed2361Downward && lastClosed && lastClosed.close <= zoneHigh && lastClosed.close < fib2361)
+            (xxx.status === 'XXX_BEARISH_REVERSAL' && (xxx.has2361Confirmation || nearOrBelowMainEntry)) ||
+            (fibonacci.crossed2361Downward && lastClosed && lastClosed.close <= zoneHigh && lastClosed.close < fib2361 && nearOrBelowMainEntry)
           ) {
             blackmoney.phase = 'MAIN_TREND_SHORT';
             blackmoney.avoidLong = true;
@@ -1699,13 +2157,23 @@ export class StrategyValidationEngine {
             // Aligned Bullish continuation above Main Entry
             blackmoney.phase = 'MAIN_TREND_LONG';
             blackmoney.avoidShort = true;
-            blackmoney.shortInvalidUntilSellersLead = formingNetBuyLeading;
+            blackmoney.shortInvalidUntilSellersLead = formingNetBuyLeading || recentNetBuyLeading;
 
-            const longAnchor = formingFibonacci ? Math.max(fib2361, formingFibonacci.fib2361) : fib2361;
+            const formingLongValid =
+              formingFibonacci &&
+              formingFibonacci.fib2361 < fib0 * 0.995 &&
+              formingFibonacci.fib2361 > fib2361;
+            const longAnchor = formingLongValid ? formingFibonacci!.fib2361 : fib2361;
+            const bullTarget =
+              currentPrice > fib0 && formingFibonacci && formingFibonacci.fib0 > fib0
+                ? formingFibonacci.fib0
+                : fib0 > longAnchor
+                ? fib0
+                : Math.max(fib0, longAnchor * 1.15);
             setupDirection = 'LONG';
             setupType = 'CONTINUATION';
             potentialEntry = longAnchor;
-            primaryTarget = fib0;
+            primaryTarget = bullTarget;
             suggestedStopLoss = zoneLow - buffer;
             targetLabel = 'Buyers Lead Above Key Entry · Target Main Peak';
             signalStatus =
@@ -1716,8 +2184,8 @@ export class StrategyValidationEngine {
 
             blackmoney.moveProgressPct = computeMoveProgressPct(
               'LONG',
-              fib2361,
-              fib0,
+              longAnchor,
+              bullTarget,
               currentPrice
             );
             blackmoney.missedEntry =
@@ -1885,6 +2353,54 @@ export class StrategyValidationEngine {
           suggestedStopLoss = Math.max(
             minLongEntry * 0.1,
             Math.min(minLongEntry - fallbackPad, Math.max(candidateFloor, minLongEntry - fallbackPad * 3))
+          );
+        }
+      }
+    }
+
+    // Strict Short Stop-Loss invariant: for every SHORT setup, stop-loss MUST be strictly above every Short entry.
+    if (setupDirection === 'SHORT' && suggestedStopLoss !== null) {
+      const shortEntries: number[] = [];
+      if (potentialEntry !== null && Number.isFinite(potentialEntry) && potentialEntry > 0) {
+        shortEntries.push(potentialEntry);
+      }
+      if (
+        blackmoney.phase === 'MAIN_TREND_SHORT' &&
+        extraFibonacci &&
+        Number.isFinite(extraFibonacci.fib2361) &&
+        extraFibonacci.fib2361 > 0
+      ) {
+        shortEntries.push(extraFibonacci.fib2361);
+      }
+      if (shortEntries.length > 0) {
+        const maxShortEntry = Math.max(...shortEntries);
+        if (!Number.isFinite(suggestedStopLoss) || suggestedStopLoss <= maxShortEntry) {
+          const chSpan = previousChannel
+            ? Math.max(
+                previousChannel.widthPrice * 0.08,
+                (fibonacci ? fibonacci.topPrice - fibonacci.bottomPrice : maxShortEntry * 0.02) * 0.03
+              )
+            : maxShortEntry * 0.008;
+          const fallbackPad = Math.max(maxShortEntry * 0.004, Math.min(maxShortEntry * 0.05, chSpan));
+          const structuralCeilings = [
+            blackmoney.formingUpperBand,
+            extraFibonacci?.fib2361ZoneHigh,
+            extraFibonacci?.topPrice,
+            formingFibonacci?.fib2361ZoneHigh,
+            formingFibonacci?.topPrice,
+            fibonacci?.fib2361ZoneHigh,
+            fibonacci?.topPrice,
+          ].filter(
+            (lvl): lvl is number =>
+              typeof lvl === 'number' && Number.isFinite(lvl) && lvl > maxShortEntry
+          );
+          const candidateCeiling =
+            structuralCeilings.length > 0
+              ? Math.min(...structuralCeilings) + fallbackPad * 0.25
+              : maxShortEntry + fallbackPad;
+          suggestedStopLoss = Math.max(
+            maxShortEntry + fallbackPad,
+            Math.min(candidateCeiling, maxShortEntry + fallbackPad * 3)
           );
         }
       }

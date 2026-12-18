@@ -146,7 +146,7 @@ function describeChannels(a: SingleTimeframeAnalysis): string {
       )}, range $${formatPrice(forming.channelSwingLow)}–$${formatPrice(
         forming.channelSwingHigh
       )}).`
-    : ` Forming bias is ${a.formingTrend}.`;
+    : ` Forming trend is ${a.formingTrend}.`;
 
   const zoneLabel =
     a.priceZone === 'OUTSIDE_ABOVE'
@@ -482,13 +482,13 @@ export class MarketSummaryEngine {
       overallVerdict =
         ltfBias === 'BEARISH'
           ? 'HTF Bullish vs LTF Short-Term Pullback — Watch LTF Forming Lower Support'
-          : 'Bullish Bias Active — Confirm Above Key Entry With Pool Support';
+          : 'Bullish Structure Active — Confirm Above Key Entry With Pool Support';
     } else if (htfBias === 'BEARISH' && formingShorts + confirmedShorts > formingLongs + confirmedLongs) {
       actionBias = 'WAIT';
       overallVerdict =
         ltfBias === 'BULLISH'
           ? 'HTF Bearish vs LTF Rebound — Track Forming Trigger & Pool Health'
-          : 'Bearish Bias Active — Watch Breakdown Confirmation';
+          : 'Bearish Structure Active — Watch Breakdown Confirmation';
     } else if (htfBias !== ltfBias && htfBias !== 'SIDEWAYS' && ltfBias !== 'SIDEWAYS') {
       actionBias = 'WAIT';
       overallVerdict = `HTF ${htfBias} vs LTF ${ltfBias} — Trade Forming Band Reactions Only If Pool Drains ≤ 30%`;
