@@ -290,7 +290,7 @@ export default function App() {
   );
   const canSeeFullOverview = isVerifiedUser;
   const canUseOverlays = isAdvanceUser;
-  const canUseMomentumChecklist = isAdvanceUser;
+  const canUseMomentumChecklist = isVerifiedUser;
   const effectiveAdvanceMode = isAdvanceUser;
 
   useEffect(() => {
@@ -2010,7 +2010,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setProfileTab('BALANCE');
+                  setProfileTab('REWARDS');
                   setWorkspaceView('PROFILE');
                   if (authToken && !profileData && !profileLoading) {
                     void loadUserProfile(authToken);
@@ -2024,7 +2024,7 @@ export default function App() {
                   <span className="font-semibold text-[#0ECB81]">Unlimited</span>
                 ) : (
                   <span className="font-semibold text-[#F0B90B]">
-                    {authUser.credits} Cr
+                    {authUser.credits}
                   </span>
                 )}
               </button>
@@ -2546,7 +2546,8 @@ export default function App() {
             canSeeFullOverview &&
             isTimeframeTrackingActive &&
             singleAnalysis &&
-            (!canUseOverlays || (playbackStage >= 6 && advanceDeskTab === 'OVERVIEW')) && (
+            (!canUseOverlays || playbackStage >= 6) &&
+            advanceDeskTab === 'OVERVIEW' && (
             <TradeCalculatorCard
               symbol={selectedSymbol}
               currentPrice={displayPrice}
@@ -2554,7 +2555,7 @@ export default function App() {
               analysis={singleAnalysis}
               volumePoolOverride={displayedVolumePool}
               activeRecord={activeTrackedRecord}
-              animateReveal={isPlaybackForCurrentPair}
+              animateReveal={canUseOverlays && isPlaybackForCurrentPair}
             />
           )}
           </div>

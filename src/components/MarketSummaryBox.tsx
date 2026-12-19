@@ -590,7 +590,7 @@ export function MarketSummaryBox({
 
     return (
       <section
-        aria-label="Public View Overview"
+        aria-label="Public Market Brief Desk"
         className={`w-full min-w-0 slab-surface rounded-xl overflow-hidden flex flex-col divide-y divide-[#2B3139] ${
           animateReveal ? 'bm-reveal-row bm-d-0' : ''
         }`}
@@ -620,24 +620,14 @@ export function MarketSummaryBox({
                 {formatTimestampUTC(lastUpdatedAt)}
               </span>
             )}
-            {isDailyLocked ? (
-              <span
-                title="Re-Analyze is locked until 00:00 UTC reset"
-                className="h-7 px-2.5 rounded-md text-[11px] font-semibold bg-[#1E2329] border border-[#2B3139] text-[#848E9C] inline-flex items-center gap-1.5 whitespace-nowrap"
+            {!isDailyLocked && onPauseTracking && (
+              <button
+                type="button"
+                onClick={onPauseTracking}
+                className="h-7 px-2 rounded-md text-[11px] font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
               >
-                <Lock className="w-3 h-3 text-[#848E9C]" />
-                <span>Locked · {utcResetLabel ?? '00:00 UTC'}</span>
-              </span>
-            ) : (
-              onPauseTracking && (
-                <button
-                  type="button"
-                  onClick={onPauseTracking}
-                  className="h-7 px-2 rounded-md text-[11px] font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  Clear
-                </button>
-              )
+                Clear
+              </button>
             )}
           </div>
         </div>
@@ -718,10 +708,10 @@ export function MarketSummaryBox({
           </div>
         </div>
 
-        {/* Public View Footer */}
+        {/* Public Footer */}
         <div className="px-4 py-2 bg-[#10141B] text-[11px] text-[#848E9C] flex items-center justify-between gap-2">
-          <span>Public View · Verify account for full Overview</span>
-          <span className="text-[#F0B90B] font-medium">Upgrade for Full Access</span>
+          <span>Public Market Brief · Overlays &amp; Pools Hidden</span>
+          <span className="text-[#F0B90B] font-medium">Advance for Full Levels</span>
         </div>
       </section>
     );
@@ -1002,10 +992,6 @@ export function MarketSummaryBox({
               </span>
             </>
           )}
-          <span aria-hidden="true" className="text-[#363D47]">·</span>
-          <span className="font-mono text-[11px] text-[#848E9C] whitespace-nowrap">
-            {analysis.trend} → {analysis.formingTrend}
-          </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -1024,17 +1010,7 @@ export function MarketSummaryBox({
               {formatTimestampUTC(lastUpdatedAt)}
             </span>
           )}
-          {isDailyLocked ? (
-            <button
-              type="button"
-              disabled
-              title="Re-Analyze is locked until 00:00 UTC reset"
-              className="h-7 px-2.5 rounded-md text-[11px] font-semibold bg-[#1E2329] border border-[#2B3139] text-[#848E9C] inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
-            >
-              <Lock className="w-3 h-3 text-[#848E9C]" />
-              <span>Locked · {utcResetLabel ?? '00:00 UTC'}</span>
-            </button>
-          ) : (
+          {!isDailyLocked && (
             <>
               {onReAnalyze && (
                 <button
@@ -1164,7 +1140,7 @@ export function MarketSummaryBox({
           {/* 3-Column Levels Grid */}
           <div className="grid grid-cols-3 divide-x divide-[#2B3139] bg-[#14181F] text-xs">
             <div
-              className={`px-3.5 py-3 space-y-1 ${
+              className={`px-3.5 py-3 space-y-1 min-w-0 ${
                 animateReveal ? 'bm-reveal-row bm-d-2' : ''
               }`}
             >
@@ -1172,7 +1148,8 @@ export function MarketSummaryBox({
                 {alertState.entryActionTitle}
               </div>
               <div
-                className={`text-sm font-mono font-bold tabular-nums whitespace-nowrap ${
+                title={alertState.entryPriceLabel}
+                className={`text-sm font-mono font-bold tabular-nums leading-snug truncate ${
                   isConfirmedTrade && analysis.setupDirection === 'SHORT'
                     ? 'text-[#F6465D]'
                     : isConfirmedTrade && analysis.setupDirection === 'LONG'
@@ -1182,13 +1159,13 @@ export function MarketSummaryBox({
               >
                 {alertState.entryPriceLabel}
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-[#848E9C] truncate">
+              <div className="text-[11px] font-mono tabular-nums text-[#848E9C] truncate" title={entrySubline}>
                 {entrySubline}
               </div>
             </div>
 
             <div
-              className={`px-3.5 py-3 space-y-1 ${
+              className={`px-3.5 py-3 space-y-1 min-w-0 ${
                 animateReveal ? 'bm-reveal-row bm-d-3' : ''
               }`}
             >
@@ -1196,21 +1173,22 @@ export function MarketSummaryBox({
                 {alertState.stopRowLabel}
               </div>
               <div
-                className={`text-sm font-mono font-bold tabular-nums whitespace-nowrap ${
-                  alertState.stopLabel === 'Wait Confirmation' || alertState.stopLabel === '—'
-                    ? 'text-[#848E9C]'
-                    : 'text-[#F6465D]'
+                title={alertState.stopLabel}
+                className={`font-bold leading-snug truncate ${
+                  alertState.stopLabel.startsWith('$') || alertState.stopLabel.includes('$')
+                    ? 'text-sm font-mono tabular-nums text-[#F6465D]'
+                    : 'text-xs font-sans text-[#EAECEF]'
                 }`}
               >
                 {alertState.stopLabel}
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-[#F0B90B] truncate">
+              <div className="text-[11px] font-mono tabular-nums text-[#F0B90B] truncate" title={alertState.invalidationLabel}>
                 {alertState.invalidationLabel}
               </div>
             </div>
 
             <div
-              className={`px-3.5 py-3 space-y-1 ${
+              className={`px-3.5 py-3 space-y-1 min-w-0 ${
                 animateReveal ? 'bm-reveal-row bm-d-4' : ''
               }`}
             >
@@ -1228,15 +1206,18 @@ export function MarketSummaryBox({
                   )}
               </div>
               <div
-                className={`text-sm font-mono font-bold tabular-nums whitespace-nowrap ${
-                  alertState.targetLabel === 'Wait Confirmation' || alertState.targetLabel === '—'
-                    ? 'text-[#848E9C]'
-                    : 'text-[#0ECB81]'
+                title={alertState.targetLabel}
+                className={`font-bold leading-snug truncate ${
+                  alertState.targetLabel.startsWith('$')
+                    ? 'text-sm font-mono tabular-nums text-[#0ECB81]'
+                    : alertState.targetLabel === '—'
+                    ? 'text-sm font-mono text-[#848E9C]'
+                    : 'text-xs font-sans text-[#F0B90B]'
                 }`}
               >
                 {alertState.targetLabel}
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-[#848E9C] truncate">
+              <div className="text-[11px] font-mono tabular-nums text-[#848E9C] truncate" title={targetSubline}>
                 {targetSubline}
               </div>
             </div>
@@ -1245,7 +1226,7 @@ export function MarketSummaryBox({
           {/* 2-Column Below Grid */}
           <div className="grid grid-cols-2 divide-x divide-[#2B3139] bg-[#10141B] text-xs">
             <div
-              className={`px-4 py-3 space-y-1 ${
+              className={`px-4 py-3 space-y-1 min-w-0 ${
                 animateReveal ? 'bm-reveal-row bm-d-5' : ''
               }`}
             >
@@ -1260,8 +1241,8 @@ export function MarketSummaryBox({
               <div className="text-xs font-semibold text-[#EAECEF] leading-snug">
                 {formatTruePricePosition(analysis)}
               </div>
-              <div className="text-[11px] font-mono tabular-nums text-[#848E9C] truncate">
-                {analysis.trend} → {analysis.formingTrend} · {analysis.setupType}
+              <div className="text-[11px] font-mono text-[#848E9C] truncate">
+                {analysis.setupType}
               </div>
             </div>
 
@@ -1670,18 +1651,13 @@ export function MarketSummaryBox({
         </div>
       )}
 
-      {/* Desk Footer */}
+      {/* Advance Footer */}
       <div className="px-4 py-2 bg-[#10141B] text-[11px] text-[#848E9C] flex items-center justify-between gap-2">
         <span>
-          {canUseMomentumChecklist ? 'Advance Desk' : 'Overview Desk'} · {analysis.trend} →{' '}
-          {analysis.formingTrend}
+          Advance Desk · {analysis.trend} → {analysis.formingTrend}
         </span>
         <span className="font-mono text-[#EAECEF]">
-          {canUseMomentumChecklist
-            ? analysis.candleCloseConfirmed
-              ? 'Closed Candle Confirmed'
-              : 'Live Candle Updating'
-            : 'Upgrade for Overlays, Momentum & Checklist'}
+          {analysis.candleCloseConfirmed ? 'Closed Candle Confirmed' : 'Live Candle Updating'}
         </span>
       </div>
     </section>

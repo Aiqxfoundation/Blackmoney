@@ -1,4 +1,4 @@
-import { CheckCircle2, Clock, Lock, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Clock, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import type {
   SingleTimeframeAnalysis,
   Timeframe,
@@ -174,17 +174,7 @@ export function TargetLifecycleBanner({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isDailyLocked ? (
-              <button
-                type="button"
-                disabled
-                title="Re-Analyze is locked until 00:00 UTC reset"
-                className="h-8 px-3 rounded-lg bg-[#1E2329] border border-[#2B3139] text-[#848E9C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
-              >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>Locked · {utcResetLabel ?? '00:00 UTC'}</span>
-              </button>
-            ) : (
+            {!isDailyLocked && (
               <button
                 type="button"
                 disabled={isAnalyzing}
@@ -229,46 +219,34 @@ export function TargetLifecycleBanner({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {isDailyLocked ? (
+        {!isDailyLocked && (
+          <div className="flex items-center gap-2 shrink-0">
+            {reversalReady && (
+              <button
+                type="button"
+                onClick={onLockNewReversal}
+                className="h-8 px-3.5 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Lock Reversal</span>
+              </button>
+            )}
             <button
               type="button"
-              disabled
-              title="Re-Analyze is locked until 00:00 UTC reset"
-              className="h-8 px-3 rounded-lg bg-[#1E2329] border border-[#2B3139] text-[#848E9C] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-not-allowed"
+              onClick={onContinueFromLevel}
+              className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#F0B90B] whitespace-nowrap cursor-pointer"
             >
-              <Lock className="w-3.5 h-3.5 shrink-0" />
-              <span>Locked · {utcResetLabel ?? '00:00 UTC'}</span>
+              Continue Instead
             </button>
-          ) : (
-            <>
-              {reversalReady && (
-                <button
-                  type="button"
-                  onClick={onLockNewReversal}
-                  className="h-8 px-3.5 rounded-lg bg-[#F0B90B] hover:bg-[#FCD535] text-[#0B0E11] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Lock Reversal</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onContinueFromLevel}
-                className="tactile-key h-8 px-3 rounded-lg text-xs font-semibold text-[#EAECEF] hover:text-[#F0B90B] whitespace-nowrap cursor-pointer"
-              >
-                Continue Instead
-              </button>
-              <button
-                type="button"
-                onClick={onResetToIdle}
-                className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                Clear
-              </button>
-            </>
-          )}
-        </div>
+            <button
+              type="button"
+              onClick={onResetToIdle}
+              className="h-8 px-2.5 rounded-lg text-xs font-medium text-[#848E9C] hover:text-[#EAECEF] hover:bg-[#232830] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        )}
       </div>
 
       {effectiveAdvanceMode && liveAnalysis && (

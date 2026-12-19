@@ -4,7 +4,6 @@ import type {
   SignalValidationRecord,
   SingleTimeframeAnalysis,
 } from '../types/market';
-import { formatTruePricePosition } from '../utils/strategyAlerts';
 
 interface AnalysisPanelProps {
   symbol: string;
@@ -108,24 +107,6 @@ export function AnalysisPanel({
             {mtf?.alignmentLabel ?? 'Checking...'}
           </div>
         </div>
-      </div>
-
-      <div
-        className={`px-4 py-2.5 bg-[#10141B] flex items-center justify-between gap-2 text-xs ${
-          animateReveal ? 'bm-reveal-line bm-d-3' : ''
-        }`}
-      >
-        <div className="min-w-0">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#848E9C] mr-2">
-            Price Position
-          </span>
-          <span className="font-medium text-[#EAECEF]">
-            {formatTruePricePosition(analysis)}
-          </span>
-        </div>
-        <span className="text-[11px] font-mono text-[#848E9C] shrink-0">
-          {analysis.setupType}
-        </span>
       </div>
     </aside>
   );

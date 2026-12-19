@@ -364,8 +364,8 @@ export function PoolScanner15mPanel({
               </h2>
               <p className="text-xs text-[#848E9C] leading-relaxed">
                 {hasAdvanceAccount
-                  ? 'Open Advance access to scan live 15M pairs with ≥70% Volume Pool, confirmed candle closes, and entry targets.'
-                  : 'Activate Advance Access to unlock live 15M scanning for confirmed Long and Short setups.'}
+                  ? 'Switch to Advance mode to scan live 15M pairs with ≥70% Volume Pool, confirmed candle closes, and entry targets.'
+                  : 'Activate Advance Mode to unlock live 15M scanning for confirmed Long and Short setups.'}
               </p>
             </div>
             {onUnlockAdvance && (
@@ -377,7 +377,7 @@ export function PoolScanner15mPanel({
                 {hasAdvanceAccount ? (
                   <>
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>Open Advance</span>
+                    <span>Switch to Advance</span>
                   </>
                 ) : (
                   <>

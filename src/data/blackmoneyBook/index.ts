@@ -1,11 +1,28 @@
 import { BLACKMONEY_GUIDE_CHAPTERS } from './chapters';
-import type { GuideChapter } from './types';
+import type { GuideChapter, GuideGroup } from './types';
 
-export type { GuideBlock, GuideChapter, GuideDiagramId, GuideTone } from './types';
+export type {
+  GuideBlock,
+  GuideChapter,
+  GuideDiagramId,
+  GuideGroup,
+  GuideTone,
+} from './types';
 export { GuideDiagram } from './diagrams';
 export { BLACKMONEY_GUIDE_CHAPTERS };
 
+export const GUIDE_GROUPS: GuideGroup[] = [
+  'Getting Started',
+  'Trading Decisions',
+  'Account & Plans',
+];
+
 export const TOTAL_GUIDE_CHAPTERS = BLACKMONEY_GUIDE_CHAPTERS.length;
+
+export function getBlockHeading(block: GuideChapter['blocks'][number]): string {
+  if (block.type === 'prose') return block.heading;
+  return block.title;
+}
 
 export function searchGuideChapters(query: string): GuideChapter[] {
   const q = query.trim().toLowerCase();
@@ -14,8 +31,8 @@ export function searchGuideChapters(query: string): GuideChapter[] {
   return BLACKMONEY_GUIDE_CHAPTERS.filter((ch) => {
     if (
       ch.number.toLowerCase().includes(q) ||
-      ch.partLabel.toLowerCase().includes(q) ||
-      ch.kicker.toLowerCase().includes(q) ||
+      ch.group.toLowerCase().includes(q) ||
+      ch.shortLabel.toLowerCase().includes(q) ||
       ch.title.toLowerCase().includes(q) ||
       ch.lead.toLowerCase().includes(q) ||
       ch.keyTakeaway.toLowerCase().includes(q)
@@ -26,7 +43,7 @@ export function searchGuideChapters(query: string): GuideChapter[] {
     for (const block of ch.blocks) {
       if (block.type === 'prose') {
         if (
-          block.heading?.toLowerCase().includes(q) ||
+          block.heading.toLowerCase().includes(q) ||
           block.paragraphs.some((p) => p.toLowerCase().includes(q))
         ) {
           return true;
@@ -42,7 +59,7 @@ export function searchGuideChapters(query: string): GuideChapter[] {
         }
       } else if (block.type === 'table') {
         if (
-          block.title?.toLowerCase().includes(q) ||
+          block.title.toLowerCase().includes(q) ||
           block.headers.some((h) => h.toLowerCase().includes(q)) ||
           block.rows.some((r) => r.some((cell) => cell.toLowerCase().includes(q)))
         ) {
@@ -50,6 +67,7 @@ export function searchGuideChapters(query: string): GuideChapter[] {
         }
       } else if (block.type === 'twoCol') {
         if (
+          block.title.toLowerCase().includes(q) ||
           block.left.title.toLowerCase().includes(q) ||
           block.right.title.toLowerCase().includes(q) ||
           block.left.points.some((p) => p.toLowerCase().includes(q)) ||

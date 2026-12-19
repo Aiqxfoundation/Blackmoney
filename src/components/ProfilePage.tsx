@@ -10,7 +10,6 @@ import {
   Gem,
   Gift,
   KeyRound,
-  Layers,
   Lock,
   LogOut,
   MessageCircle,
@@ -18,9 +17,7 @@ import {
   Rocket,
   ShieldAlert,
   Sparkles,
-  TrendingUp,
   Users,
-  Wallet,
 } from 'lucide-react';
 import {
   HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD,
@@ -33,7 +30,7 @@ import { formatTimestampUTC } from '../utils/formatters';
 import { formatCleanError } from '../utils/errorMessage';
 import { NoticeBanner } from './NoticeBanner';
 
-export type ProfileTab = 'TASKS' | 'TEAM' | 'REWARDS' | 'BALANCE';
+export type ProfileTab = 'TASKS' | 'TEAM' | 'REWARDS';
 
 interface ProfilePageProps {
   user: PublicAuthUser;
@@ -49,6 +46,8 @@ interface ProfilePageProps {
   onOpenGetPremium: () => void;
   onSignOut: () => void;
 }
+
+type ActivityFilter = 'VAULT' | 'CREDITS';
 
 const WHATSAPP_CHANNEL_URL = 'https://whatsapp.com/channel/0029VbCM726LY6dEXt2MnC1F';
 const DEFAULT_ADMIN_WHATSAPP = '+923166698983';
@@ -94,6 +93,7 @@ export function ProfilePage({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [copiedType, setCopiedType] = useState<string | null>(null);
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>('VAULT');
 
   const profile = profileData?.profile ?? null;
   const invitedTeam = profileData?.invitedTeam ?? [];
@@ -219,20 +219,14 @@ export function ProfilePage({
   const invitePercent = Math.min(100, Math.round((inviteProgress / inviteTarget) * 100));
 
   const verificationLabel =
-    verificationStatus === 'VERIFIED'
-      ? 'Verified'
-      : verificationStatus === 'PENDING'
-        ? 'Under Review'
-        : verificationStatus === 'REJECTED'
-          ? 'Action Required'
-          : 'Unverified';
+    verificationStatus === 'PENDING'
+      ? 'Under Review'
+      : verificationStatus === 'REJECTED'
+        ? 'Action Required'
+        : 'Unverified';
 
   const verificationColor =
-    verificationStatus === 'VERIFIED'
-      ? 'text-[#0ECB81]'
-      : verificationStatus === 'REJECTED'
-        ? 'text-[#F6465D]'
-        : 'text-[#F0B90B]';
+    verificationStatus === 'REJECTED' ? 'text-[#F6465D]' : 'text-[#F0B90B]';
 
   const tierLabel = user.isAdmin
     ? 'Admin'
@@ -247,25 +241,23 @@ export function ProfilePage({
       aria-label="Profile & Account"
       className="w-full min-w-0 flex flex-col gap-2.5"
     >
-      {/* 1. Identity Bar + 3-Col Account Grid */}
+      {/* 1. Identity & Account Summary Card */}
       <div className="slab-surface rounded-xl overflow-hidden">
         <div className="px-4 py-3 bg-[#181D25] border-b border-[#2B3139] flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <h1 className="font-display font-bold text-base text-[#EAECEF] truncate">
-                {user.username}
-              </h1>
-              <span className="text-xs font-mono text-[#848E9C] tabular-nums shrink-0">
-                {user.phoneMasked}
-              </span>
-              <span
-                className={`text-[11px] font-mono font-semibold shrink-0 ${
-                  unlimited ? 'text-[#F0B90B]' : isVerified ? 'text-[#0ECB81]' : 'text-[#848E9C]'
-                }`}
-              >
-                · {tierLabel}
-              </span>
-            </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="font-display font-bold text-base text-[#EAECEF] truncate">
+              {user.username}
+            </h1>
+            <span className="text-xs font-mono text-[#848E9C] tabular-nums shrink-0">
+              {user.phoneMasked}
+            </span>
+            <span
+              className={`text-[11px] font-mono font-semibold shrink-0 ${
+                unlimited ? 'text-[#F0B90B]' : isVerified ? 'text-[#0ECB81]' : 'text-[#848E9C]'
+              }`}
+            >
+              · {tierLabel}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -290,85 +282,64 @@ export function ProfilePage({
           </div>
         </div>
 
-        {/* 3-Column Core Metrics Grid */}
-        <div className="grid grid-cols-3 divide-x divide-[#232830] bg-[#10141B]">
-          <button
-            type="button"
-            onClick={() => onTabChange('BALANCE')}
-            className="min-w-0 px-3.5 py-2.5 text-left hover:bg-[#151A23] transition-colors cursor-pointer"
-          >
+        {/* Single Source of Truth: 4-Column Account Counters */}
+        <div className="grid grid-cols-4 divide-x divide-[#232830] bg-[#10141B]">
+          <div className="min-w-0 px-3.5 py-2.5">
             <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-              Balance
+              Credits
             </div>
             <div className="mt-0.5 font-mono font-semibold text-sm tabular-nums text-[#F0B90B] truncate">
-              {unlimited ? 'Unlimited' : `${currentCredits} Credits`}
+              {unlimited ? 'Unlimited' : currentCredits}
             </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onTabChange('TEAM')}
-            className="min-w-0 px-3.5 py-2.5 text-left hover:bg-[#151A23] transition-colors cursor-pointer"
-          >
-            <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-              Invited Team
-            </div>
-            <div className="mt-0.5 font-mono font-semibold text-sm tabular-nums text-[#EAECEF] truncate">
-              {invitedTeam.length} {invitedTeam.length === 1 ? 'User' : 'Users'}
-            </div>
-          </button>
+          </div>
 
           <div className="min-w-0 px-3.5 py-2.5">
             <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
-              Verification
+              Gems
             </div>
-            <div className={`mt-0.5 font-mono font-semibold text-sm truncate ${verificationColor}`}>
-              {verificationLabel}
+            <div className="mt-0.5 font-mono font-semibold text-sm tabular-nums text-[#0ECB81] truncate">
+              {currentGems}
+            </div>
+          </div>
+
+          <div className="min-w-0 px-3.5 py-2.5">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+              Diamonds
+            </div>
+            <div className="mt-0.5 font-mono font-semibold text-sm tabular-nums text-[#38BDF8] truncate">
+              {currentDiamonds}
+            </div>
+          </div>
+
+          <div className="min-w-0 px-3.5 py-2.5">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-[#848E9C]">
+              Team
+            </div>
+            <div className="mt-0.5 font-mono font-semibold text-sm tabular-nums text-[#EAECEF] truncate">
+              {invitedTeam.length}
             </div>
           </div>
         </div>
 
-        {/* Gems & Diamonds Vault Strip */}
-        <div className="px-3.5 py-2 bg-[#14181F] border-t border-[#232830] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Gem className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-              <span className="font-mono font-semibold text-xs tabular-nums text-[#EAECEF]">
-                {currentGems}
-              </span>
-              <span className="text-[11px] text-[#848E9C]">
-                {currentGems === 1 ? 'Gem' : 'Gems'}
-              </span>
-              <span className="text-[10px] font-mono tabular-nums text-[#0ECB81] hidden sm:inline">
-                (+{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} per Verified Referral)
+        {/* Slim Upgrade Row (hidden once Advance is active) */}
+        {!unlimited && (
+          <div className="px-4 py-2.5 bg-[#14181F] border-t border-[#232830] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0 text-xs">
+              <Sparkles className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
+              <span className="text-[#B7BDC6] truncate">
+                Unlock unlimited analyses, chart overlays &amp; 15M scanner
               </span>
             </div>
-
-            <div className="h-3.5 w-px bg-[#2B3139]" aria-hidden="true" />
-
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Gem className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-              <span className="font-mono font-semibold text-xs tabular-nums text-[#EAECEF]">
-                {currentDiamonds}
-              </span>
-              <span className="text-[11px] text-[#848E9C]">
-                {currentDiamonds === 1 ? 'Diamond' : 'Diamonds'}
-              </span>
-              <span className="text-[10px] font-mono tabular-nums text-[#38BDF8] hidden sm:inline">
-                (+{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} per Advance Referral)
-              </span>
-            </div>
+            <button
+              type="button"
+              onClick={onOpenGetPremium}
+              className="tactile-cta h-7 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <KeyRound className="w-3 h-3 shrink-0" />
+              <span>Advance</span>
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => onTabChange('REWARDS')}
-            className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-semibold text-[#F0B90B] hover:text-[#FCD535] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Rocket className="w-3 h-3 shrink-0" />
-            <span>Rewards Vault</span>
-          </button>
-        </div>
+        )}
       </div>
 
       {/* Inline Feedback Banner */}
@@ -380,62 +351,7 @@ export function ProfilePage({
         />
       )}
 
-      {/* 2. Advance Mode Card */}
-      <div className="slab-surface rounded-xl overflow-hidden">
-        <div className="px-4 py-3 bg-[#181D25] border-b border-[#2B3139] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <Sparkles className="w-4 h-4 text-[#F0B90B] shrink-0" />
-            <h2 className="font-display font-semibold text-sm text-[#EAECEF] truncate">
-              {unlimited ? 'Advance Mode · Active' : 'Advance Mode'}
-            </h2>
-          </div>
-
-          {unlimited ? (
-            <span className="text-[11px] font-mono font-semibold text-[#0ECB81] whitespace-nowrap shrink-0">
-              No Credits Required
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenGetPremium}
-              className="tactile-cta h-8 px-3.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" />
-              <span>Open Advance</span>
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-3 divide-x divide-[#232830] bg-[#10141B] text-xs">
-          <div className="px-3.5 py-2.5 space-y-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EAECEF]">
-              <Coins className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-              <span>Unlimited Access</span>
-            </div>
-            <div className="text-[11px] text-[#848E9C]">No credits required</div>
-          </div>
-
-          <div className="px-3.5 py-2.5 space-y-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EAECEF]">
-              <Layers className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
-              <span>Pools &amp; Overlays</span>
-            </div>
-            <div className="text-[11px] text-[#848E9C]">Full chart &amp; pool tools</div>
-          </div>
-
-          <div className="px-3.5 py-2.5 space-y-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EAECEF]">
-              <TrendingUp className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-              <span>Blackmoney Opportunities</span>
-            </div>
-            <div className="text-[11px] text-[#848E9C]">
-              {unlimited ? 'Full Unlimited Access' : 'Opportunities + Calculator'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Account Verification Card (hidden once verified) */}
+      {/* 2. Account Verification Card (hidden once verified) */}
       {!isVerified && (
         <div className="slab-surface rounded-xl overflow-hidden">
           <div className="px-4 py-2.5 bg-[#181D25] border-b border-[#2B3139] flex items-center justify-between gap-2">
@@ -457,40 +373,11 @@ export function ProfilePage({
 
           {verificationStatus === 'PENDING' ? (
             <div className="p-3.5 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="recessed-well rounded-lg px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                    Account Profile
-                  </div>
-                  <div className="font-mono text-xs font-semibold text-[#EAECEF] truncate mt-0.5">
-                    {submittedUsername} · {user.phoneMasked}
-                  </div>
-                </div>
-                <div className="recessed-well rounded-lg px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                    Verification Stage
-                  </div>
-                  <div className="text-xs font-semibold text-[#F0B90B] truncate mt-0.5">
-                    Manual Security Review
-                  </div>
-                </div>
-              </div>
-
               <div className="rounded-lg border border-[#F0B90B]/25 bg-[#F0B90B]/8 px-3 py-2 text-[11px] text-[#FCD535] leading-relaxed">
-                Your verification request is under security review. Daily Check-In, Tasks, and Public
-                Market Brief Analysis work anytime—WhatsApp verification confirms account ownership.
+                Request under manual security review. Tasks and daily check-in stay available.
               </div>
 
               <div className="flex items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  disabled={loading}
-                  className="tactile-key h-8 px-2.5 rounded-lg text-[11px] font-semibold text-[#F0B90B] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>{loading ? 'Checking' : 'Refresh'}</span>
-                </button>
                 {isCooldownActive ? (
                   <button
                     type="button"
@@ -530,8 +417,7 @@ export function ProfilePage({
 
               <div className="flex items-center justify-between gap-3">
                 <div className="text-xs text-[#B7BDC6] leading-relaxed">
-                  Complete one-time WhatsApp ownership verification to confirm your account identity.
-                  Check-In, Tasks, and Public Market Brief stay open; Advance unlocks full access.
+                  Send a one-time WhatsApp message from your registered number to verify your account.
                 </div>
 
                 <a
@@ -546,26 +432,21 @@ export function ProfilePage({
                     {busyAction === 'verify-request'
                       ? 'Submitting...'
                       : verificationStatus === 'REJECTED'
-                        ? 'Retry Verification'
+                        ? 'Retry'
                         : 'Verify Account'}
                   </span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
                 </a>
-              </div>
-
-              <div className="rounded-lg border border-[#F0B90B]/25 bg-[#F0B90B]/8 px-3 py-2 text-[11px] text-[#FCD535] leading-relaxed">
-                Messages must originate from the mobile number registered to your BLACKMONEY
-                account.
               </div>
             </div>
           )}
         </div>
       )}
 
-      {/* 4. Separated Section Switcher (Tasks | Team | Rewards | Balance) */}
+      {/* 3. Clean 3-Tab Workspace (Tasks | Team | Rewards) */}
       <div className="slab-surface rounded-xl overflow-hidden">
-        <div className="px-3 h-11 bg-[#181D25] border-b border-[#2B3139] flex items-center justify-between gap-2">
-          <div className="grid grid-cols-4 recessed-well p-0.5 rounded-lg gap-0.5 w-full">
+        <div className="px-3 h-11 bg-[#181D25] border-b border-[#2B3139] flex items-center">
+          <div className="grid grid-cols-3 recessed-well p-0.5 rounded-lg gap-0.5 w-full">
             <button
               type="button"
               onClick={() => onTabChange('TASKS')}
@@ -604,34 +485,20 @@ export function ProfilePage({
               <Gem className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
               <span>Rewards</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => onTabChange('BALANCE')}
-              className={`h-7 px-2 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                activeTab === 'BALANCE'
-                  ? 'tactile-key text-[#EAECEF] font-semibold'
-                  : 'text-[#848E9C] hover:text-[#EAECEF]'
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-              <span>Balance</span>
-            </button>
           </div>
         </div>
 
-        {/* Tab Content */}
+        {/* TAB 1: TASKS */}
         {activeTab === 'TASKS' && (
           <div className="p-3.5 space-y-3">
-            {/* 3-Column Task Grid */}
             <div className="grid grid-cols-3 gap-2.5">
-              {/* Grid 1: Daily Check-In */}
+              {/* Daily Check-In */}
               <div className="recessed-well rounded-xl p-3 flex flex-col justify-between gap-2.5">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-1">
                     <CalendarCheck className="w-4 h-4 text-[#0ECB81] shrink-0" />
                     <span className="font-mono text-[11px] font-semibold text-[#0ECB81]">
-                      +3 Cr
+                      +3
                     </span>
                   </div>
                   <div className="text-xs font-semibold text-[#EAECEF]">Daily Check-In</div>
@@ -667,13 +534,13 @@ export function ProfilePage({
                 </button>
               </div>
 
-              {/* Grid 2: Follow WhatsApp */}
+              {/* Follow WhatsApp */}
               <div className="recessed-well rounded-xl p-3 flex flex-col justify-between gap-2.5">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-1">
                     <MessageCircle className="w-4 h-4 text-[#0ECB81] shrink-0" />
                     <span className="font-mono text-[11px] font-semibold text-[#0ECB81]">
-                      +{profile?.tasks.followWhatsapp.reward ?? 3} Cr
+                      +{profile?.tasks.followWhatsapp.reward ?? 3}
                     </span>
                   </div>
                   <div className="text-xs font-semibold text-[#EAECEF]">WhatsApp</div>
@@ -709,7 +576,7 @@ export function ProfilePage({
                 )}
               </div>
 
-              {/* Grid 3: Follow X Account */}
+              {/* Follow X */}
               <div className="recessed-well rounded-xl p-3 flex flex-col justify-between gap-2.5 opacity-80">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-1">
@@ -732,14 +599,14 @@ export function ProfilePage({
               </div>
             </div>
 
-            {/* Invite 3 Users Milestone Card */}
+            {/* Invite 3 Verified Users Milestone */}
             <div className="recessed-well rounded-xl p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <Users className="w-4 h-4 text-[#F0B90B] shrink-0" />
                   <span className="text-xs font-semibold text-[#EAECEF]">Invite 3 Verified Users</span>
-                  <span className="text-[11px] font-mono font-semibold text-[#F0B90B]">
-                    +{profile?.tasks.inviteThree.reward ?? 10} Cr Bonus
+                  <span className="text-[11px] font-mono font-semibold text-[#F0B90B] whitespace-nowrap">
+                    +{profile?.tasks.inviteThree.reward ?? 10}
                   </span>
                 </div>
 
@@ -769,7 +636,7 @@ export function ProfilePage({
                       {busyAction === 'task-invite'
                         ? '...'
                         : inviteProgress >= inviteTarget
-                          ? 'Claim +10 Cr'
+                          ? `Claim +${profile?.tasks.inviteThree.reward ?? 10}`
                           : `${inviteProgress}/${inviteTarget}`}
                     </span>
                   </button>
@@ -783,52 +650,37 @@ export function ProfilePage({
           </div>
         )}
 
+        {/* TAB 2: TEAM */}
         {activeTab === 'TEAM' && (
           <div className="divide-y divide-[#232830]">
-            {/* Referral Grid */}
+            {/* Referral Code & Link */}
             <div className="p-3.5 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="recessed-well rounded-lg px-3 py-2 flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                      Referral Code
-                    </div>
-                    <div className="font-mono text-xs font-bold text-[#F0B90B] mt-0.5">
-                      {referralCode || '—'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(referralCode, 'code')}
-                    className="tactile-key h-7 px-2 rounded-md text-[11px] text-[#EAECEF] cursor-pointer inline-flex items-center gap-1"
-                  >
-                    {copiedType === 'code' ? (
+              <div className="recessed-well rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-baseline gap-2.5 min-w-0">
+                  <span className="text-[10px] uppercase tracking-wider text-[#848E9C] whitespace-nowrap">
+                    Referral Code
+                  </span>
+                  <span className="font-mono text-sm font-bold text-[#F0B90B] tracking-wide truncate">
+                    {referralCode || '—'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy(referralCode, 'code')}
+                  className="tactile-key h-7 px-2.5 rounded-md text-[11px] font-medium text-[#EAECEF] hover:text-[#FCD535] cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedType === 'code' ? (
+                    <>
                       <Check className="w-3 h-3 text-[#0ECB81]" />
-                    ) : (
+                      <span className="text-[#0ECB81]">Copied</span>
+                    </>
+                  ) : (
+                    <>
                       <Copy className="w-3 h-3 text-[#F0B90B]" />
-                    )}
-                    <span>{copiedType === 'code' ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-
-                <div className="recessed-well rounded-lg px-3 py-2">
-                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                    Referral Rewards
-                  </div>
-                  <div className="font-mono tabular-nums text-xs font-bold mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                    <span className="text-[#F0B90B]">
-                      +{HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD} Cr Verified
-                    </span>
-                    <span className="text-[#5E6673]">·</span>
-                    <span className="text-[#0ECB81]">
-                      +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} Gem Verified
-                    </span>
-                    <span className="text-[#5E6673]">·</span>
-                    <span className="text-[#38BDF8]">
-                      +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} Diamonds Advance
-                    </span>
-                  </div>
-                </div>
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               <div className="flex items-center gap-2">
@@ -860,267 +712,247 @@ export function ProfilePage({
               </div>
             </div>
 
-            {/* Invited Team Grid Table */}
-            <div>
-              <div className="px-4 py-2 table-head-surface grid grid-cols-3 text-[11px] font-medium text-[#848E9C]">
-                <span>User</span>
-                <span>Tier / Reward</span>
-                <span className="text-right">Joined UTC</span>
+            {/* Tables Container with Clean Separation */}
+            <div className="p-3.5 space-y-3.5">
+              {/* Referral Rewards Card Table */}
+              <div className="rounded-xl border border-[#232830] bg-[#10141B] overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-[#181D25] border-b border-[#232830] flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#EAECEF]">Referral Rewards</span>
+                  <span className="text-[11px] font-mono text-[#848E9C]">Per Qualified Invite</span>
+                </div>
+
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="table-head-surface border-b border-[#232830] text-[10px] uppercase tracking-wider text-[#848E9C]">
+                      <th className="py-2 px-3.5 text-left font-medium">Reward</th>
+                      <th className="py-2 px-3.5 text-left font-medium">Requirement</th>
+                      <th className="py-2 px-3.5 text-right font-medium">Bonus</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#232830]">
+                    <tr className="hover:bg-[#181D25]/60 transition-colors">
+                      <td className="py-2.5 px-3.5">
+                        <div className="flex items-center gap-2 font-semibold text-[#EAECEF]">
+                          <Coins className="w-4 h-4 text-[#F0B90B] shrink-0" />
+                          <span>Credits</span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3.5 text-[#B7BDC6]">Verified Referral</td>
+                      <td className="py-2.5 px-3.5 text-right font-mono tabular-nums font-bold text-[#F0B90B]">
+                        +{HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD}
+                      </td>
+                    </tr>
+
+                    <tr className="hover:bg-[#181D25]/60 transition-colors">
+                      <td className="py-2.5 px-3.5">
+                        <div className="flex items-center gap-2 font-semibold text-[#EAECEF]">
+                          <Gem className="w-4 h-4 text-[#0ECB81] shrink-0" />
+                          <span>Gems</span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3.5 text-[#B7BDC6]">Verified Referral</td>
+                      <td className="py-2.5 px-3.5 text-right font-mono tabular-nums font-bold text-[#0ECB81]">
+                        +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD}
+                      </td>
+                    </tr>
+
+                    <tr className="hover:bg-[#181D25]/60 transition-colors">
+                      <td className="py-2.5 px-3.5">
+                        <div className="flex items-center gap-2 font-semibold text-[#EAECEF]">
+                          <Gem className="w-4 h-4 text-[#38BDF8] shrink-0" />
+                          <span>Diamonds</span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3.5 text-[#B7BDC6]">Advance Referral</td>
+                      <td className="py-2.5 px-3.5 text-right font-mono tabular-nums font-bold text-[#38BDF8]">
+                        +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
 
-              {invitedTeam.length === 0 ? (
-                <div className="px-4 py-6 text-center text-xs text-[#848E9C]">
-                  No invited users yet. Share your link above.
+              {/* Invited Team Card Table */}
+              <div className="rounded-xl border border-[#232830] bg-[#10141B] overflow-hidden">
+                <div className="px-3.5 py-2.5 bg-[#181D25] border-b border-[#232830] flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#EAECEF]">Invited Team</span>
+                  <span className="text-[11px] font-mono tabular-nums text-[#848E9C]">
+                    {invitedTeam.length} {invitedTeam.length === 1 ? 'User' : 'Users'}
+                  </span>
                 </div>
-              ) : (
-                <div className="divide-y divide-[#232830]">
-                  {invitedTeam.map((member) => (
-                    <div
-                      key={member.id}
-                      className="px-4 py-2.5 grid grid-cols-3 items-center gap-2 text-xs hover:bg-[#181D25]/60 transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#EAECEF] truncate">
-                          {member.username}
-                        </div>
-                        <div className="text-[11px] font-mono text-[#848E9C] tabular-nums">
-                          {member.phoneMasked}
-                        </div>
-                      </div>
-                      <div className="space-y-0.5">
-                        <div
-                          className={`text-[11px] font-semibold ${
-                            member.premiumActive
-                              ? 'text-[#F0B90B]'
-                              : member.isVerified
-                                ? 'text-[#0ECB81]'
-                                : 'text-[#848E9C]'
-                          }`}
-                        >
-                          {member.premiumActive
-                            ? 'Advance'
-                            : member.isVerified
-                              ? 'Verified'
-                              : 'Member'}
-                        </div>
-                        {member.verifiedCreditAwarded && (
-                          <div className="text-[10px] font-mono tabular-nums text-[#F0B90B] flex items-center gap-1">
-                            <Coins className="w-2.5 h-2.5 shrink-0" />
-                            <span>
-                              +{HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD} Cr Earned
-                            </span>
-                          </div>
-                        )}
-                        {member.verifiedGemAwarded && (
-                          <div className="text-[10px] font-mono tabular-nums text-[#0ECB81] flex items-center gap-1">
-                            <Gem className="w-2.5 h-2.5 shrink-0" />
-                            <span>
-                              +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} Gem Earned
-                            </span>
-                          </div>
-                        )}
-                        {member.advanceDiamondAwarded && (
-                          <div className="text-[10px] font-mono tabular-nums text-[#38BDF8] flex items-center gap-1">
-                            <Gem className="w-2.5 h-2.5 shrink-0" />
-                            <span>
-                              +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} Diamonds Earned
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="text-right text-[11px] font-mono text-[#848E9C] tabular-nums">
-                        {formatTimestampUTC(member.joinedAt)}
-                      </div>
+
+                {invitedTeam.length === 0 ? (
+                  <div className="px-4 py-8 text-center space-y-1.5">
+                    <Users className="w-5 h-5 text-[#5E6673] mx-auto" />
+                    <div className="text-xs font-semibold text-[#EAECEF]">
+                      No Invited Users Yet
                     </div>
-                  ))}
-                </div>
-              )}
+                    <p className="text-[11px] text-[#848E9C]">
+                      Share your referral link above to start building your team.
+                    </p>
+                  </div>
+                ) : (
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="table-head-surface border-b border-[#232830] text-[10px] uppercase tracking-wider text-[#848E9C]">
+                        <th className="py-2 px-3.5 text-left font-medium">User</th>
+                        <th className="py-2 px-3.5 text-left font-medium">Tier</th>
+                        <th className="py-2 px-3.5 text-left font-medium">Earned</th>
+                        <th className="py-2 px-3.5 text-right font-medium">Joined UTC</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#232830]">
+                      {invitedTeam.map((member) => (
+                        <tr key={member.id} className="hover:bg-[#181D25]/60 transition-colors">
+                          <td className="py-2.5 px-3.5 min-w-0">
+                            <div className="font-semibold text-[#EAECEF] truncate max-w-[140px]">
+                              {member.username}
+                            </div>
+                            <div className="text-[11px] font-mono text-[#848E9C] tabular-nums">
+                              {member.phoneMasked}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3.5">
+                            <span
+                              className={`text-[11px] font-semibold whitespace-nowrap ${
+                                member.premiumActive
+                                  ? 'text-[#F0B90B]'
+                                  : member.isVerified
+                                    ? 'text-[#0ECB81]'
+                                    : 'text-[#848E9C]'
+                              }`}
+                            >
+                              {member.premiumActive
+                                ? 'Advance'
+                                : member.isVerified
+                                  ? 'Verified'
+                                  : 'Member'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3.5">
+                            {member.verifiedCreditAwarded ||
+                            member.verifiedGemAwarded ||
+                            member.advanceDiamondAwarded ? (
+                              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
+                                {member.verifiedCreditAwarded && (
+                                  <span className="text-[#F0B90B] inline-flex items-center gap-1">
+                                    <Coins className="w-3 h-3 shrink-0" />
+                                    +{HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD}
+                                  </span>
+                                )}
+                                {member.verifiedGemAwarded && (
+                                  <span className="text-[#0ECB81] inline-flex items-center gap-1">
+                                    <Gem className="w-3 h-3 shrink-0" />
+                                    +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD}
+                                  </span>
+                                )}
+                                {member.advanceDiamondAwarded && (
+                                  <span className="text-[#38BDF8] inline-flex items-center gap-1">
+                                    <Gem className="w-3 h-3 shrink-0" />
+                                    +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[#5E6673] font-mono">—</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right text-[11px] font-mono text-[#848E9C] tabular-nums whitespace-nowrap">
+                            {formatTimestampUTC(member.joinedAt)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
             </div>
           </div>
         )}
 
+        {/* TAB 3: REWARDS (Vault Info + Unified Activity Ledger) */}
         {activeTab === 'REWARDS' && (
           <div className="divide-y divide-[#232830]">
-            {/* Gems & Diamonds Balance + Earning Rules */}
-            <div className="p-3.5 space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="recessed-well rounded-xl p-3 space-y-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                      Verified Gems
-                    </span>
-                    <Gem className="w-4 h-4 text-[#0ECB81] shrink-0" />
-                  </div>
-                  <div className="font-mono font-bold text-xl tabular-nums text-[#EAECEF]">
-                    {currentGems}{' '}
-                    <span className="text-xs font-medium text-[#0ECB81]">
-                      {currentGems === 1 ? 'Gem' : 'Gems'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#848E9C]">
-                    Earn{' '}
-                    <span className="text-[#0ECB81] font-mono tabular-nums font-semibold">
-                      +{HARDCODED_VERIFIED_REFERRAL_GEM_REWARD} Gem
-                    </span>{' '}
-                    for every verified referral
-                  </div>
-                </div>
-
-                <div className="recessed-well rounded-xl p-3 space-y-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                      Advance Diamonds
-                    </span>
-                    <Gem className="w-4 h-4 text-[#38BDF8] shrink-0" />
-                  </div>
-                  <div className="font-mono font-bold text-xl tabular-nums text-[#EAECEF]">
-                    {currentDiamonds}{' '}
-                    <span className="text-xs font-medium text-[#38BDF8]">
-                      {currentDiamonds === 1 ? 'Diamond' : 'Diamonds'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[#848E9C]">
-                    Earn{' '}
-                    <span className="text-[#38BDF8] font-mono tabular-nums font-semibold">
-                      +{HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD} Diamonds
-                    </span>{' '}
-                    for every Advance referral
-                  </div>
-                </div>
-              </div>
-
-              {/* Redemption & Airdrop Notice */}
-              <div className="recessed-well rounded-xl p-3 flex items-start gap-2.5">
-                <Rocket className="w-4 h-4 text-[#F0B90B] shrink-0 mt-0.5" />
-                <div className="space-y-0.5 min-w-0">
+            <div className="p-3.5">
+              <div className="recessed-well rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
+                <Rocket className="w-4 h-4 text-[#F0B90B] shrink-0" />
+                <div className="min-w-0">
                   <div className="text-xs font-semibold text-[#EAECEF]">
                     Redeem &amp; Airdrop Coming Soon
                   </div>
-                  <p className="text-[11px] text-[#848E9C] leading-relaxed">
-                    Your earned Gems and Diamonds are safely stored in your vault and will be
-                    redeemable later into valuable rewards and Airdrop allocations.
+                  <p className="text-[11px] text-[#848E9C]">
+                    Gems and Diamonds are stored securely for upcoming rewards and Airdrop allocations.
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* Gems & Diamonds Vault Ledger */}
             <div>
-              <div className="px-4 py-2 table-head-surface flex items-center justify-between text-[11px] font-medium text-[#848E9C]">
-                <span>Vault Activity</span>
-                <span className="font-mono tabular-nums">{rewardLedger.length} Entries</span>
+              <div className="px-4 py-2 table-head-surface flex items-center justify-between gap-2">
+                <div className="flex items-center recessed-well p-0.5 rounded-lg gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setActivityFilter('VAULT')}
+                    className={`h-6 px-2.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                      activityFilter === 'VAULT'
+                        ? 'tactile-key text-[#EAECEF] font-semibold'
+                        : 'text-[#848E9C] hover:text-[#EAECEF]'
+                    }`}
+                  >
+                    Vault ({rewardLedger.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivityFilter('CREDITS')}
+                    className={`h-6 px-2.5 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                      activityFilter === 'CREDITS'
+                        ? 'tactile-key text-[#EAECEF] font-semibold'
+                        : 'text-[#848E9C] hover:text-[#EAECEF]'
+                    }`}
+                  >
+                    Credits ({ledger.length})
+                  </button>
+                </div>
+
+                <span className="text-[11px] font-mono text-[#848E9C] tabular-nums">
+                  {activityFilter === 'VAULT' ? 'Gems & Diamonds' : 'Credit History'}
+                </span>
               </div>
 
-              {rewardLedger.length === 0 ? (
-                <div className="px-4 py-5 text-center text-xs text-[#848E9C]">
-                  No Gem or Diamond transactions yet.
-                </div>
-              ) : (
-                <div className="divide-y divide-[#232830]">
-                  {rewardLedger.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[#EAECEF] font-medium truncate">{entry.reason}</div>
-                        <div className="text-[11px] font-mono text-[#848E9C] tabular-nums">
-                          {formatTimestampUTC(entry.createdAt)}
+              {activityFilter === 'VAULT' ? (
+                rewardLedger.length === 0 ? (
+                  <div className="px-4 py-6 text-center text-xs text-[#848E9C]">
+                    No Gem or Diamond activity yet.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#232830]">
+                    {rewardLedger.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-[#181D25]/60 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[#EAECEF] font-medium truncate">{entry.reason}</div>
+                          <div className="text-[11px] font-mono text-[#848E9C] tabular-nums">
+                            {formatTimestampUTC(entry.createdAt)}
+                          </div>
+                        </div>
+                        <div
+                          className={`font-mono font-semibold tabular-nums shrink-0 ${
+                            entry.delta >= 0
+                              ? entry.asset === 'GEM'
+                                ? 'text-[#0ECB81]'
+                                : 'text-[#38BDF8]'
+                              : 'text-[#F6465D]'
+                          }`}
+                        >
+                          {entry.delta >= 0 ? `+${entry.delta}` : entry.delta} {entry.asset}
                         </div>
                       </div>
-                      <div
-                        className={`font-mono font-semibold tabular-nums shrink-0 ${
-                          entry.delta >= 0
-                            ? entry.asset === 'GEM'
-                              ? 'text-[#0ECB81]'
-                              : 'text-[#38BDF8]'
-                            : 'text-[#F6465D]'
-                        }`}
-                      >
-                        {entry.delta >= 0 ? `+${entry.delta}` : entry.delta} {entry.asset}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'BALANCE' && (
-          <div className="divide-y divide-[#232830]">
-            {/* 2-Column Balance & Check-In Grid */}
-            <div className="p-3.5 grid grid-cols-2 gap-2.5">
-              <div className="recessed-well rounded-xl p-3 space-y-1">
-                <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                  Current Balance
-                </div>
-                <div className="font-mono font-bold text-xl tabular-nums text-[#EAECEF]">
-                  {unlimited ? (
-                    <span className="text-[#0ECB81]">Unlimited</span>
-                  ) : (
-                    <>
-                      {currentCredits}{' '}
-                      <span className="text-xs font-medium text-[#848E9C]">Cr</span>
-                    </>
-                  )}
-                </div>
-                <div className="text-[11px] text-[#848E9C]">
-                  {unlimited ? 'No credits required' : 'Public Brief · 1 Cr / Analyze'}
-                </div>
-              </div>
-
-              <div className="recessed-well rounded-xl p-3 flex flex-col justify-between gap-2">
-                <div>
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                      Daily Check-In
-                    </span>
-                    <span className="font-mono text-[11px] font-semibold text-[#0ECB81]">
-                      +3 Cr
-                    </span>
+                    ))}
                   </div>
-                  <div className="text-xs font-mono text-[#EAECEF] tabular-nums mt-0.5">
-                    Streak: {profile?.dailyCheckin.streak ?? 0}d
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={Boolean(profile?.dailyCheckin.claimedToday) || busyAction === 'checkin'}
-                  onClick={() =>
-                    void runAction(
-                      'checkin',
-                      onDailyCheckin,
-                      '+3 free credits added.'
-                    )
-                  }
-                  className={`h-8 w-full rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                    profile?.dailyCheckin.claimedToday
-                      ? 'bg-[#1B2028] border border-[#2B3139] text-[#0ECB81] cursor-default'
-                      : 'tactile-cta cursor-pointer disabled:opacity-60'
-                  }`}
-                >
-                  {profile?.dailyCheckin.claimedToday ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>Claimed Today</span>
-                    </>
-                  ) : (
-                    <span>{busyAction === 'checkin' ? 'Claiming...' : 'Claim +3 Cr'}</span>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Credit Activity Ledger */}
-            <div>
-              <div className="px-4 py-2 table-head-surface flex items-center justify-between text-[11px] font-medium text-[#848E9C]">
-                <span>Activity</span>
-                <span className="font-mono tabular-nums">{ledger.length} Entries</span>
-              </div>
-
-              {ledger.length === 0 ? (
+                )
+              ) : ledger.length === 0 ? (
                 <div className="px-4 py-6 text-center text-xs text-[#848E9C]">
                   No credit activity yet.
                 </div>
@@ -1129,7 +961,7 @@ export function ProfilePage({
                   {ledger.map((item) => (
                     <div
                       key={item.id}
-                      className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                      className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-[#181D25]/60 transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="text-[#EAECEF] font-medium truncate">{item.reason}</div>
