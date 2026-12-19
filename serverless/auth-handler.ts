@@ -15,6 +15,7 @@ interface AuthStoreRecord {
   accessCodeHash: string | null;
   accessCodes: unknown[];
   sessionSecret?: string | null;
+  userHistory?: Record<string, unknown[]>;
   adminTwoFactor: {
     enabled: boolean;
     secretBase32: string | null;
@@ -22,6 +23,41 @@ interface AuthStoreRecord {
     verifiedAt: number | null;
     recoveryCodesHashes: string[];
   };
+}
+
+function getHistoryUserId(req: IncomingMessage): string | null {
+  const authorization = req.headers.authorization;
+  let token = typeof authorization === 'string' && authorization.startsWith('Bearer ')
+    ? authorization.slice(7).trim()
+    : '';
+
+  if (!token) {
+    const cookieHeader = req.headers.cookie ?? '';
+    const sessionCookie = cookieHeader
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith('bm_session='));
+    if (sessionCookie) {
+      try {
+        token = decodeURIComponent(sessionCookie.slice('bm_session='.length));
+      } catch {
+        token = sessionCookie.slice('bm_session='.length);
+      }
+    }
+  }
+
+  const encodedPayload = token.split('.')[0];
+  if (!encodedPayload) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as {
+      uid?: unknown;
+    };
+    return typeof payload.uid === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(payload.uid)
+      ? payload.uid
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 const authStateTable = pgTable('blackmoney_auth_state', {
@@ -87,6 +123,10 @@ export async function handleAuthRequest(
     return;
   }
 
+  const requestPath = new URL(req.url ?? '/', 'http://vercel.local').pathname;
+  const historyUserId = /^\/api\/user\/history(?:\/|$)/.test(requestPath)
+    ? getHistoryUserId(req)
+    : null;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blackmoney-auth-'));
   let responseBody: unknown;
   let responseStatus = 200;
@@ -121,6 +161,17 @@ export async function handleAuthRequest(
         encoding: 'utf8',
         mode: 0o600,
       });
+
+      const historyDir = path.join(dataDir, 'user-history');
+      if (historyUserId) {
+        fs.mkdirSync(historyDir, { recursive: true, mode: 0o700 });
+        const persistedRecords = authState.store.userHistory?.[historyUserId] ?? [];
+        fs.writeFileSync(
+          path.join(historyDir, `${historyUserId}.json`),
+          JSON.stringify(persistedRecords),
+          { encoding: 'utf8', mode: 0o600 }
+        );
+      }
 
       const app = express();
       app.set('trust proxy', 1);
@@ -162,6 +213,18 @@ export async function handleAuthRequest(
       await responseReady;
 
       const nextStore = JSON.parse(fs.readFileSync(storePath, 'utf8')) as AuthStoreRecord;
+      nextStore.userHistory = { ...(authState.store.userHistory ?? {}) };
+      if (historyUserId && responseStatus < 400) {
+        const historyPath = path.join(workDir, '.data', 'user-history', `${historyUserId}.json`);
+        let records: unknown[] = [];
+        try {
+          const parsedHistory = JSON.parse(fs.readFileSync(historyPath, 'utf8')) as unknown;
+          if (Array.isArray(parsedHistory)) records = parsedHistory.slice(0, 250);
+        } catch {
+          records = [];
+        }
+        nextStore.userHistory[historyUserId] = records;
+      }
       await tx
         .update(authStateTable)
         .set({ store: nextStore, updatedAt: new Date() })
