@@ -4,7 +4,7 @@ import type {
   TrackedAnalysisRecord,
   VolumePoolComparison,
 } from '../types/market';
-import { formatPrice } from './formatters';
+import { formatPrice } from './formatters.ts';
 
 export type StrategyAlertSeverity = 'CONFIRMED' | 'WAIT' | 'TRAP' | 'INVALIDATED';
 

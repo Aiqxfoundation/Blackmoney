@@ -1,0 +1,8 @@
+{
+  "routes": [
+    {
+      "src": "^/api/(.*)$",
+      "dest": "/api?__v0_route=$1"
+    }
+  ]
+}
