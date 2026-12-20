@@ -35,8 +35,7 @@ type CellState = {
 
 interface PlanRow {
   feature: string;
-  unverified: CellState;
-  verified: CellState;
+  free: CellState;
   advance: CellState;
 }
 
@@ -45,32 +44,27 @@ const ADMIN_WHATSAPP_NUMBER = '+923166698983';
 const PLAN_ROWS: PlanRow[] = [
   {
     feature: 'Chart Analysis',
-    unverified: { label: 'Locked', tone: 'locked' },
-    verified: { label: '1 credit each', tone: 'muted' },
+    free: { label: 'Unlimited', tone: 'included' },
     advance: { label: 'Unlimited', tone: 'advance' },
   },
   {
     feature: 'Market Summary',
-    unverified: { label: 'Basic', tone: 'muted' },
-    verified: { label: 'Full', tone: 'included' },
+    free: { label: 'Full', tone: 'included' },
     advance: { label: 'Full', tone: 'included' },
   },
   {
     feature: 'Signals & Calculator',
-    unverified: { label: 'Locked', tone: 'locked' },
-    verified: { label: 'Included', tone: 'included' },
+    free: { label: 'Included', tone: 'included' },
     advance: { label: 'Included', tone: 'included' },
   },
   {
     feature: 'Chart Overlays',
-    unverified: { label: 'Locked', tone: 'locked' },
-    verified: { label: 'Locked', tone: 'locked' },
+    free: { label: 'Locked', tone: 'locked' },
     advance: { label: 'Included', tone: 'advance' },
   },
   {
     feature: '15M Opportunities',
-    unverified: { label: 'Locked', tone: 'locked' },
-    verified: { label: 'Locked', tone: 'locked' },
+    free: { label: 'Locked', tone: 'locked' },
     advance: { label: 'Included', tone: 'advance' },
   },
 ];
@@ -123,15 +117,12 @@ export function AdvanceModePage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const isActive = Boolean(user.premiumActive || user.unlimitedAccess);
-  const isVerified = Boolean(user.isVerified || user.verificationStatus === 'VERIFIED');
+  const isActive = Boolean(user.premiumActive || user.isAdmin);
   const currentTier = user.isAdmin
     ? 'Admin'
     : isActive
       ? 'Advance'
-      : isVerified
-        ? 'Verified'
-        : 'Unverified';
+      : 'Free';
 
   const whatsappUrl = `https://wa.me/${ADMIN_WHATSAPP_NUMBER.replace(/\D/g, '')}?text=${encodeURIComponent(
     `BLACKMONEY Advance Request\nUsername: ${user.username}`
@@ -220,12 +211,11 @@ export function AdvanceModePage({
         </div>
 
         <div className="overflow-x-auto bg-[#10141B]">
-          <table className="w-full min-w-[520px] text-xs border-collapse">
+          <table className="w-full min-w-[420px] text-xs border-collapse">
             <thead>
               <tr className="table-head-surface border-b border-[#232830] text-[10px] uppercase tracking-wider text-[#848E9C]">
                 <th className="py-2.5 px-4 text-left font-medium">Feature</th>
-                <th className="py-2.5 px-3.5 text-left font-medium">Unverified</th>
-                <th className="py-2.5 px-3.5 text-left font-medium">Verified</th>
+                <th className="py-2.5 px-3.5 text-left font-medium">Free</th>
                 <th className="py-2.5 px-4 text-right font-semibold text-[#F0B90B]">
                   Advance
                 </th>
@@ -238,10 +228,7 @@ export function AdvanceModePage({
                     {row.feature}
                   </td>
                   <td className="py-3 px-3.5">
-                    <PlanCell cell={row.unverified} />
-                  </td>
-                  <td className="py-3 px-3.5">
-                    <PlanCell cell={row.verified} />
+                    <PlanCell cell={row.free} />
                   </td>
                   <td className="py-3 px-4 text-right">
                     <PlanCell cell={row.advance} />

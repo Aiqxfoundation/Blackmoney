@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, Phone, ShieldCheck, User, X } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, User, X } from 'lucide-react';
 import {
   AuthRequestError,
   AuthService,
@@ -35,7 +35,6 @@ export function AdvanceAccessModal({
 }: AdvanceAccessModalProps) {
   const [authTab, setAuthTab] = useState<'login' | 'signup'>(initialTab);
   const [username, setUsername] = useState('');
-  const [phone, setPhone] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -132,13 +131,6 @@ export function AdvanceAccessModal({
     setter(digitsOnly);
   };
 
-  const handlePhoneChange = (raw: string) => {
-    const trimmed = raw.trimStart();
-    const hasLeadingPlus = trimmed.startsWith('+');
-    const digitsOnly = raw.replace(/\D/g, '').slice(0, 15);
-    setPhone(hasLeadingPlus ? `+${digitsOnly}` : digitsOnly);
-  };
-
   const handleUsernameChange = (raw: string) => {
     const cleaned = raw
       .replace(/\s+/g, '')
@@ -162,8 +154,6 @@ export function AdvanceAccessModal({
     setErrorMsg(null);
     setDuplicateConflict(false);
 
-    const cleanedPhone = phone.replace(/[\s()-]/g, '').trim();
-
     if (/\s/.test(username)) {
       setErrorMsg('No spaces allowed in username.');
       return;
@@ -174,10 +164,6 @@ export function AdvanceAccessModal({
     }
     if (usernameStatus === 'taken') {
       setErrorMsg('Username already taken.');
-      return;
-    }
-    if (!/^\+?[0-9]{7,15}$/.test(cleanedPhone)) {
-      setErrorMsg('Enter a valid phone number (7–15 digits).');
       return;
     }
     if (!SIX_DIGIT_REGEX.test(password)) {
@@ -194,7 +180,6 @@ export function AdvanceAccessModal({
       const cleanedRef = referralCode.trim().toUpperCase();
       const res = await AuthService.signup({
         username,
-        phone: cleanedPhone,
         password,
         ...(cleanedRef ? { referralCode: cleanedRef } : {}),
       });
@@ -218,7 +203,7 @@ export function AdvanceAccessModal({
 
     const trimmedId = identifier.trim();
     if (!trimmedId) {
-      setErrorMsg('Enter username or phone.');
+      setErrorMsg('Enter your username.');
       return;
     }
     if (!SIX_DIGIT_REGEX.test(password)) {
@@ -282,10 +267,10 @@ export function AdvanceAccessModal({
       : 'Create Account';
 
   const modalSubtitle = isStepTwo
-    ? 'Unlimited analysis · Scanner · Overlays'
+    ? 'Scanner · Chart Overlays'
     : authTab === 'login'
-      ? 'Access saved setups & credits'
-      : 'Phone & 6-digit PIN';
+      ? 'Access your account & saved setups'
+      : 'Unique username & 6-digit PIN';
 
   return (
     <div
@@ -337,7 +322,7 @@ export function AdvanceAccessModal({
               onAction={
                 duplicateConflict && authTab === 'signup'
                   ? () => {
-                      setIdentifier(phone.trim() || username.trim());
+                      setIdentifier(username.trim());
                       switchAuthMode('login');
                     }
                   : undefined
@@ -353,7 +338,7 @@ export function AdvanceAccessModal({
                     htmlFor="bm-login-identifier"
                     className="block text-xs font-medium text-[#B7BDC6]"
                   >
-                    Username or Phone
+                    Username
                   </label>
                   <div className="relative">
                     <User className="w-3.5 h-3.5 text-[#848E9C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -471,31 +456,6 @@ export function AdvanceAccessModal({
                       className={`desk-input w-full pl-9 pr-3 py-2 text-xs font-mono rounded-lg ${
                         usernameStatus === 'taken' ? '!border-[#F6465D]' : ''
                       }`}
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="bm-signup-phone"
-                      className="block text-xs font-medium text-[#B7BDC6]"
-                    >
-                      Phone Number
-                    </label>
-                    <span className="text-[10px] text-[#848E9C]">Country code</span>
-                  </div>
-                  <div className="relative">
-                    <Phone className="w-3.5 h-3.5 text-[#848E9C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="bm-signup-phone"
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      value={phone}
-                      onChange={(e) => handlePhoneChange(e.target.value)}
-                      className="desk-input w-full pl-9 pr-3 py-2 text-xs font-mono tabular-nums rounded-lg"
                       required
                     />
                   </div>
@@ -622,10 +582,13 @@ export function AdvanceAccessModal({
             <form onSubmit={handleActivateSubmit} className="space-y-3.5" noValidate>
               <div className="px-3 py-2 rounded-lg recessed-well flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0 truncate font-semibold text-[#EAECEF]">
-                  {user?.username}{' '}
-                  <span className="font-mono font-normal text-[#848E9C]">
-                    · {user?.phoneMasked}
-                  </span>
+                  {user?.username}
+                  {user?.phoneMasked && (
+                    <span className="font-mono font-normal text-[#848E9C]">
+                      {' '}
+                      · {user.phoneMasked}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -695,7 +658,7 @@ export function AdvanceAccessModal({
                   onClick={onClose}
                   className="font-medium text-[#848E9C] hover:text-[#F0B90B] underline underline-offset-2 cursor-pointer"
                 >
-                  Continue with Credits
+                  Continue as Free User
                 </button>
               </div>
             </form>

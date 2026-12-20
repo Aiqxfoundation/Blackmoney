@@ -51,8 +51,9 @@ export interface UserCreditLedgerItem {
 }
 
 export const HARDCODED_VERIFIED_REFERRAL_CREDIT_REWARD = 2 as const;
-export const HARDCODED_VERIFIED_REFERRAL_GEM_REWARD = 1 as const;
-export const HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD = 5 as const;
+export const HARDCODED_VERIFIED_REFERRAL_GEM_REWARD = 10 as const;
+export const HARDCODED_ADVANCE_REFERRAL_GEM_REWARD = 10 as const;
+export const HARDCODED_ADVANCE_REFERRAL_DIAMOND_REWARD = 0 as const;
 
 export interface InvitedTeamMember {
   id: string;
@@ -117,6 +118,30 @@ export interface UserProfileData {
       reward: number;
     };
   };
+  mining?: UserMiningState;
+}
+
+export type MiningStatus = 'IDLE' | 'ACTIVE' | 'COMPLETED';
+
+export interface UserMiningState {
+  status: MiningStatus;
+  serverNow: number;
+  cycleDurationMs: number;
+  startedAt: number | null;
+  endsAt: number | null;
+  ratePerHour: number;
+  baseRatePerHour: number;
+  teamBonusPerHour: number;
+  teamBonusCap: number;
+  teamBonusPerUser: number;
+  estimatedRatePerHour: number;
+  invitedCount: number;
+  claimedGems: number;
+  accruedTotal: number;
+  claimableGems: number;
+  cycleTotalGems: number;
+  totalMinedGems: number;
+  sessionsCompleted: number;
 }
 
 export interface UserProfileResponse {
@@ -358,7 +383,7 @@ export const AuthService = {
 
   signup(params: {
     username: string;
-    phone: string;
+    phone?: string;
     password: string;
     referralCode?: string;
   }): Promise<AuthSessionResponse> {
@@ -561,6 +586,29 @@ export const AuthService = {
       },
       body: JSON.stringify({ taskId }),
     });
+  },
+
+  startMining(token: string): Promise<UserProfileResponse & { ok: boolean }> {
+    return requestAuth<UserProfileResponse & { ok: boolean }>('/api/user/mining/start', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({}),
+    });
+  },
+
+  claimMining(token: string): Promise<UserProfileResponse & { ok: boolean; awarded: number }> {
+    return requestAuth<UserProfileResponse & { ok: boolean; awarded: number }>(
+      '/api/user/mining/claim',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({}),
+      }
+    );
   },
 
   requestWhatsappVerification(

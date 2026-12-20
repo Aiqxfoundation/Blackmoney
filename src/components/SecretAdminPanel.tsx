@@ -58,7 +58,7 @@ type CodeFilter = 'ALL' | AccessCodeStatus;
 const PAGE_LABELS: Record<AdminPage, string> = {
   OVERVIEW: 'Overview',
   VERIFICATIONS: 'Verifications',
-  REWARDS: 'Gems & Diamonds',
+  REWARDS: 'Gems Vault',
   CODES: 'Access Codes',
   USERS: 'Users',
   SECURITY: 'Security & 2FA',
@@ -297,8 +297,8 @@ export function SecretAdminPanel({
 
   const vaultHolders = useMemo<AdminManagedUser[]>(() => {
     return [...(overview?.users ?? [])]
-      .filter((u) => u.gems > 0 || u.diamonds > 0 || u.referralCount > 0)
-      .sort((a, b) => b.diamonds * 5 + b.gems - (a.diamonds * 5 + a.gems));
+      .filter((u) => u.gems > 0 || u.referralCount > 0)
+      .sort((a, b) => b.gems - a.gems);
   }, [overview?.users]);
 
   if (!open || !user?.isAdmin) return null;
@@ -854,18 +854,10 @@ export function SecretAdminPanel({
                       count: null,
                     },
                     {
-                      id: 'VERIFICATIONS' as const,
-                      label: 'Verifications',
-                      Icon: MessageCircle,
-                      count: overview?.stats.pendingVerifications ?? null,
-                    },
-                    {
                       id: 'REWARDS' as const,
-                      label: 'Gems & Diamonds',
+                      label: 'Gems Vault',
                       Icon: Rocket,
-                      count: overview
-                        ? overview.stats.totalGems + overview.stats.totalDiamonds
-                        : null,
+                      count: overview ? overview.stats.totalGems : null,
                     },
                     {
                       id: 'CODES' as const,
@@ -932,35 +924,31 @@ export function SecretAdminPanel({
               {activePage === 'OVERVIEW' && (
                 <div className="space-y-4">
                   {/* 4-Column Summary Strip */}
-                  <section className="slab-surface rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4">
-                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 border-r border-[#2B3139]">
+                  <section className="slab-surface rounded-xl overflow-hidden grid grid-cols-3">
+                    <div className="px-5 py-4 space-y-0.5 border-r border-[#2B3139]">
                       <div className="text-xs text-[#848E9C]">Total Users</div>
                       <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#EAECEF]">
                         {overview ? overview.stats.totalUsers : '—'}
                       </div>
                     </div>
-                    <div className="px-5 py-4 space-y-0.5 border-b lg:border-b-0 lg:border-r border-[#2B3139]">
-                      <div className="text-xs text-[#848E9C]">Pending Verifications</div>
-                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#F0B90B]">
-                        {overview ? overview.stats.pendingVerifications : '—'}
-                      </div>
-                    </div>
                     <div className="px-5 py-4 space-y-0.5 border-r border-[#2B3139]">
-                      <div className="text-xs text-[#848E9C]">Verified Users</div>
-                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#0ECB81]">
-                        {overview ? overview.stats.verifiedUsers : '—'}
+                      <div className="text-xs text-[#848E9C]">Free Users</div>
+                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#B7BDC6]">
+                        {overview
+                          ? Math.max(0, overview.stats.totalUsers - overview.stats.premiumUsers)
+                          : '—'}
                       </div>
                     </div>
                     <div className="px-5 py-4 space-y-0.5">
-                      <div className="text-xs text-[#848E9C]">Advance Active</div>
-                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#EAECEF]">
+                      <div className="text-xs text-[#848E9C]">Advance Users</div>
+                      <div className="text-2xl font-display font-bold font-mono tabular-nums text-[#0ECB81]">
                         {overview ? overview.stats.premiumUsers : '—'}
                       </div>
                     </div>
                   </section>
 
-                  {/* Gems & Diamonds Summary Strip */}
-                  <section className="slab-surface rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-3">
+                  {/* Gems Summary Strip */}
+                  <section className="slab-surface rounded-xl overflow-hidden grid grid-cols-1 sm:grid-cols-2">
                     <div className="px-5 py-3.5 space-y-0.5 border-b sm:border-b-0 sm:border-r border-[#2B3139]">
                       <div className="text-xs text-[#848E9C] flex items-center gap-1.5">
                         <Gem className="w-3.5 h-3.5 text-[#0ECB81]" />
@@ -970,24 +958,11 @@ export function SecretAdminPanel({
                         {overview ? overview.stats.totalGems : '—'}
                       </div>
                     </div>
-                    <div className="px-5 py-3.5 space-y-0.5 border-b sm:border-b-0 sm:border-r border-[#2B3139]">
-                      <div className="text-xs text-[#848E9C] flex items-center gap-1.5">
-                        <Gem className="w-3.5 h-3.5 text-[#38BDF8]" />
-                        <span>User Diamonds Held</span>
-                      </div>
-                      <div className="text-xl font-display font-bold font-mono tabular-nums text-[#38BDF8]">
-                        {overview ? overview.stats.totalDiamonds : '—'}
-                      </div>
-                    </div>
                     <div className="px-5 py-3.5 flex items-center justify-between gap-2">
                       <div>
-                        <div className="text-xs text-[#848E9C]">Referral Reward Rules</div>
-                        <div className="text-xs font-mono font-semibold tabular-nums mt-0.5 flex flex-wrap items-center gap-1">
-                          <span className="text-[#F0B90B]">+2 Cr</span>
-                          <span className="text-[#5E6673]">/</span>
-                          <span className="text-[#0ECB81]">+1 Gem Verified Ref</span>
-                          <span className="text-[#5E6673]">·</span>
-                          <span className="text-[#38BDF8]">+5 Diamonds Advance Ref</span>
+                        <div className="text-xs text-[#848E9C]">Referral Reward Rule</div>
+                        <div className="text-xs font-mono font-semibold tabular-nums mt-0.5 text-[#0ECB81]">
+                          1 Advance Referral = +10 Gems
                         </div>
                       </div>
                       <button
@@ -999,78 +974,6 @@ export function SecretAdminPanel({
                       </button>
                     </div>
                   </section>
-
-                  {/* Pending WhatsApp Verification Queue Alert */}
-                  {pendingVerificationList.length > 0 && (
-                    <section className="slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139] border border-[#F0B90B]/35">
-                      <div className="px-5 py-3 bg-[#181D25] flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <MessageCircle className="w-4 h-4 text-[#0ECB81]" />
-                          <h2 className="font-display font-semibold text-sm text-[#EAECEF]">
-                            Incoming WhatsApp Verification Requests ({pendingVerificationList.length})
-                          </h2>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVerificationFilter('PENDING');
-                            setActivePage('VERIFICATIONS');
-                          }}
-                          className="text-xs font-medium text-[#F0B90B] hover:text-[#FCD535] cursor-pointer"
-                        >
-                          Open Verifications
-                        </button>
-                      </div>
-                      <div className="divide-y divide-[#2B3139]/80">
-                        {pendingVerificationList.slice(0, 4).map((reqUser) => (
-                          <div
-                            key={reqUser.id}
-                            className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-semibold text-[#EAECEF]">
-                                  {reqUser.username}
-                                </span>
-                                <span className="font-mono text-[#0ECB81] tabular-nums">
-                                  {reqUser.phone}
-                                </span>
-                                <span className="text-[11px] font-mono text-[#848E9C]">
-                                  · Exact Match
-                                </span>
-                              </div>
-                              <div className="text-[11px] text-[#848E9C] font-mono tabular-nums mt-0.5">
-                                Requested{' '}
-                                {formatTimestampUTC(
-                                  reqUser.verificationRequestedAt ?? reqUser.createdAt
-                                )}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                disabled={busyUserId === reqUser.id}
-                                onClick={() => void handleVerificationDecision(reqUser, 'APPROVE')}
-                                className="tactile-cta px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                <UserCheck className="w-3.5 h-3.5" />
-                                <span>Approve</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busyUserId === reqUser.id}
-                                onClick={() => void handleVerificationDecision(reqUser, 'REJECT')}
-                                className="tactile-key px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#FF8A9B] hover:text-[#F6465D] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                <UserX className="w-3.5 h-3.5" />
-                                <span>Reject</span>
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
 
                   <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                     {/* Quick Single-Use Code Generator */}
@@ -1385,14 +1288,13 @@ export function SecretAdminPanel({
                       <div className="flex items-center gap-2">
                         <Rocket className="w-4 h-4 text-[#F0B90B]" />
                         <h2 className="font-display font-semibold text-sm text-[#EAECEF]">
-                          Gems &amp; Diamonds Vault
+                          Gems Vault
                         </h2>
                       </div>
                       <p className="text-xs text-[#848E9C]">
-                        Locked rules: referrers strictly earn{' '}
-                        <span className="text-[#F0B90B] font-mono tabular-nums font-semibold">+2 Credits</span> &amp;{' '}
-                        <span className="text-[#0ECB81] font-mono tabular-nums font-semibold">+1 Gem</span> only once an invited user passes Verification, and{' '}
-                        <span className="text-[#38BDF8] font-mono tabular-nums font-semibold">+5 Diamonds</span> only when an Advance referral activates.
+                        Locked rule: referrers strictly earn{' '}
+                        <span className="text-[#0ECB81] font-mono tabular-nums font-semibold">+10 Gems</span>{' '}
+                        per Advance referral activation.
                       </p>
                     </div>
 
@@ -1413,11 +1315,10 @@ export function SecretAdminPanel({
                     <div className="px-4 sm:px-5 py-3.5 bg-[#181D25] flex items-center justify-between gap-3">
                       <div>
                         <h3 className="font-display font-semibold text-sm text-[#EAECEF]">
-                          Member Vault Balances
+                          Member Gem Balances
                         </h3>
                         <p className="text-xs font-mono tabular-nums text-[#848E9C]">
-                          Total circulating: {overview?.stats.totalGems ?? 0} Gems ·{' '}
-                          {overview?.stats.totalDiamonds ?? 0} Diamonds
+                          Total circulating: {overview?.stats.totalGems ?? 0} Gems
                         </p>
                       </div>
                     </div>
@@ -1427,9 +1328,8 @@ export function SecretAdminPanel({
                         <thead className="table-head-surface">
                           <tr className="text-[11px] text-[#848E9C]">
                             <th className="py-2.5 px-4 font-semibold tracking-tight">Member</th>
-                            <th className="py-2.5 px-4 font-semibold tracking-tight">Status</th>
+                            <th className="py-2.5 px-4 font-semibold tracking-tight">Plan</th>
                             <th className="py-2.5 px-4 font-semibold tracking-tight">Gems</th>
-                            <th className="py-2.5 px-4 font-semibold tracking-tight">Diamonds</th>
                             <th className="py-2.5 px-4 font-semibold tracking-tight text-right">
                               Referrals
                             </th>
@@ -1438,8 +1338,8 @@ export function SecretAdminPanel({
                         <tbody className="divide-y divide-[#2B3139]/80">
                           {vaultHolders.length === 0 ? (
                             <tr>
-                              <td colSpan={5} className="py-8 text-center text-[#848E9C]">
-                                No Gems or Diamonds earned yet.
+                              <td colSpan={4} className="py-8 text-center text-[#848E9C]">
+                                No Gems earned yet.
                               </td>
                             </tr>
                           ) : (
@@ -1449,32 +1349,25 @@ export function SecretAdminPanel({
                                   <div className="font-semibold text-[#EAECEF]">
                                     {holder.username}
                                   </div>
-                                  <div className="font-mono text-[11px] text-[#848E9C] tabular-nums">
-                                    {holder.phone}
-                                  </div>
+                                  {holder.phone && (
+                                    <div className="font-mono text-[11px] text-[#848E9C] tabular-nums">
+                                      {holder.phone}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-2.5 px-4 whitespace-nowrap">
                                   <span
                                     className={
                                       holder.premiumActive
                                         ? 'font-medium text-[#F0B90B]'
-                                        : holder.isVerified
-                                          ? 'font-medium text-[#0ECB81]'
-                                          : 'text-[#848E9C]'
+                                        : 'text-[#848E9C]'
                                     }
                                   >
-                                    {holder.premiumActive
-                                      ? 'Advance'
-                                      : holder.isVerified
-                                        ? 'Verified'
-                                        : 'Member'}
+                                    {holder.premiumActive ? 'Advance' : 'Free'}
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-4 whitespace-nowrap font-mono font-semibold text-[#0ECB81]">
                                   {holder.gems}
-                                </td>
-                                <td className="py-2.5 px-4 whitespace-nowrap font-mono font-semibold text-[#38BDF8]">
-                                  {holder.diamonds}
                                 </td>
                                 <td className="py-2.5 px-4 text-right whitespace-nowrap font-mono text-[#EAECEF]">
                                   {holder.referralCount}
@@ -1794,7 +1687,7 @@ export function SecretAdminPanel({
                           [
                             ['ALL', 'All'],
                             ['PREMIUM', 'Advance'],
-                            ['PENDING', 'Pending'],
+                            ['PENDING', 'Free'],
                           ] as Array<[UserFilter, string]>
                         ).map(([key, label]) => (
                           <button
@@ -1831,9 +1724,7 @@ export function SecretAdminPanel({
                       <thead className="table-head-surface">
                         <tr className="text-[11px] text-[#848E9C]">
                           <th className="py-2.5 px-4 font-semibold tracking-tight">Username</th>
-                          <th className="py-2.5 px-4 font-semibold tracking-tight">Phone Number</th>
-                          <th className="py-2.5 px-4 font-semibold tracking-tight">Verification</th>
-                          <th className="py-2.5 px-4 font-semibold tracking-tight">Access</th>
+                          <th className="py-2.5 px-4 font-semibold tracking-tight">Plan</th>
                           <th className="py-2.5 px-4 font-semibold tracking-tight">Vault</th>
                           <th className="py-2.5 px-4 font-semibold tracking-tight">Registered</th>
                           <th className="py-2.5 px-4 font-semibold tracking-tight text-right">Actions</th>
@@ -1842,13 +1733,13 @@ export function SecretAdminPanel({
                       <tbody className="divide-y divide-[#2B3139]/80">
                         {loadingOverview && !overview ? (
                           <tr>
-                            <td colSpan={7} className="py-6 text-center text-[#848E9C] font-mono">
+                            <td colSpan={5} className="py-6 text-center text-[#848E9C] font-mono">
                               Loading accounts...
                             </td>
                           </tr>
                         ) : filteredUsers.length === 0 ? (
                           <tr>
-                            <td colSpan={7} className="py-6 text-center text-[#848E9C]">
+                            <td colSpan={5} className="py-6 text-center text-[#848E9C]">
                               No matching user accounts found.
                             </td>
                           </tr>
@@ -1866,33 +1757,17 @@ export function SecretAdminPanel({
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-4 font-mono tabular-nums text-[#B7BDC6] whitespace-nowrap">
-                                {account.phone}
-                              </td>
-                              <td className="py-2.5 px-4 whitespace-nowrap">
-                                {account.verificationStatus === 'VERIFIED' ? (
-                                  <span className="font-medium text-[#0ECB81]">Verified</span>
-                                ) : account.verificationStatus === 'PENDING' ? (
-                                  <span className="font-medium text-[#F0B90B]">Pending Approval</span>
-                                ) : account.verificationStatus === 'REJECTED' ? (
-                                  <span className="font-medium text-[#F6465D]">Rejected</span>
-                                ) : (
-                                  <span className="text-[#848E9C]">Unverified</span>
-                                )}
-                              </td>
                               <td className="py-2.5 px-4 whitespace-nowrap">
                                 {account.premiumActive ? (
                                   <span className="font-medium text-[#0ECB81]">
-                                    Advance Active
+                                    Advance
                                   </span>
                                 ) : (
-                                  <span className="font-medium text-[#B7BDC6]">Credits Mode</span>
+                                  <span className="font-medium text-[#B7BDC6]">Free</span>
                                 )}
                               </td>
                               <td className="py-2.5 px-4 whitespace-nowrap font-mono text-[11px] tabular-nums">
                                 <span className="text-[#0ECB81]">{account.gems}G</span>
-                                <span className="text-[#474D57] mx-1">·</span>
-                                <span className="text-[#38BDF8]">{account.diamonds}D</span>
                                 <span className="text-[#474D57] mx-1">·</span>
                                 <span className="text-[#848E9C]">{account.referralCount}R</span>
                               </td>
@@ -1904,19 +1779,6 @@ export function SecretAdminPanel({
                                   <span className="text-[11px] text-[#5E6673]">Protected</span>
                                 ) : (
                                   <div className="inline-flex items-center gap-2">
-                                    {account.verificationStatus !== 'VERIFIED' && (
-                                      <button
-                                        type="button"
-                                        disabled={busyUserId === account.id}
-                                        onClick={() =>
-                                          void handleVerificationDecision(account, 'APPROVE')
-                                        }
-                                        className="tactile-cta px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                      >
-                                        <UserCheck className="w-3 h-3" />
-                                        <span>Approve</span>
-                                      </button>
-                                    )}
 
                                     <button
                                       type="button"

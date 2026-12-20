@@ -20,13 +20,12 @@ import {
   Menu,
   Minimize2,
   Percent,
+  Pickaxe,
   Play,
   RefreshCw,
   ShieldCheck,
   Split,
   TrendingUp,
-  User,
-  Wallet,
   X,
 } from 'lucide-react';
 import type {
@@ -70,7 +69,6 @@ import { ProfilePage, type ProfileTab } from './components/ProfilePage';
 import { AdvanceModePage } from './components/AdvanceModePage';
 import { LiveAlertToasts, type LiveAlertToastItem } from './components/LiveAlertToasts';
 import { AdvanceAccessModal } from './components/AdvanceAccessModal';
-import { CreditsDepletedModal } from './components/CreditsDepletedModal';
 import { SecretAdminPanel } from './components/SecretAdminPanel';
 import { GuidePage } from './components/GuidePage';
 import {
@@ -271,7 +269,6 @@ export default function App() {
   const [profileData, setProfileData] = useState<UserProfileResponse | null>(null);
   const [profileLoading, setProfileLoading] = useState<boolean>(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [creditsModalOpen, setCreditsModalOpen] = useState<boolean>(false);
   const pendingAutoAnalyzeRef = useRef<{ symbol: string; timeframe: Timeframe } | null>(null);
   const lastLiveHistorySyncRef = useRef<number>(0);
   const [liveAlertToasts, setLiveAlertToasts] = useState<LiveAlertToastItem[]>([]);
@@ -281,16 +278,11 @@ export default function App() {
     formatUtcResetCountdown(getMsUntilNextUtcReset())
   );
 
-  const isAdvanceUser = Boolean(authUser?.premiumActive || authUser?.unlimitedAccess);
-  const isVerifiedUser = Boolean(
-    authUser?.isVerified ||
-      authUser?.verificationStatus === 'VERIFIED' ||
-      authUser?.isAdmin ||
-      isAdvanceUser
-  );
-  const canSeeFullOverview = isVerifiedUser;
+  const isAdvanceUser = Boolean(authUser?.premiumActive || authUser?.isAdmin);
+  const isSignedInUser = Boolean(authUser);
+  const canSeeFullOverview = isSignedInUser;
   const canUseOverlays = isAdvanceUser;
-  const canUseMomentumChecklist = isVerifiedUser;
+  const canUseMomentumChecklist = isSignedInUser;
   const effectiveAdvanceMode = isAdvanceUser;
 
   useEffect(() => {
@@ -324,14 +316,10 @@ export default function App() {
     setAccessModalOpen(false);
   }, []);
 
-  const handleCloseCreditsModal = useCallback(() => {
-    setCreditsModalOpen(false);
-  }, []);
-
   const handleSessionUpdated = useCallback((res: AuthSessionResponse) => {
     if (res.token) setAuthToken(res.token);
     setAuthUser(res.user);
-    if (!res.user?.premiumActive && !res.user?.unlimitedAccess) {
+    if (!res.user?.premiumActive && !res.user?.isAdmin) {
       setWorkspaceView((prev) => (prev === 'OPPORTUNITIES' ? 'CHART' : prev));
     }
     if (!res.user?.isAdmin) {
@@ -351,7 +339,6 @@ export default function App() {
     setProfileTab('TASKS');
     setProfileData(null);
     setProfileError(null);
-    setCreditsModalOpen(false);
     setTrackedHistory([]);
     setScannerData(null);
     setScannerError(null);
@@ -741,18 +728,20 @@ export default function App() {
     [authToken]
   );
 
-  const handleRequestVerification = useCallback(
-    async (params?: { username?: string; phone?: string }) => {
-      if (!authToken) {
-        throw new Error('Authentication required.');
-      }
-      const res = await AuthService.requestWhatsappVerification(authToken, params);
-      setProfileData(res);
-      setAuthUser(res.user);
-      return res;
-    },
-    [authToken]
-  );
+  const handleStartMining = useCallback(async () => {
+    if (!authToken) return;
+    const res = await AuthService.startMining(authToken);
+    setProfileData(res);
+    setAuthUser(res.user);
+  }, [authToken]);
+
+  const handleClaimMining = useCallback(async (): Promise<number> => {
+    if (!authToken) return 0;
+    const res = await AuthService.claimMining(authToken);
+    setProfileData(res);
+    setAuthUser(res.user);
+    return res.awarded ?? 0;
+  }, [authToken]);
 
   useEffect(() => {
     if (!authToken) {
@@ -1235,12 +1224,6 @@ export default function App() {
           handleSessionExpired();
           return;
         }
-        if (err instanceof AuthRequestError && err.status === 402) {
-          setAuthUser((prev) => (prev ? { ...prev, credits: 0 } : prev));
-          void loadUserProfile(authToken);
-          setCreditsModalOpen(true);
-          return;
-        }
         if (err instanceof AuthRequestError && err.status === 409 && err.code === 'UTC_DAY_LOCKED') {
           void loadUserHistory(authToken);
           void loadUserProfile(authToken);
@@ -1260,7 +1243,7 @@ export default function App() {
           severity: 'WAIT',
           kind: 'ERROR',
           title: 'Analyze Unavailable',
-          message: formatCleanError(err, 'Could not verify credits.'),
+          message: formatCleanError(err, 'Could not start analysis.'),
         });
         return;
       }
@@ -2002,30 +1985,23 @@ export default function App() {
                       : 'text-[#848E9C] hover:text-[#EAECEF]'
                   }`}
                 >
-                  <User className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
-                  <span>Profile</span>
+                  <Pickaxe className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
+                  <span>Mine</span>
                 </button>
               </div>
 
               <button
                 type="button"
                 onClick={() => {
-                  setProfileTab('REWARDS');
-                  setWorkspaceView('PROFILE');
-                  if (authToken && !profileData && !profileLoading) {
-                    void loadUserProfile(authToken);
-                  }
+                  setIsFullChart(false);
+                  setWorkspaceView('ADVANCE');
                 }}
-                title="Open Balance tab (Every Analyze consumes 1 credit)"
-                className="h-8 px-2.5 rounded-lg recessed-well hover:border-[#F0B90B]/40 transition-colors inline-flex items-center gap-1.5 text-xs font-mono tabular-nums whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg recessed-well hover:border-[#F0B90B]/40 transition-colors inline-flex items-center gap-1.5 text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Wallet className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-                {authUser.unlimitedAccess || authUser.premiumActive ? (
-                  <span className="font-semibold text-[#0ECB81]">Unlimited</span>
+                {isAdvanceUser ? (
+                  <span className="font-semibold text-[#0ECB81]">Advance</span>
                 ) : (
-                  <span className="font-semibold text-[#F0B90B]">
-                    {authUser.credits}
-                  </span>
+                  <span className="font-semibold text-[#B7BDC6]">Free</span>
                 )}
               </button>
             </nav>
@@ -2072,7 +2048,8 @@ export default function App() {
               }}
               onDailyCheckin={handleDailyCheckin}
               onClaimTask={handleClaimProfileTask}
-              onRequestVerification={handleRequestVerification}
+              onStartMining={handleStartMining}
+              onClaimMining={handleClaimMining}
               onOpenGetPremium={() => {
                 setIsFullChart(false);
                 setWorkspaceView('ADVANCE');
@@ -2580,23 +2557,6 @@ export default function App() {
       initialReferralCode={referralCodeFromUrl}
       onSessionUpdated={handleSessionUpdated}
       onSignOut={handleSignOut}
-    />
-    <CreditsDepletedModal
-      open={creditsModalOpen}
-      onClose={handleCloseCreditsModal}
-      credits={authUser?.credits ?? 0}
-      profileData={profileData}
-      onDailyCheckin={handleDailyCheckin}
-      onAnalyzeNow={() => void handleRunAnalyze(true)}
-      onOpenTasks={() => {
-        setProfileTab('TASKS');
-        setWorkspaceView('PROFILE');
-        if (authToken) void loadUserProfile(authToken);
-      }}
-      onOpenPremium={() => {
-        setIsFullChart(false);
-        setWorkspaceView('ADVANCE');
-      }}
     />
     <SecretAdminPanel
       open={adminPanelOpen}

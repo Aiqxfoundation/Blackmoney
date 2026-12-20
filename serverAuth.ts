@@ -128,6 +128,15 @@ interface StoredUser {
   rewardLedger?: UserRewardLedgerItem[];
   dailyLockDay?: string;
   dailyLockedPairs?: string[];
+  miningSession?: {
+    active: boolean;
+    startedAt: number;
+    endsAt: number;
+    ratePerHour: number;
+    claimedGems: number;
+  } | null;
+  miningTotalClaimed?: number;
+  miningSessionsCompleted?: number;
 }
 
 export type AccessCodeStatus = 'UNUSED' | 'REDEEMED' | 'REVOKED';
@@ -232,17 +241,14 @@ function phoneCanonicalDigits(rawOrNormalized: string): string {
   return normalizePhone(rawOrNormalized).replace(/\D/g, '');
 }
 
-function isHardcodedAdminIdentity(username: string, phone: string): boolean {
-  return (
-    username.trim().toLowerCase() === HARDCODED_ADMIN_USERNAME_LOWER &&
-    phoneCanonicalDigits(phone) === HARDCODED_ADMIN_DIGITS
-  );
+function isHardcodedAdminIdentity(username: string, _phone?: string): boolean {
+  return username.trim().toLowerCase() === HARDCODED_ADMIN_USERNAME_LOWER;
 }
 
 function maskPhone(normalizedPhone: string): string {
   const digits = normalizedPhone.replace(/\D/g, '');
   const tail = digits.slice(-4);
-  return tail ? `•••• ${tail}` : '••••';
+  return tail ? `•••• ${tail}` : '';
 }
 
 function hashSecret(secret: string): string {
@@ -526,8 +532,13 @@ const DAILY_CHECKIN_REWARD = 3;
 const WHATSAPP_TASK_REWARD = 3;
 const REFERRAL_VERIFIED_CREDIT_REWARD = 2;
 const INVITE_THREE_BONUS = 10;
-const REFERRAL_VERIFIED_GEM_REWARD = 1;
-const REFERRAL_ADVANCE_DIAMOND_REWARD = 5;
+const REFERRAL_VERIFIED_GEM_REWARD = 10;
+const REFERRAL_ADVANCE_GEM_REWARD = 10;
+const MINING_CYCLE_MS = 24 * 60 * 60 * 1000;
+const MINING_BASE_RATE_FREE = 1;
+const MINING_BASE_RATE_ADVANCE = 2;
+const MINING_TEAM_BONUS_PER_USER = 0.2;
+const MINING_TEAM_BONUS_CAP = 2;
 const REFERRAL_CODE_REGEX = /^[A-Z0-9]{4,16}$/;
 const VALID_VERIFICATION_STATUSES = new Set<VerificationStatus>([
   'UNVERIFIED',
@@ -549,14 +560,8 @@ function generateRewardTicketCode(kind: RewardRedemptionKind): string {
   return `${prefix}-${suffix}`;
 }
 
-function resolveVerificationStatus(u: StoredUser): VerificationStatus {
-  if (isHardcodedAdminIdentity(u.username, u.phoneNormalized) || u.premiumActive) {
-    return 'VERIFIED';
-  }
-  if (u.verificationStatus && VALID_VERIFICATION_STATUSES.has(u.verificationStatus)) {
-    return u.verificationStatus;
-  }
-  return 'UNVERIFIED';
+function resolveVerificationStatus(_u: StoredUser): VerificationStatus {
+  return 'VERIFIED';
 }
 
 function isUserVerified(u: StoredUser): boolean {
@@ -646,6 +651,80 @@ function nonNegInt(val: unknown, fallback = 0): number {
   return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : fallback;
 }
 
+function roundTwo(val: number): number {
+  return Math.round(val * 100) / 100;
+}
+
+function computeMiningState(store: AuthStoreData, u: StoredUser, now = Date.now()) {
+  const isAdvance = Boolean(
+    u.premiumActive || isHardcodedAdminIdentity(u.username, u.phoneNormalized)
+  );
+  const invitedCount = store.users.filter((member) => member.referredByUserId === u.id).length;
+  const baseRatePerHour = isAdvance ? MINING_BASE_RATE_ADVANCE : MINING_BASE_RATE_FREE;
+  const teamBonusPerHour = roundTwo(
+    Math.min(MINING_TEAM_BONUS_CAP, invitedCount * MINING_TEAM_BONUS_PER_USER)
+  );
+  const estimatedRatePerHour = roundTwo(baseRatePerHour + teamBonusPerHour);
+
+  const rawSession = u.miningSession;
+  const hasValidSession = Boolean(
+    rawSession &&
+      rawSession.active &&
+      typeof rawSession.startedAt === 'number' &&
+      Number.isFinite(rawSession.startedAt) &&
+      typeof rawSession.endsAt === 'number' &&
+      Number.isFinite(rawSession.endsAt) &&
+      rawSession.endsAt > rawSession.startedAt &&
+      typeof rawSession.ratePerHour === 'number' &&
+      Number.isFinite(rawSession.ratePerHour) &&
+      rawSession.ratePerHour > 0
+  );
+
+  let status: 'IDLE' | 'ACTIVE' | 'COMPLETED' = 'IDLE';
+  let startedAt: number | null = null;
+  let endsAt: number | null = null;
+  let activeRatePerHour = estimatedRatePerHour;
+  let claimedGems = 0;
+  let accruedTotal = 0;
+  let claimableGems = 0;
+  let cycleTotalGems = roundTwo((MINING_CYCLE_MS / 3600000) * estimatedRatePerHour);
+
+  if (hasValidSession && rawSession) {
+    startedAt = rawSession.startedAt;
+    endsAt = rawSession.endsAt;
+    activeRatePerHour = roundTwo(rawSession.ratePerHour);
+    claimedGems = nonNegInt(rawSession.claimedGems, 0);
+    const clampedNow = Math.max(startedAt, Math.min(now, endsAt));
+    const elapsedHours = (clampedNow - startedAt) / 3600000;
+    const durationHours = (endsAt - startedAt) / 3600000;
+    accruedTotal = elapsedHours * activeRatePerHour;
+    claimableGems = Math.max(0, Math.floor(accruedTotal + 1e-9) - claimedGems);
+    cycleTotalGems = roundTwo(durationHours * activeRatePerHour);
+    status = now >= endsAt ? 'COMPLETED' : 'ACTIVE';
+  }
+
+  return {
+    status,
+    serverNow: now,
+    cycleDurationMs: MINING_CYCLE_MS,
+    startedAt,
+    endsAt,
+    ratePerHour: activeRatePerHour,
+    baseRatePerHour,
+    teamBonusPerHour,
+    teamBonusCap: MINING_TEAM_BONUS_CAP,
+    teamBonusPerUser: MINING_TEAM_BONUS_PER_USER,
+    estimatedRatePerHour,
+    invitedCount,
+    claimedGems,
+    accruedTotal,
+    claimableGems,
+    cycleTotalGems,
+    totalMinedGems: nonNegInt(u.miningTotalClaimed, 0),
+    sessionsCompleted: nonNegInt(u.miningSessionsCompleted, 0),
+  };
+}
+
 function awardReferrerVerifiedCredit(
   store: AuthStoreData,
   memberIdx: number,
@@ -715,7 +794,7 @@ function awardReferrerVerifiedGem(
   return true;
 }
 
-function awardReferrerAdvanceDiamond(
+function awardReferrerAdvanceGem(
   store: AuthStoreData,
   memberIdx: number,
   now = Date.now()
@@ -738,11 +817,11 @@ function awardReferrerAdvanceDiamond(
     const referrer = store.users[referrerIdx];
     store.users[referrerIdx] = {
       ...referrer,
-      diamonds: nonNegInt(referrer.diamonds, 0) + REFERRAL_ADVANCE_DIAMOND_REWARD,
+      gems: nonNegInt(referrer.gems, 0) + REFERRAL_ADVANCE_GEM_REWARD,
       rewardLedger: appendRewardLedger(
         referrer.rewardLedger,
-        'DIAMOND',
-        REFERRAL_ADVANCE_DIAMOND_REWARD,
+        'GEM',
+        REFERRAL_ADVANCE_GEM_REWARD,
         `Advance Referral · ${member.username}`,
         now
       ),
@@ -756,10 +835,7 @@ function awardReferralVaultRewards(
   memberIdx: number,
   now = Date.now()
 ): boolean {
-  const creditAwarded = awardReferrerVerifiedCredit(store, memberIdx, now);
-  const gemAwarded = awardReferrerVerifiedGem(store, memberIdx, now);
-  const diamondAwarded = awardReferrerAdvanceDiamond(store, memberIdx, now);
-  return creditAwarded || gemAwarded || diamondAwarded;
+  return awardReferrerAdvanceGem(store, memberIdx, now);
 }
 
 function getUserDailyLockedPairs(u: StoredUser, todayUtc = getUtcDayKey()): string[] {
@@ -784,20 +860,14 @@ function toPublicUser(u: StoredUser, twoFactorEnabled = false): PublicAuthUser {
     ...(admin ? { twoFactorEnabled } : {}),
     credits: typeof u.credits === 'number' && Number.isFinite(u.credits) ? Math.max(0, Math.floor(u.credits)) : WELCOME_CREDITS,
     gems: nonNegInt(u.gems, 0),
-    diamonds: nonNegInt(u.diamonds, 0),
-    unlimitedAccess: premium,
+    diamonds: 0,
+    unlimitedAccess: true,
     referralCode: typeof u.referralCode === 'string' && u.referralCode ? u.referralCode : '',
-    verificationStatus,
-    isVerified: verificationStatus === 'VERIFIED',
-    verificationRequestedAt:
-      typeof u.verificationRequestedAt === 'number' ? u.verificationRequestedAt : null,
-    verifiedAt:
-      verificationStatus === 'VERIFIED'
-        ? typeof u.verifiedAt === 'number'
-          ? u.verifiedAt
-          : u.activatedAt ?? u.createdAt
-        : null,
-    verificationNote: typeof u.verificationNote === 'string' && u.verificationNote ? u.verificationNote : null,
+    verificationStatus: 'VERIFIED',
+    isVerified: true,
+    verificationRequestedAt: null,
+    verifiedAt: u.activatedAt ?? u.createdAt,
+    verificationNote: null,
     dailyLockedPairs: getUserDailyLockedPairs(u),
   };
 }
@@ -1323,7 +1393,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
     const { user } = resolved;
     if (!isHardcodedAdminIdentity(user.username, user.phoneNormalized)) {
-      res.status(403).json({ error: 'Restricted strictly to Bilawal (+923166695606).' });
+      res.status(403).json({ error: 'Restricted strictly to Bilawal.' });
       return;
     }
     req.authUser = user;
@@ -1333,7 +1403,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
   function requireAdmin2FA(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
     const user = req.authUser;
     if (!user || !isHardcodedAdminIdentity(user.username, user.phoneNormalized)) {
-      res.status(403).json({ error: 'Restricted strictly to Bilawal (+923166695606).' });
+      res.status(403).json({ error: 'Restricted strictly to Bilawal.' });
       return;
     }
     const store = readStore();
@@ -1434,7 +1504,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       });
       return;
     }
-    if (!PHONE_REGEX.test(phoneNormalized)) {
+    if (phoneNormalized && !PHONE_REGEX.test(phoneNormalized)) {
       res.status(400).json({
         error: 'Enter a valid phone number (7–15 digits, optional + prefix).',
       });
@@ -1442,19 +1512,21 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
     if (!SIX_DIGIT_REGEX.test(password)) {
       res.status(400).json({
-        error: 'Password must be exactly 6 numeric digits.',
+        error: 'PIN must be exactly 6 numeric digits.',
       });
       return;
     }
 
     const store = readStore();
     const usernameLower = username.toLowerCase();
-    const incomingDigits = phoneCanonicalDigits(phoneNormalized);
+    const incomingDigits = phoneNormalized ? phoneCanonicalDigits(phoneNormalized) : '';
 
     const usernameExists = store.users.some((u) => u.usernameLower === usernameLower);
-    const phoneExists = store.users.some(
-      (u) => phoneCanonicalDigits(u.phoneNormalized) === incomingDigits
-    );
+    const phoneExists =
+      incomingDigits.length > 0 &&
+      store.users.some(
+        (u) => u.phoneNormalized && phoneCanonicalDigits(u.phoneNormalized) === incomingDigits
+      );
 
     if (usernameExists && phoneExists) {
       res.status(409).json({
@@ -1478,13 +1550,13 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       return;
     }
 
-    // Reserve hardcoded admin identity pair strictly for Bilawal +923166695606
+    // Reserve hardcoded admin phone strictly for Bilawal if provided
     if (
-      (incomingDigits === HARDCODED_ADMIN_DIGITS && usernameLower !== HARDCODED_ADMIN_USERNAME_LOWER) ||
-      (usernameLower === HARDCODED_ADMIN_USERNAME_LOWER && incomingDigits !== HARDCODED_ADMIN_DIGITS)
+      incomingDigits === HARDCODED_ADMIN_DIGITS &&
+      usernameLower !== HARDCODED_ADMIN_USERNAME_LOWER
     ) {
       res.status(403).json({
-        error: 'This username or phone number is reserved for the primary administrator.',
+        error: 'This phone number is reserved for the primary administrator.',
       });
       return;
     }
@@ -1530,9 +1602,9 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       lastCheckinDay: null,
       lastCheckinAt: null,
       checkinStreak: 0,
-      verificationStatus: isAdmin ? 'VERIFIED' : 'UNVERIFIED',
+      verificationStatus: 'VERIFIED',
       verificationRequestedAt: null,
-      verifiedAt: isAdmin ? now : null,
+      verifiedAt: now,
       verificationSubmittedUsername: null,
       verificationSubmittedPhone: null,
       verificationNote: null,
@@ -1570,11 +1642,11 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     const password = typeof body?.password === 'string' ? body.password.trim() : '';
 
     if (!identifierRaw) {
-      res.status(400).json({ error: 'Enter your username or phone number.' });
+      res.status(400).json({ error: 'Enter your username.' });
       return;
     }
     if (!SIX_DIGIT_REGEX.test(password)) {
-      res.status(400).json({ error: 'Enter your 6-digit password.' });
+      res.status(400).json({ error: 'Enter your 6-digit PIN.' });
       return;
     }
 
@@ -1585,11 +1657,13 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     const user = store.users.find(
       (u) =>
         u.usernameLower === idLower ||
-        (idDigits.length >= 7 && phoneCanonicalDigits(u.phoneNormalized) === idDigits)
+        (idDigits.length >= 7 &&
+          Boolean(u.phoneNormalized) &&
+          phoneCanonicalDigits(u.phoneNormalized) === idDigits)
     );
 
     if (!user || !verifySecretHash(password, user.passwordHash)) {
-      res.status(401).json({ error: 'Invalid username/phone or 6-digit password.' });
+      res.status(401).json({ error: 'Invalid username or 6-digit PIN.' });
       return;
     }
 
@@ -1887,7 +1961,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       createdAt: u.createdAt,
       activatedAt: u.activatedAt,
       gems: nonNegInt(u.gems, 0),
-      diamonds: nonNegInt(u.diamonds, 0),
+      diamonds: 0,
       referralCount,
       verificationStatus,
       isVerified: verificationStatus === 'VERIFIED',
@@ -1940,7 +2014,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     );
 
     const totalGems = store.users.reduce((acc, u) => acc + nonNegInt(u.gems, 0), 0);
-    const totalDiamonds = store.users.reduce((acc, u) => acc + nonNegInt(u.diamonds, 0), 0);
+    const totalDiamonds = 0;
     const pendingRedemptions = redemptions.filter((r) => r.status === 'PENDING').length;
 
     res.json({
@@ -2143,8 +2217,6 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
         verifiedAt: now,
         verificationNote: null,
       };
-      awardReferrerVerifiedCredit(store, idx, now);
-      awardReferrerVerifiedGem(store, idx, now);
     } else {
       const reasonRaw = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 140) : '';
       store.users[idx] = {
@@ -2573,7 +2645,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
             ? Math.max(0, Math.floor(u.credits))
             : WELCOME_CREDITS,
         gems: nonNegInt(u.gems, 0),
-        diamonds: nonNegInt(u.diamonds, 0),
+        diamonds: 0,
         airdropRedemptionOpen: store.airdropRedemptionOpen !== false,
         rewardCatalog: REWARD_CATALOG,
         unlimitedAccess: Boolean(
@@ -2631,10 +2703,13 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
             reward: INVITE_THREE_BONUS,
           },
         },
+        mining: computeMiningState(store, u, Date.now()),
       },
       invitedTeam,
       ledger: Array.isArray(u.creditLedger) ? u.creditLedger.slice(0, 30) : [],
-      rewardLedger: Array.isArray(u.rewardLedger) ? u.rewardLedger.slice(0, 30) : [],
+      rewardLedger: Array.isArray(u.rewardLedger)
+        ? u.rewardLedger.filter((entry) => entry.asset === 'GEM').slice(0, 30)
+        : [],
       redemptions: userRedemptions,
     };
   }
@@ -2770,6 +2845,108 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
 
     res.json({
       awarded: DAILY_CHECKIN_REWARD,
+      ...buildProfilePayload(store, store.users[idx]),
+    });
+  });
+
+  app.post('/api/user/mining/start', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 20)) return;
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === req.authUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    const user = store.users[idx];
+    const now = Date.now();
+    const current = computeMiningState(store, user, now);
+
+    if (current.status === 'ACTIVE') {
+      res.status(409).json({ error: 'Mining cycle is already running.' });
+      return;
+    }
+    if (current.status === 'COMPLETED' && current.claimableGems > 0) {
+      res.status(409).json({ error: 'Claim your completed mining reward first.' });
+      return;
+    }
+
+    const completedPrev = current.status === 'COMPLETED';
+    store.users[idx] = {
+      ...user,
+      miningSession: {
+        active: true,
+        startedAt: now,
+        endsAt: now + MINING_CYCLE_MS,
+        ratePerHour: current.estimatedRatePerHour,
+        claimedGems: 0,
+      },
+      miningSessionsCompleted:
+        nonNegInt(user.miningSessionsCompleted, 0) + (completedPrev ? 1 : 0),
+    };
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      ...buildProfilePayload(store, store.users[idx]),
+    });
+  });
+
+  app.post('/api/user/mining/claim', requireAuth, (req: AuthenticatedRequest, res) => {
+    if (!checkAuthRateLimit(req, res, 30)) return;
+    const store = readStore();
+    const idx = store.users.findIndex((u) => u.id === req.authUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+
+    const user = store.users[idx];
+    const now = Date.now();
+    const current = computeMiningState(store, user, now);
+
+    if (current.status === 'IDLE' || !user.miningSession) {
+      res.status(409).json({ error: 'No active mining session to claim.' });
+      return;
+    }
+    if (current.status === 'ACTIVE' && current.claimableGems < 1) {
+      res.status(409).json({ error: 'Mine at least 1 Gem before claiming.' });
+      return;
+    }
+
+    const awarded = current.claimableGems;
+    const nextGems = nonNegInt(user.gems, 0) + awarded;
+    const nextTotalMined = nonNegInt(user.miningTotalClaimed, 0) + awarded;
+    const isComplete = current.status === 'COMPLETED';
+
+    store.users[idx] = {
+      ...user,
+      gems: nextGems,
+      miningTotalClaimed: nextTotalMined,
+      miningSessionsCompleted:
+        nonNegInt(user.miningSessionsCompleted, 0) + (isComplete ? 1 : 0),
+      miningSession: isComplete
+        ? null
+        : {
+            ...user.miningSession,
+            claimedGems: nonNegInt(user.miningSession.claimedGems, 0) + awarded,
+          },
+      rewardLedger:
+        awarded > 0
+          ? appendRewardLedger(
+              user.rewardLedger,
+              'GEM',
+              awarded,
+              isComplete ? 'Mobile Mining Cycle Complete' : 'Mobile Mining Claim',
+              now
+            )
+          : user.rewardLedger,
+    };
+    writeStore(store);
+
+    res.json({
+      ok: true,
+      awarded,
       ...buildProfilePayload(store, store.users[idx]),
     });
   });
@@ -2913,52 +3090,16 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     const nextLockedPairs = Array.from(new Set([...existingLockedPairs, pairKey]));
-    const isAdmin = isHardcodedAdminIdentity(user.username, user.phoneNormalized);
-    const hasUnlimited = isAdmin || Boolean(user.premiumActive);
-
-    if (hasUnlimited) {
-      store.users[idx] = {
-        ...user,
-        dailyLockDay: todayUtc,
-        dailyLockedPairs: nextLockedPairs,
-      };
-      writeStore(store);
-      res.json({
-        ok: true,
-        unlimited: true,
-        deducted: 0,
-        user: toPublicUser(store.users[idx], store.adminTwoFactor.enabled),
-      });
-      return;
-    }
-
-    const currentCredits =
-      typeof user.credits === 'number' && Number.isFinite(user.credits)
-        ? Math.max(0, Math.floor(user.credits))
-        : WELCOME_CREDITS;
-
-    if (currentCredits < 1) {
-      res.status(402).json({
-        error:
-          'Not enough credits (0 remaining). Claim +3 free daily credits in Profile → Balance or activate Advance Mode for unlimited analyses.',
-      });
-      return;
-    }
-
-    const reason = `Analyze · ${symbol} · ${timeframe}`;
     store.users[idx] = {
       ...user,
-      credits: currentCredits - 1,
-      creditLedger: appendUserLedger(user.creditLedger, -1, reason, now),
       dailyLockDay: todayUtc,
       dailyLockedPairs: nextLockedPairs,
     };
     writeStore(store);
-
     res.json({
       ok: true,
-      unlimited: false,
-      deducted: 1,
+      unlimited: true,
+      deducted: 0,
       user: toPublicUser(store.users[idx], store.adminTwoFactor.enabled),
     });
   });
@@ -2983,14 +3124,6 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
     }
 
     const user = store.users[idx];
-    if (!isUserVerified(user)) {
-      res.status(403).json({
-        error:
-          'Account verification is required before redeeming Gems or Diamonds. Verify your account first to unlock your +1 Gem bonus.',
-        code: 'VERIFICATION_REQUIRED',
-      });
-      return;
-    }
 
     if (catalogItem.requiresAirdropOpen && store.airdropRedemptionOpen === false) {
       res.status(403).json({
