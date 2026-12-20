@@ -535,8 +535,8 @@ const INVITE_THREE_BONUS = 10;
 const REFERRAL_VERIFIED_GEM_REWARD = 10;
 const REFERRAL_ADVANCE_GEM_REWARD = 10;
 const MINING_CYCLE_MS = 24 * 60 * 60 * 1000;
-const MINING_BASE_RATE_FREE = 1;
-const MINING_BASE_RATE_ADVANCE = 2;
+const MINING_BASE_RATE_FREE = 100;
+const MINING_BASE_RATE_ADVANCE = 200;
 const MINING_TEAM_BONUS_PER_USER = 0.2;
 const MINING_TEAM_BONUS_CAP = 2;
 const REFERRAL_CODE_REGEX = /^[A-Z0-9]{4,16}$/;
@@ -655,16 +655,20 @@ function roundTwo(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
+function roundFour(val: number): number {
+  return Math.round(val * 10000) / 10000;
+}
+
 function computeMiningState(store: AuthStoreData, u: StoredUser, now = Date.now()) {
   const isAdvance = Boolean(
     u.premiumActive || isHardcodedAdminIdentity(u.username, u.phoneNormalized)
   );
   const invitedCount = store.users.filter((member) => member.referredByUserId === u.id).length;
   const baseRatePerHour = isAdvance ? MINING_BASE_RATE_ADVANCE : MINING_BASE_RATE_FREE;
-  const teamBonusPerHour = roundTwo(
+  const teamBonusPerHour = roundFour(
     Math.min(MINING_TEAM_BONUS_CAP, invitedCount * MINING_TEAM_BONUS_PER_USER)
   );
-  const estimatedRatePerHour = roundTwo(baseRatePerHour + teamBonusPerHour);
+  const estimatedRatePerHour = roundFour(baseRatePerHour + teamBonusPerHour);
 
   const rawSession = u.miningSession;
   const hasValidSession = Boolean(
@@ -692,7 +696,7 @@ function computeMiningState(store: AuthStoreData, u: StoredUser, now = Date.now(
   if (hasValidSession && rawSession) {
     startedAt = rawSession.startedAt;
     endsAt = rawSession.endsAt;
-    activeRatePerHour = roundTwo(rawSession.ratePerHour);
+    activeRatePerHour = roundFour(rawSession.ratePerHour);
     claimedGems = nonNegInt(rawSession.claimedGems, 0);
     const clampedNow = Math.max(startedAt, Math.min(now, endsAt));
     const elapsedHours = (clampedNow - startedAt) / 3600000;

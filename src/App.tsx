@@ -20,12 +20,12 @@ import {
   Menu,
   Minimize2,
   Percent,
-  Pickaxe,
   Play,
   RefreshCw,
   ShieldCheck,
   Split,
   TrendingUp,
+  User,
   X,
 } from 'lucide-react';
 import type {
@@ -727,21 +727,6 @@ export default function App() {
     },
     [authToken]
   );
-
-  const handleStartMining = useCallback(async () => {
-    if (!authToken) return;
-    const res = await AuthService.startMining(authToken);
-    setProfileData(res);
-    setAuthUser(res.user);
-  }, [authToken]);
-
-  const handleClaimMining = useCallback(async (): Promise<number> => {
-    if (!authToken) return 0;
-    const res = await AuthService.claimMining(authToken);
-    setProfileData(res);
-    setAuthUser(res.user);
-    return res.awarded ?? 0;
-  }, [authToken]);
 
   useEffect(() => {
     if (!authToken) {
@@ -1985,8 +1970,8 @@ export default function App() {
                       : 'text-[#848E9C] hover:text-[#EAECEF]'
                   }`}
                 >
-                  <Pickaxe className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
-                  <span>Mine</span>
+                  <User className="w-3.5 h-3.5 text-[#F0B90B] shrink-0" />
+                  <span>Profile</span>
                 </button>
               </div>
 
@@ -2048,8 +2033,6 @@ export default function App() {
               }}
               onDailyCheckin={handleDailyCheckin}
               onClaimTask={handleClaimProfileTask}
-              onStartMining={handleStartMining}
-              onClaimMining={handleClaimMining}
               onOpenGetPremium={() => {
                 setIsFullChart(false);
                 setWorkspaceView('ADVANCE');
