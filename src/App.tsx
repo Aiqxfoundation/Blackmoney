@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import {
   Activity,
   AlertCircle,
@@ -2555,6 +2556,7 @@ export default function App() {
       toasts={liveAlertToasts}
       onDismiss={(id) => setLiveAlertToasts((prev) => prev.filter((t) => t.id !== id))}
     />
+    <Analytics />
     </>
   );
 }
