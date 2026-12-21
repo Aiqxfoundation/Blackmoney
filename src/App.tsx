@@ -1796,7 +1796,7 @@ export default function App() {
             onClick={handleBrandTap}
             className="font-display font-bold text-[15px] tracking-tight text-[#EAECEF] whitespace-nowrap shrink-0 select-none"
           >
-            BLACK<span className="text-[#F0B90B]">MONEY</span>
+            ETHICX <span className="text-[#F0B90B]">ANALYSIS</span>
           </span>
         </div>
 
@@ -1850,7 +1850,7 @@ export default function App() {
               setIsFullChart(false);
               setGuideOpen((prev) => !prev);
             }}
-            title="Open BLACKMONEY Beginner Platform Guide"
+            title="Open EthicX Analysis Beginner Platform Guide"
             className={`tactile-key h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
               guideOpen
                 ? 'text-[#FCD535] border border-[#F0B90B]/45'
@@ -1912,8 +1912,8 @@ export default function App() {
                   onClick={() => setWorkspaceView('OPPORTUNITIES')}
                   title={
                     effectiveAdvanceMode
-                      ? 'Open Blackmoney Opportunities'
-                      : 'Advance Feature · Upgrade to unlock Blackmoney Opportunities'
+                      ? 'Open EthicX Analysis Opportunities'
+                      : 'Advance Feature · Upgrade to unlock EthicX Analysis Opportunities'
                   }
                   className={`h-8 px-2.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                     workspaceView === 'OPPORTUNITIES'
@@ -1926,7 +1926,7 @@ export default function App() {
                       effectiveAdvanceMode ? 'text-[#F7931A]' : 'text-[#848E9C]'
                     }`}
                   />
-                  <span>Blackmoney</span>
+                  <span>EthicX</span>
                   {effectiveAdvanceMode ? (
                     scannerData ? (
                       <span className="font-mono tabular-nums text-[11px] font-semibold text-[#0ECB81] pl-0.5">
@@ -2096,7 +2096,7 @@ export default function App() {
                       )}
                     </div>
                     <div className="text-[11px] font-mono text-[#848E9C]" title={connectionDetail}>
-                      {provider === 'Binance' ? 'Blackmoney' : provider} ·{' '}
+                      {provider === 'Binance' ? 'EthicX Analysis' : provider} ·{' '}
                       <span className={connColor}>{connLabel}</span>
                     </div>
                   </div>
@@ -2525,7 +2525,7 @@ export default function App() {
       {/* Minimal Footer */}
       <footer className="px-3 py-1.5 text-[11px] font-mono text-[#848E9C] flex items-center justify-between gap-2">
         <span>
-          BLACK<span className="text-[#F0B90B]">MONEY</span>
+          ETHICX <span className="text-[#F0B90B]">ANALYSIS</span>
         </span>
         <span>Analysis Only · No Execution</span>
       </footer>

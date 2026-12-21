@@ -78,7 +78,7 @@ async function startServer(): Promise<void> {
 
   await new Promise<void>((resolve, reject) => {
     const server = app.listen(port, '0.0.0.0', () => {
-      console.log(`BLACKMONEY AI server listening on http://0.0.0.0:${port}`);
+      console.log(`EthicX Analysis server listening on http://0.0.0.0:${port}`);
       resolve();
     });
     server.on('error', reject);

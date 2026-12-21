@@ -125,7 +125,7 @@ export function AdvanceModePage({
       : 'Free';
 
   const whatsappUrl = `https://wa.me/${ADMIN_WHATSAPP_NUMBER.replace(/\D/g, '')}?text=${encodeURIComponent(
-    `BLACKMONEY Advance Request\nUsername: ${user.username}`
+    `EthicX Analysis Advance Request\nUsername: ${user.username}`
   )}`;
 
   const handleActivateSubmit = async (e: FormEvent) => {

@@ -509,7 +509,7 @@ export function SecretAdminPanel({
               id="secret-admin-title"
               className="font-display font-bold text-sm sm:text-base text-[#EAECEF] whitespace-nowrap"
             >
-              BLACK<span className="text-[#F0B90B]">MONEY</span>
+              ETHICX <span className="text-[#F0B90B]">ANALYSIS</span>
             </span>
             <span className="text-[#474D57]" aria-hidden="true">
               /
@@ -668,7 +668,7 @@ export function SecretAdminPanel({
                   <div className="p-2 rounded-lg bg-white">
                     <img
                       src={qrDataUrl}
-                      alt="BLACKMONEY Admin 2FA QR Code"
+                      alt="EthicX Analysis Admin 2FA QR Code"
                       className="w-40 h-40 rounded"
                     />
                   </div>

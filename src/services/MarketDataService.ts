@@ -92,7 +92,7 @@ export class MarketDataService {
       fetch('https://data-api.binance.vision/api/v3/ticker/24hr'),
     ]);
     if (!infoRes.ok || !tickerRes.ok) {
-      throw new Error(`Unable to fetch verified markets (Blackmoney HTTP ${infoRes.status}/${tickerRes.status})`);
+      throw new Error(`Unable to fetch verified markets (EthicX Analysis HTTP ${infoRes.status}/${tickerRes.status})`);
     }
     const infoData = await safeReadJson<{
       symbols: Array<{ symbol: string; status: string; baseAsset: string; quoteAsset: string }>;

@@ -6,8 +6,8 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
     number: '01',
     group: 'Getting Started',
     shortLabel: 'Introduction',
-    title: 'Welcome to BLACKMONEY',
-    lead: 'BLACKMONEY turns live crypto price action into clear trading decisions so you can plan calmly instead of guessing.',
+    title: 'Welcome to EthicX Analysis',
+    lead: 'EthicX Analysis turns live crypto price action into clear trading decisions so you can plan calmly instead of guessing.',
     diagramId: 'platform-architecture',
     diagramCaption:
       'Figure 1.1 — Live market prices flow through our private analysis engine to give you clear decisions, key price levels, and 15-minute opportunities.',
@@ -17,7 +17,7 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
         id: 'purpose',
         heading: 'How the Platform Helps You',
         paragraphs: [
-          'Most trading mistakes happen when people enter too early, chase late candles, or trade without a clear stop-loss. BLACKMONEY keeps every chart simple by showing a direct verdict, key reference levels, and a risk calculator in one place.',
+          'Most trading mistakes happen when people enter too early, chase late candles, or trade without a clear stop-loss. EthicX Analysis keeps every chart simple by showing a direct verdict, key reference levels, and a risk calculator in one place.',
           'All calculations behind the scenes stay private. You only see clean, easy-to-read results that help you decide when to wait, when to prepare, and when to stand aside.',
         ],
       },
@@ -26,7 +26,7 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
         id: 'roles',
         title: 'What the Platform Does vs. What You Do',
         left: {
-          title: 'BLACKMONEY Provides',
+          title: 'EthicX Analysis Provides',
           tone: 'gold',
           points: [
             'Clear decisions for major USDT crypto pairs.',
@@ -51,11 +51,11 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
         id: 'disclaimer',
         title: 'Important Notice',
         tone: 'amber',
-        body: 'BLACKMONEY is an analysis and learning tool. It does not place trades, hold your funds, or guarantee profits.',
+        body: 'EthicX Analysis is an analysis and learning tool. It does not place trades, hold your funds, or guarantee profits.',
       },
     ],
     keyTakeaway:
-      'Use BLACKMONEY to stay patient and organized—your risk and trade execution are always in your hands.',
+      'Use EthicX Analysis to stay patient and organized—your risk and trade execution are always in your hands.',
   },
   {
     slug: 'daily-reset',
@@ -73,7 +73,7 @@ export const BLACKMONEY_GUIDE_CHAPTERS: GuideChapter[] = [
         id: 'why-locked',
         heading: 'No Re-Analyze During the Same Day',
         paragraphs: [
-          'When you click **Analyze**, BLACKMONEY saves your decision, Entry, Stop-Loss, and Target for the rest of the current UTC day. There is **no re-analyze** button during that day—this keeps you focused on one steady plan instead of reacting to every small candle.',
+          'When you click **Analyze**, EthicX Analysis saves your decision, Entry, Stop-Loss, and Target for the rest of the current UTC day. There is **no re-analyze** button during that day—this keeps you focused on one steady plan instead of reacting to every small candle.',
           'Scrolling, zooming, or checking other coins never changes your saved setup. You can review all your analyzed pairs inside **History** anytime until midnight UTC.',
         ],
       },

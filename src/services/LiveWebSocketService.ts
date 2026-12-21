@@ -155,7 +155,7 @@ export class LiveWebSocketService {
         this.consecutivePollErrors = 0;
         this.lastMessageAt = Date.now();
         this.stopPollingFallback();
-        this.emitStatus('LIVE_WS', 'Blackmoney live stream connected');
+        this.emitStatus('LIVE_WS', 'EthicX Analysis live stream connected');
       };
 
       this.ws.onmessage = (event) => {
@@ -164,7 +164,7 @@ export class LiveWebSocketService {
         this.consecutivePollErrors = 0;
         if (this.lastStatus !== 'LIVE_WS') {
           this.stopPollingFallback();
-          this.emitStatus('LIVE_WS', 'Blackmoney live stream connected');
+          this.emitStatus('LIVE_WS', 'EthicX Analysis live stream connected');
         }
         try {
           const msg = JSON.parse(event.data as string) as {
@@ -286,10 +286,10 @@ export class LiveWebSocketService {
           this.callbacks?.onCandleUpdate(bar, res.provider);
         }
         if (this.ws?.readyState !== WebSocket.OPEN) {
-          const providerLabel = res.provider === 'Binance' ? 'Blackmoney' : res.provider;
+          const providerLabel = res.provider === 'Binance' ? 'EthicX Analysis' : res.provider;
           this.emitStatus('LIVE_POLL', `${providerLabel} live sync active`);
         } else if (this.lastStatus !== 'LIVE_WS') {
-          this.emitStatus('LIVE_WS', 'Blackmoney live stream connected');
+          this.emitStatus('LIVE_WS', 'EthicX Analysis live stream connected');
         }
       }
     } catch (err) {

@@ -391,7 +391,7 @@ export function GuidePage({ onClose }: GuidePageProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="BLACKMONEY Guide"
+      aria-label="EthicX Analysis Guide"
       className="fixed inset-0 z-50 bg-[#0B0E11] text-[#EAECEF] flex flex-col"
     >
       {/* Top Bar */}
@@ -409,7 +409,7 @@ export function GuidePage({ onClose }: GuidePageProps) {
           <div className="flex items-center gap-2 min-w-0">
             <BookOpen className="w-4 h-4 text-[#F0B90B] shrink-0" />
             <span className="font-display font-bold text-sm text-[#EAECEF] tracking-tight whitespace-nowrap">
-              BLACKMONEY
+              ETHICX ANALYSIS
             </span>
             <span className="text-[#3C4450]" aria-hidden="true">
               /

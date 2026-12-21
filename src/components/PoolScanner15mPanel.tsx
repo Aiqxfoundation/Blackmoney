@@ -312,7 +312,7 @@ export function PoolScanner15mPanel({
 
   return (
     <section
-      aria-label="Blackmoney Opportunities"
+      aria-label="EthicX Analysis Opportunities"
       className="w-full min-w-0 slab-surface rounded-xl overflow-hidden divide-y divide-[#2B3139]"
     >
       {/* Band 1: Desk Title + Live 15M Countdown + Scan Action */}
@@ -320,7 +320,7 @@ export function PoolScanner15mPanel({
         <div className="flex items-center gap-2 min-w-0">
           <Flame className="w-4 h-4 text-[#F0B90B] shrink-0" />
           <h1 className="text-sm font-display font-bold text-[#EAECEF] whitespace-nowrap">
-            Blackmoney
+            EthicX Analysis
           </h1>
           <span className="text-[11px] font-mono text-[#848E9C] whitespace-nowrap">
             · 15M Live Scanner
@@ -360,7 +360,7 @@ export function PoolScanner15mPanel({
             </div>
             <div className="space-y-1.5 max-w-sm mx-auto">
               <h2 className="font-display font-bold text-sm text-[#EAECEF]">
-                Blackmoney 15M Scanner · Advance Feature
+                EthicX Analysis 15M Scanner · Advance Feature
               </h2>
               <p className="text-xs text-[#848E9C] leading-relaxed">
                 {hasAdvanceAccount

@@ -499,7 +499,7 @@ function verifyTotpDetailed(
 }
 
 function buildOtpAuthUri(secretBase32: string, accountLabel: string): string {
-  const issuer = 'BLACKMONEY';
+  const issuer = 'EthicX Analysis';
   const label = `${issuer}:${accountLabel}`;
   const params = new URLSearchParams({
     secret: secretBase32,
@@ -2782,7 +2782,7 @@ export function registerAuthRoutes(app: Express, rootDir: string): AuthRouteGuar
       if (!usernameMatches || !phoneMatches) {
         res.status(400).json({
           error:
-            'Username and exact phone number must match the account registered with BLACKMONEY.',
+            'Username and exact phone number must match the account registered with EthicX Analysis.',
         });
         return;
       }

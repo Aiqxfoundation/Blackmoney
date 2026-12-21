@@ -143,7 +143,7 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 10000): Promise<Res
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'BLACKMONEY-AI-Terminal/1.0',
+        'User-Agent': 'EthicX-Analysis-Terminal/1.0',
       },
     });
   } finally {
@@ -462,7 +462,7 @@ app.get('/api/market/symbols', async (_req, res) => {
           provider: 'Coinbase',
           symbols: valid,
           updatedAt: Date.now(),
-          fallbackReason: 'Primary Blackmoney market list temporarily unavailable; showing Coinbase pairs.',
+          fallbackReason: 'Primary EthicX Analysis market list temporarily unavailable; showing Coinbase pairs.',
         };
         setCached(cacheKey, payload, 30 * 1000);
         res.json(payload);
@@ -726,7 +726,7 @@ async function fetchMarketKlinesUnified(
 
   // Primary: Binance public market-data API (supports paginated fetches up to 3500 candles)
   if (binanceMissingSymbol) {
-    errors.push(`Symbol ${symbolRaw} is not listed on Blackmoney spot; using secondary exchange.`);
+    errors.push(`Symbol ${symbolRaw} is not listed on EthicX Analysis spot; using secondary exchange.`);
   } else if (Date.now() > binanceRateLimitedUntil) {
     try {
       const nowMs = Date.now();
@@ -751,8 +751,8 @@ async function fetchMarketKlinesUnified(
         if (bRes.status === 429 || bRes.status === 418) {
           const retryAfter = Number(bRes.headers.get('Retry-After') || '30');
           binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
-          errors.push(`Blackmoney feed rate limited (${bRes.status})`);
-          binanceTransientNotice = 'Blackmoney feed temporarily rate-limited; synced via secondary exchange.';
+          errors.push(`EthicX Analysis feed rate limited (${bRes.status})`);
+          binanceTransientNotice = 'EthicX Analysis feed temporarily rate-limited; synced via secondary exchange.';
           fetchAborted = collectedMap.size === 0;
           break;
         } else if (bRes.ok) {
@@ -807,13 +807,13 @@ async function fetchMarketKlinesUnified(
         } else if (bRes.status === 400) {
           markBinanceUnsupported(symbolRaw);
           binanceMissingSymbol = true;
-          errors.push(`Symbol ${symbolRaw} is not listed on Blackmoney spot.`);
+          errors.push(`Symbol ${symbolRaw} is not listed on EthicX Analysis spot.`);
           fetchAborted = collectedMap.size === 0;
           break;
         } else {
           const errBody = await bRes.text();
-          errors.push(`Blackmoney HTTP ${bRes.status}: ${errBody.slice(0, 120)}`);
-          binanceTransientNotice = 'Blackmoney feed temporarily unavailable; synced via secondary exchange.';
+          errors.push(`EthicX Analysis HTTP ${bRes.status}: ${errBody.slice(0, 120)}`);
+          binanceTransientNotice = 'EthicX Analysis feed temporarily unavailable; synced via secondary exchange.';
           fetchAborted = collectedMap.size === 0;
           break;
         }
@@ -841,12 +841,12 @@ async function fetchMarketKlinesUnified(
         return { ok: true, payload };
       }
     } catch (err) {
-      errors.push(`Blackmoney fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
-      binanceTransientNotice = 'Blackmoney feed temporarily unreachable; synced via secondary exchange.';
+      errors.push(`EthicX Analysis fetch failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      binanceTransientNotice = 'EthicX Analysis feed temporarily unreachable; synced via secondary exchange.';
     }
   } else {
-    errors.push('Blackmoney feed temporarily rate-limited; falling back to secondary provider');
-    binanceTransientNotice = 'Blackmoney feed temporarily rate-limited; synced via secondary exchange.';
+    errors.push('EthicX Analysis feed temporarily rate-limited; falling back to secondary provider');
+    binanceTransientNotice = 'EthicX Analysis feed temporarily rate-limited; synced via secondary exchange.';
   }
 
   // Secondary Provider 1: Kraken Public OHLC (supports 1m, 5m, 15m, 1h, 4h, 1d)
@@ -1017,7 +1017,7 @@ async function fetchMarketKlinesUnified(
   return {
     ok: false,
     status: 503,
-    error: `Unable to load real market data for ${symbolRaw} (${interval}) from Blackmoney or secondary providers.`,
+    error: `Unable to load real market data for ${symbolRaw} (${interval}) from EthicX Analysis or secondary providers.`,
     details: errors,
   };
 }
@@ -1071,7 +1071,7 @@ app.get('/api/market/tradeflow', async (req, res) => {
   }
 
   if (Date.now() <= binanceRateLimitedUntil) {
-    res.status(503).json({ error: 'Blackmoney tradeflow temporarily rate-limited' });
+    res.status(503).json({ error: 'EthicX Analysis tradeflow temporarily rate-limited' });
     return;
   }
 
@@ -1081,7 +1081,7 @@ app.get('/api/market/tradeflow', async (req, res) => {
     if (r.status === 429 || r.status === 418) {
       const retryAfter = Number(r.headers.get('Retry-After') || '30');
       binanceRateLimitedUntil = Date.now() + Math.max(15, retryAfter) * 1000;
-      res.status(503).json({ error: 'Blackmoney tradeflow temporarily rate-limited' });
+      res.status(503).json({ error: 'EthicX Analysis tradeflow temporarily rate-limited' });
       return;
     }
     if (r.status === 400) {
@@ -1090,12 +1090,12 @@ app.get('/api/market/tradeflow', async (req, res) => {
       return;
     }
     if (!r.ok) {
-      res.status(r.status).json({ error: `Blackmoney tradeflow HTTP ${r.status}` });
+      res.status(r.status).json({ error: `EthicX Analysis tradeflow HTTP ${r.status}` });
       return;
     }
     const trades = await safeParseJson<Array<{ p: string; q: string; m: boolean; T: number }>>(
       r,
-      'Blackmoney aggTrades'
+      'EthicX Analysis aggTrades'
     );
     let buyerQuote = 0;
     let sellerQuote = 0;
@@ -1171,8 +1171,8 @@ app.post('/api/analysis/explain', async (req, res) => {
     });
 
     const systemInstruction = [
-      'You are the BLACKMONEY AI Market Explanation Engine.',
-      'Your ONLY job is to translate verified, deterministic mathematical output from the BLACKMONEY strategy engine into clear, plain-English technical analysis for traders and non-technical users.',
+      'You are the EthicX Analysis Market Explanation Engine.',
+      'Your ONLY job is to translate verified, deterministic mathematical output from the EthicX Analysis strategy engine into clear, plain-English technical analysis for traders and non-technical users.',
       'STRATEGY STRUCTURE:',
       '- The anchor channel is ALWAYS the PREVIOUS completed directional channel (mainChannel), with Fibonacci fitted from Peak to Bottom.',
       '- If Previous Channel is BEARISH: holding above the Main Entry Zone & Forming Entry Zone keeps Long direction active toward the Peak. If price breaks below both zones: if Forming Pool is healthy (>30%), advise WAIT until pool drains <=30% or Forming Lower Band breaks with Net Sell leading. Watch bullish reversal/accumulation, or bearish revival toward Main Bottom if Forming Lower Band breaks down with Net Sell leading.',
@@ -1187,7 +1187,7 @@ app.post('/api/analysis/explain', async (req, res) => {
       '6. Keep explanations concise, structured, and easy to understand (under 180 words for the narrative), always highlighting the Key Entry Zone, Forming Band, and pool health cleanly.',
     ].join('\n');
 
-    const prompt = `Explain this verified BLACKMONEY strategy engine result clearly:\n${JSON.stringify(body, null, 2)}`;
+    const prompt = `Explain this verified EthicX Analysis strategy engine result clearly:\n${JSON.stringify(body, null, 2)}`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
@@ -1263,7 +1263,7 @@ app.get('/api/docs/blackmoney-strategy-audit.pdf', (_req, res) => {
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader(
     'Content-Disposition',
-    'attachment; filename="BLACKMONEY_Strategy_Audit_Whitepaper.pdf"'
+    'attachment; filename="EthicX_Analysis_Strategy_Audit_Whitepaper.pdf"'
   );
   res.sendFile(filePath);
 });
@@ -1734,7 +1734,7 @@ async function run15mPoolScan(forceFreshCandles: boolean): Promise<PoolScannerRe
           : `${dirWord} · Awaiting Key Zone Close`;
 
         const alertMessage = allConditionsMet
-          ? `${symMeta.baseAsset}/USDT met all BLACKMONEY 15M rules (${pool.absorptionPct.toFixed(1)}% pool, confirmed key zone close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
+          ? `${symMeta.baseAsset}/USDT met all EthicX Analysis 15M rules (${pool.absorptionPct.toFixed(1)}% pool, confirmed key zone close${goldenBoost ? ', golden order-flow boost' : ''}). Entry ${entryStr} -> Target ${targetStr} · Stop ${stopStr}${rrText}.`
           : `${dirWord} watch on 15M (${pool.absorptionPct.toFixed(1)}% pool). Wait for closed candle across ${entryStr} before entering.`;
 
         const item: PoolScannerItem = {

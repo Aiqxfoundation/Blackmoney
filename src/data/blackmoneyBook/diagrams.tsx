@@ -11,7 +11,7 @@ function renderSvgBody(id: GuideDiagramId) {
           viewBox="0 0 800 240"
           className="w-full h-auto block"
           role="img"
-          aria-label="How BLACKMONEY works: Live prices enter the private analysis core, producing a clear decision, key levels, and 15M opportunities for your risk plan"
+          aria-label="How EthicX Analysis works: Live prices enter the private analysis core, producing a clear decision, key levels, and 15M opportunities for your risk plan"
         >
           <defs>
             <pattern id="bm-grid-arch" width="28" height="28" patternUnits="userSpaceOnUse">

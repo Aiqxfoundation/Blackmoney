@@ -58,7 +58,7 @@ export function formatCleanError(
     return 'Exchange feed busy. Please retry shortly.';
   }
 
-  const sanitized = raw.replace(/\bbinance(\s+vision)?\b/gi, 'Blackmoney');
+  const sanitized = raw.replace(/\bbinance(\s+vision)?\b/gi, 'EthicX Analysis');
 
   if (sanitized.length > 110) {
     return `${sanitized.slice(0, 107).trimEnd()}...`;

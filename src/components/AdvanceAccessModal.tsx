@@ -609,7 +609,7 @@ export function AdvanceAccessModal({
                   </label>
                   <a
                     href={`https://wa.me/923166698983?text=${encodeURIComponent(
-                      `BLACKMONEY Advance Mode Request\nUsername: ${user?.username ?? ''}`
+                      `EthicX Analysis Advance Mode Request\nUsername: ${user?.username ?? ''}`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
